@@ -21,6 +21,8 @@ import {
 import { useLocalhostLabelRouteForPort } from '@/lib/workspace-ports/workspace-port-localhost-label-selector'
 import { addressForPort } from '@/lib/workspace-ports/workspace-port-urls'
 import type { WorkspacePort } from '../../../../../../shared/workspace/ports/workspace-ports'
+import type { Worktree } from '../../../../../../shared/worktree/types'
+import { WorkspaceUrlRow } from '../../../workspace-url-row'
 import {
   WorktreeCardDetailSection,
   WorktreeCardDetailSectionContent
@@ -31,15 +33,18 @@ import { appStoreActions } from '@/store/actions'
 
 type WorktreeCardPortsProps = {
   ports: WorkspacePort[]
+  /** Supplies the saved workspace link, shown even when no port is live. */
+  worktree?: Pick<Worktree, 'id' | 'workspaceUrl'>
 }
 
 export function WorktreeCardPortsTrigger({
-  ports
+  ports,
+  worktree
 }: WorktreeCardPortsProps): React.JSX.Element | null {
   const t = useTranslate()
   const recordFeatureInteraction = appStoreActions.recordFeatureInteraction
 
-  if (ports.length === 0) {
+  if (ports.length === 0 && !worktree?.workspaceUrl) {
     return null
   }
 
@@ -301,12 +306,15 @@ function WorktreePortRow({
 
 export function WorktreeCardPortsDetails({
   ports,
-  runtimeTarget
+  runtimeTarget,
+  worktree
 }: WorktreeCardPortsProps & {
   runtimeTarget: RuntimeClientTarget | null
 }): React.JSX.Element | null {
   const t = useTranslate()
-  if (!runtimeTarget || ports.length === 0) {
+  // Ports need a runtime target to act on; the saved link does not.
+  const visiblePorts = runtimeTarget ? ports : []
+  if (visiblePorts.length === 0 && !worktree?.workspaceUrl) {
     return null
   }
 
@@ -317,14 +325,18 @@ export function WorktreeCardPortsDetails({
         <span>
           {t('auto.components.sidebar.WorktreeCardPorts.3240f320d7', 'Live Ports')}{' '}
           <span className="font-normal tabular-nums text-muted-foreground/70">
-            ({ports.length})
+            ({visiblePorts.length})
           </span>
         </span>
       </div>
       <WorktreeCardDetailSectionContent className="space-y-0.5">
-        {ports.map((port) => (
-          <WorktreePortRow key={port.id} port={port} runtimeTarget={runtimeTarget} />
-        ))}
+        {worktree?.workspaceUrl && (
+          <WorkspaceUrlRow worktreeId={worktree.id} url={worktree.workspaceUrl} />
+        )}
+        {runtimeTarget &&
+          visiblePorts.map((port) => (
+            <WorktreePortRow key={port.id} port={port} runtimeTarget={runtimeTarget} />
+          ))}
       </WorktreeCardDetailSectionContent>
     </WorktreeCardDetailSection>
   )
