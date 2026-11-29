@@ -6073,7 +6073,12 @@
       "status": "状態",
       "team": "チーム",
       "updated": "更新日時",
-      "updatedSortDescription": "アクティビティが新しい順"
+      "updatedSortDescription": "アクティビティが新しい順",
+      "giteaOpenDescription": "オープンな Issue と PR",
+      "giteaAssignedDescription": "自分に割り当てられたオープンな Issue と PR",
+      "giteaCreatedDescription": "自分が作成したオープンな Issue と PR",
+      "giteaClosedDescription": "クローズした Issue と PR",
+      "giteaDescription": "Issue と PR"
     },
     "pagination": {
       "pageUnreachable": "ページ {{page}} は GitHub 検索で取得できる範囲を超えています。",
@@ -6327,7 +6332,8 @@
       "noGitLabTasks": "GitLab のタスクはありません。",
       "noJiraTasks": "Jira のタスクはありません。",
       "noLinearTasks": "Linear のタスクはありません。",
-      "reportedSubtitle": "報告した未解決の Issue"
+      "reportedSubtitle": "報告した未解決の Issue",
+      "noGiteaTasks": "Gitea のタスクはありません。"
     },
     "tasksCreateDrawers": {
       "connect": "接続",
@@ -6538,6 +6544,9 @@
       "target": {
         "gitlabTodo": "GitLab ToDo"
       }
+    },
+    "taskListRead": {
+      "giteaLoadFailed": "Gitea のタスクを読み込めませんでした"
     }
   },
   "terminal": {
