@@ -66,7 +66,8 @@ export class ClaudeProfileRouter {
   private readonly setup: profileLifecycle.ClaudeProfileSetup
   private readonly homesCache: ClaudeProfileHomesCache
   private env: NodeJS.ProcessEnv
-  private readonly envReady: Promise<unknown>
+  /** Settles once the login shell's env is read; System default's login depends on it. */
+  readonly envReady: Promise<unknown>
   private readonly checks = new Map<string, Promise<string>>()
   private envResolved: boolean
   constructor(
@@ -232,10 +233,14 @@ export class ClaudeProfileRouter {
     return this.preparation()
   }
 
-  private prepareManagedLaunch(profile: ClaudeProfileDescriptor, explicit = false) {
+  prepareManagedLaunch(
+    profile: ClaudeProfileDescriptor,
+    explicit = false,
+    refreshWaitMs = this.args.refreshWaitMs
+  ) {
     const setup = this.setup.setUp(profile)
     const check = this.checkAddress(profile.accountId)
-    const wait = explicit ? null : this.args.refreshWaitMs
+    const wait = explicit ? null : refreshWaitMs
     return profileLifecycle.prepareClaudeProfileForLaunch(profile, setup, check, wait)
   }
 
@@ -279,7 +284,7 @@ export class ClaudeProfileRouter {
     return readUserClaudeConfigDir(this.env)
   }
 
-  private describe(accountId: string): ClaudeProfileDescriptor {
+  describe(accountId: string): ClaudeProfileDescriptor {
     return describeClaudeProfile(this.args.dataRoot, accountId, {
       executionHostId: 'local',
       runtime: 'host'

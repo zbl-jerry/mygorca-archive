@@ -6,6 +6,7 @@ import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import { BOT_MEMORY_SEED_INTRO } from '../../shared/bot-memory-lines'
 import type { Bot } from '../../shared/bot-types'
 import { type BotRosterEntry, botRosterFields, soulSpecialty } from '../../shared/bot-roster'
+import type { BotClaudeAccountSettings } from '../../shared/bots/bot-claude-account'
 import { starterSoul } from '../../shared/bot-soul'
 import { normalizeRuntimePathForComparison } from '../../shared/file-access/cross-platform-path'
 import { errnoCodeOrUnknown } from '../../shared/errors/errno-code'
@@ -143,7 +144,8 @@ export async function readBotRoster(
   bots: readonly Bot[],
   filesystem: BotHomeFilesystem,
   root: string,
-  specialties: Map<string, BotSpecialty>
+  specialties: Map<string, BotSpecialty>,
+  accounts?: BotClaudeAccountSettings
 ): Promise<BotRosterEntry[]> {
   async function rosterSpecialty(bot: Bot): Promise<string | null> {
     const path = join(botHomeFolder(bot, root), 'SOUL.md')
@@ -199,7 +201,7 @@ export async function readBotRoster(
   }
   return Promise.all(
     bots.map(async (bot) => ({
-      ...botRosterFields(bot),
+      ...botRosterFields(bot, accounts),
       specialty: await rosterSpecialty(bot)
     }))
   )
