@@ -23,7 +23,7 @@ import { MobileNativeChatMarkdown } from '../message-content/MobileNativeChatMar
 import { MobileNativeChatAutomationResultRow } from '../MobileNativeChatAutomationResultRow'
 import {
   MobileNativeChatAutomaticSwitchDivider,
-  MobileNativeChatCompactionDivider,
+  MobileNativeChatCompactionDivider as CompactionRow,
   MobileNativeChatDivider,
   MobileNativeChatHarnessSwitchedDivider,
   mobileNativeChatDividerStylesSheet
@@ -191,7 +191,7 @@ export function MobileNativeChatNoticeRow({
     case 'divider':
       return <MobileNativeChatDivider label={copy[look.label]} fontScale={fontScale} />
     case 'compaction':
-      return <MobileNativeChatCompactionDivider {...{ look, fontScale }} failureText={lineText} />
+      return <CompactionRow {...{ look, fontScale, messageId: cardId }} failureText={lineText} />
     case 'harness-switched':
       return <MobileNativeChatHarnessSwitchedDivider look={look} fontScale={fontScale} />
     case 'automatic-switch':
