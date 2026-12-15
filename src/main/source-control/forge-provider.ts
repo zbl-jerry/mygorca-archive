@@ -38,6 +38,7 @@ export type ForgeReviewForBranchInput = ForgeProviderRepositoryContext & {
   // The inspected checkout HEAD scopes implicit merged-review visibility.
   currentHeadOid?: string | null
   userRefresh?: boolean
+  active?: boolean
 }
 
 export type ForgeReviewByNumberInput = ForgeProviderRepositoryContext & {
@@ -208,7 +209,10 @@ const bitbucketForgeProvider = {
       input.branch,
       input.linkedReviewNumber ?? null,
       forgeConnectionId(input),
-      ...hostedReviewExecutionArgs(input)
+      {
+        ...hostedReviewExecutionArgs(input)[0],
+        readMergeability: input.active === true || input.userRefresh === true
+      }
     )
     return pr ? mapBitbucketReview(pr) : null
   },
@@ -218,7 +222,7 @@ const bitbucketForgeProvider = {
       input.repoPath,
       input.number,
       forgeConnectionId(input),
-      ...hostedReviewExecutionArgs(input)
+      { ...hostedReviewExecutionArgs(input)[0], readMergeability: true }
     )
     return pr ? mapBitbucketReview(pr) : null
   },
