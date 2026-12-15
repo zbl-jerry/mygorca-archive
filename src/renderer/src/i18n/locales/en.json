@@ -36215,5 +36215,20 @@
     "noticeSettingsLink": "Settings › Agents",
     "turnOff": "Turn off",
     "gotIt": "Got it"
+  },
+  "bitbucketChecks": {
+    "review": "Bitbucket PR #{{number}}",
+    "refreshing": "Refreshing…",
+    "refresh": "Refresh",
+    "refreshFailed": "Could not refresh builds. Showing the last reported results.",
+    "incomplete": "Build results are incomplete. More builds may be pending or failing.",
+    "empty": "No builds reported for this commit.",
+    "success": "Passed",
+    "failure": "Failed",
+    "error": "Error",
+    "stopped": "Stopped",
+    "running": "Running",
+    "pending": "Pending",
+    "unknown": "Unknown"
   }
 }
