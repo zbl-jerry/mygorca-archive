@@ -1,3 +1,4 @@
+import { readBitbucketMergeability } from '../bitbucket/mergeability-read'
 import type { ExecutionHostId } from '../../shared/execution-host/execution-host'
 import type {
   CreateHostedReviewInput,
@@ -209,12 +210,15 @@ const bitbucketForgeProvider = {
       input.branch,
       input.linkedReviewNumber ?? null,
       forgeConnectionId(input),
-      {
-        ...hostedReviewExecutionArgs(input)[0],
-        readMergeability: input.active === true || input.userRefresh === true
-      }
+      ...hostedReviewExecutionArgs(input)
     )
-    return pr ? mapBitbucketReview(pr) : null
+    return pr
+      ? mapBitbucketReview(
+          input.active || input.userRefresh
+            ? await readBitbucketMergeability(pr, input.repoPath, forgeConnectionId(input), input)
+            : pr
+        )
+      : null
   },
   async getReviewByNumber(input) {
     const { getBitbucketPullRequest } = await import('../bitbucket/client')
@@ -222,9 +226,13 @@ const bitbucketForgeProvider = {
       input.repoPath,
       input.number,
       forgeConnectionId(input),
-      { ...hostedReviewExecutionArgs(input)[0], readMergeability: true }
+      ...hostedReviewExecutionArgs(input)
     )
-    return pr ? mapBitbucketReview(pr) : null
+    return pr
+      ? mapBitbucketReview(
+          await readBitbucketMergeability(pr, input.repoPath, forgeConnectionId(input), input)
+        )
+      : null
   },
   createReview: async (...args) =>
     (await import('../bitbucket/pull-request-creation')).createBitbucketPullRequest(...args)
