@@ -87,7 +87,7 @@ export type OrchestrationReads = {
   }
   workerDispatchesAwaitingUsage: {
     args: { now: number; limit: number }
-    value: WorkerDispatchAwaitingUsage[]
+    value: { dispatches: WorkerDispatchAwaitingUsage[]; settling: boolean }
   }
   workerDispatchUsage: {
     args: { now: number }
