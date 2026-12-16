@@ -45,6 +45,8 @@ import {
   guardedHostedReviewRequestGenerations
 } from './hosted-review-request-state'
 
+import { requiresBitbucketBranchRead } from './bitbucket-cache-ownership'
+
 export type HostedReviewSlice = {
   hostedReviewCache: Record<string, HostedReviewCacheEntry<HostedReviewInfo>>
   getHostedReviewCreationEligibility: (
@@ -147,7 +149,9 @@ export const createHostedReviewSlice: StateCreator<AppState, [], [], HostedRevie
       ? guardedHostedReviewRequestGenerations
       : hostedReviewRequestGenerations
     const linkedRefetch = shouldRefetchForLinkedHint(cached, hintKey)
-    const scopedResultRefetch = shouldRefetchGitHubScopedResultForNoHint(cached, hintKey)
+    const scopedResultRefetch =
+      shouldRefetchGitHubScopedResultForNoHint(cached, hintKey) ||
+      requiresBitbucketBranchRead(cached, hintKey)
     const staleMergedHeadRefetch = isStaleMergedGitHubReviewForHead(cached, options?.currentHeadOid)
     const needsRefetch = linkedRefetch || scopedResultRefetch || staleMergedHeadRefetch
     if (!options?.userRefresh && !options?.force && !needsRefetch && isFreshHostedReview(cached)) {
@@ -196,7 +200,8 @@ export const createHostedReviewSlice: StateCreator<AppState, [], [], HostedRevie
                       get().hostedReviewCache,
                       cacheKey,
                       requestStartedAt,
-                      requestStartedEntry
+                      requestStartedEntry,
+                      { hintKey, expectedReview: options?.expectedReview }
                     )
                 }
               : undefined
@@ -208,7 +213,8 @@ export const createHostedReviewSlice: StateCreator<AppState, [], [], HostedRevie
                   state.hostedReviewCache,
                   cacheKey,
                   requestStartedAt,
-                  requestStartedEntry
+                  requestStartedEntry,
+                  { hintKey, expectedReview: options?.expectedReview }
                 )
               ) {
                 return state
