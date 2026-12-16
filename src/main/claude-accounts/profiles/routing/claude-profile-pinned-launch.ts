@@ -16,6 +16,7 @@ type PinRouter = Pick<
   | 'envReady'
   | 'prepareManagedLaunch'
   | 'systemDefaultHome'
+  | 'removedSince'
 >
 
 /** The pinned account's folder; refused once the account is removed (or is a WSL one). */
@@ -68,8 +69,19 @@ export async function preparePinnedClaudeLaunch(
   await router.envReady
   const profile = pinnedClaudeProfile(router, accountId)
   if (profile) {
-    await router.prepareManagedLaunch(profile, false, refreshWaitMs)
-    if (!(await isClaudeProfileHomeDirectory(profile.home))) {
+    const removed = router.removedSince(accountId)
+    await router
+      .prepareManagedLaunch(profile, false, refreshWaitMs)
+      // A bot account removed meanwhile is unavailable, not a setup problem.
+      .catch((error: unknown) => {
+        throw removed() ? claudeBotAccountUnavailable() : error
+      })
+    const folder = await isClaudeProfileHomeDirectory(profile.home)
+    // Its removal can also begin during this check, waiting on a refresh that is still running.
+    if (removed()) {
+      throw claudeBotAccountUnavailable()
+    }
+    if (!folder) {
       throw claudeProfileMissing()
     }
     // The login can go while the refresh runs; refuse rather than start Claude signed out.
