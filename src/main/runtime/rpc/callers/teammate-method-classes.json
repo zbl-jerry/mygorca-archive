@@ -749,7 +749,6 @@
     "automation.create",
     "automation.delete",
     "automation.list",
-    "automation.botPromptCache",
     "automation.promptCacheStats",
     "automation.runNow",
     "automation.runs",
