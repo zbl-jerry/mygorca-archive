@@ -32,6 +32,10 @@ import {
   readPrints
 } from '../../../../bots/bot-items-linked-worker-print-reads'
 import { readWorkerDockReasons } from '../../dock/worker-dock-reasons'
+import {
+  readWorkerDispatchesAwaitingUsage,
+  readWorkerDispatchUsage
+} from '../../workers/usage/worker-dispatch-usage'
 import type { OrchestrationDbConnection } from '../orchestration-db'
 import type {
   OrchestrationReadName,
@@ -62,6 +66,9 @@ const IN_PLACE: {
 } = {
   peerWorkerReportPage: readPeerWorkerReportPage,
   consumedWorkerReports: readConsumedWorkerReports,
+  workerDispatchesAwaitingUsage: (connection, args) =>
+    readWorkerDispatchesAwaitingUsage(connection, args),
+  workerDispatchUsage: (connection, args) => readWorkerDispatchUsage(connection, args),
   connectorWorkerCandidates: (connection, args) =>
     readConnectorWorkerCandidates(connection, args.sessionIds, args.now),
   workerTerminalListPage: (connection, args) => readWorkerTerminalListPage(connection, args),
