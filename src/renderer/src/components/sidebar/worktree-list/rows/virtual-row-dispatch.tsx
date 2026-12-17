@@ -229,7 +229,7 @@ export function renderWorktreeVirtualRow(
       {frame.guides && (
         <LineageGuides
           guides={frame.guides}
-          before={hostGroup ? 0 : frame.before}
+          before={hostGroup?.isFirst ? 0 : frame.before}
           height={hostGroup ? undefined : vItem.size}
           rowLeft={boxLeft}
           hidden={guidesInDraggedRange || familyHidden}
@@ -292,6 +292,7 @@ export function renderWorktreeVirtualRow(
           before={frame.before}
           closing={frame.closing}
           after={frame.after}
+          hasLineageGuides={Boolean(frame.guides)}
         >
           {rowContent}
         </ProjectHostGroupRowFrame>
