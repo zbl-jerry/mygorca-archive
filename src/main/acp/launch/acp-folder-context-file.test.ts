@@ -1,10 +1,12 @@
 import {
   chmod,
+  chown,
   lstat,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -15,13 +17,35 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeFolderContextFile, writeFolderContextFile } from './acp-folder-context-file'
+import { GAJAE_CODE_LAUNCH_SPEC } from '../../gajae-code/gajae-code-acp-launch-spec'
+import { acpLaunchInstructions, withAcpSessionOpen } from './acp-instructions'
 
 // Runs once right after the next read of the context file, as a user's editor saving meanwhile.
 let saveAfterNextRead: (() => Promise<void>) | null = null
+// As when the original group is one this user isn't in.
+let chownFails = false
+// Permission bits the GJC rules file reports, as for a file another user owns and lets this one read.
+let reportedRulesMode: number | null = null
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>()
   return {
     ...fs,
+    lstat: async (path: string) => {
+      const info = await fs.lstat(path)
+      if (reportedRulesMode !== null && path.endsWith('AGENTS.md')) {
+        info.mode = (info.mode & ~0o777) | reportedRulesMode
+      }
+      return info
+    },
+    open: async (...args: Parameters<typeof fs.open>) => {
+      const handle = await fs.open(...args)
+      if (chownFails) {
+        handle.chown = async () => {
+          throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+        }
+      }
+      return handle
+    },
     readFile: async (...args: Parameters<typeof fs.readFile>) => {
       const content = await fs.readFile(...args)
       const save = saveAfterNextRead
@@ -45,7 +69,340 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   process.umask(previousUmask)
+  saveAfterNextRead = null
+  chownFails = false
+  reportedRulesMode = null
+  vi.restoreAllMocks()
   await rm(dir, { recursive: true, force: true })
+})
+
+describe('GJC instruction delivery at ACP open', () => {
+  const file = () => join(dir, '.gjc', 'AGENTS.md')
+  const launch = async (text: string | null, sessionId = 'chat') =>
+    (await acpLaunchInstructions(GAJAE_CODE_LAUNCH_SPEC, dir, {
+      sessionId,
+      text,
+      env: {},
+      cwd: dir
+    })) ?? {}
+
+  it('refuses the open instead of writing into a symlinked project config', async () => {
+    const outside = join(dir, 'outside')
+    await mkdir(outside)
+    await writeFile(join(outside, 'AGENTS.md'), 'External rules\n')
+    await symlink(outside, join(dir, '.gjc'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(
+      withAcpSessionOpen(await launch('private rules'), dir, () => readFile(file(), 'utf8'))
+    ).rejects.toThrow('could not publish')
+    expect(await readFile(join(outside, 'AGENTS.md'), 'utf8')).toBe('External rules\n')
+  })
+
+  it('refuses the open when saves consume all publication attempts', async () => {
+    await mkdir(join(dir, '.gjc'))
+    await writeFile(file(), 'Initial rules\n')
+    let revision = 0
+    const save = async () => {
+      await writeFile(file(), `User revision ${++revision}\n`)
+      saveAfterNextRead = save
+    }
+    saveAfterNextRead = save
+    await expect(
+      withAcpSessionOpen(await launch('private rules'), dir, () => readFile(file(), 'utf8'))
+    ).rejects.toThrow('could not publish')
+    saveAfterNextRead = null
+    expect(await readFile(file(), 'utf8')).toMatch(/^User revision \d+\n$/)
+  })
+
+  it.skipIf(process.platform === 'win32').each([0o644, 0o640, 0o664])(
+    'keeps published instructions private and restores the original mode %i',
+    async (mode) => {
+      await mkdir(join(dir, '.gjc'))
+      await writeFile(file(), 'User rules.\n')
+      await chmod(file(), mode)
+      await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+        expect(await readFile(file(), 'utf8')).toContain('private rules')
+        expect((await stat(file())).mode & 0o777).toBe(0o600)
+      })
+      expect(await readFile(file(), 'utf8')).toBe('User rules.\n')
+      expect((await stat(file())).mode & 0o777).toBe(mode)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32').each([
+    ['restores the original mode after a save without the block', null, 0o644],
+    ['keeps a mode the user set during the open', 0o640, 0o640]
+  ])('%s', async (_name, userMode, expected) => {
+    await mkdir(join(dir, '.gjc'))
+    await writeFile(file(), 'User rules.\n')
+    await chmod(file(), 0o644)
+    await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+      await writeFile(file(), 'Saved rules.\n')
+      if (userMode !== null) {
+        await chmod(file(), userMode)
+      }
+    })
+    expect(await readFile(file(), 'utf8')).toBe('Saved rules.\n')
+    expect((await stat(file())).mode & 0o777).toBe(expected)
+  })
+
+  it.skipIf(process.platform === 'win32').each([
+    ['chmod only', 'User rules.\n'],
+    ['chmod and a user-text edit', 'Saved rules.\n']
+  ])(
+    'does not broaden permissions when removing the published block after %s',
+    async (_, expected) => {
+      await mkdir(join(dir, '.gjc'))
+      await writeFile(file(), 'User rules.\n')
+      await chmod(file(), 0o644)
+      await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+        if (expected !== 'User rules.\n') {
+          const snapshot = await readFile(file(), 'utf8')
+          await writeFile(file(), snapshot.replace('User rules.\n', expected))
+        }
+        await chmod(file(), 0o640)
+      })
+      expect(await readFile(file(), 'utf8')).toBe(expected)
+      expect((await stat(file())).mode & 0o777).toBe(0o640)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'recomputes the cleanup mode after a permission-only save before replacement',
+    async () => {
+      await mkdir(join(dir, '.gjc'))
+      await writeFile(file(), 'User rules.\n')
+      await chmod(file(), 0o644)
+      await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+        saveAfterNextRead = () => chmod(file(), 0o640)
+      })
+      expect(await readFile(file(), 'utf8')).toBe('User rules.\n')
+      expect((await stat(file())).mode & 0o777).toBe(0o640)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'does not broaden an atomic save that still carries the published block',
+    async () => {
+      await mkdir(join(dir, '.gjc'))
+      await writeFile(file(), 'User rules.\n')
+      await chmod(file(), 0o644)
+      await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+        const replacement = `${file()}.save`
+        await writeFile(replacement, await readFile(file()), { mode: 0o600 })
+        await rename(replacement, file())
+      })
+      expect(await readFile(file(), 'utf8')).toBe('User rules.\n')
+      expect((await stat(file())).mode & 0o777).toBe(0o600)
+    }
+  )
+
+  // Groups this user can give a file to; one always differs from the group a new file gets.
+  const groups = process.getuid?.() === 0 ? [0, 1] : [...new Set(process.getgroups?.() ?? [])]
+  describe.skipIf(groups.length < 2).each([
+    ['with the block still present', false],
+    ['after the user removed the block', true]
+  ])('owner and group %s', (_name, blockRemoved) => {
+    const openWithRules = async (
+      inOtherGroup: boolean,
+      mode: number,
+      during: (ids: { uid: number; otherGroup: number }) => Promise<void>
+    ) => {
+      await mkdir(join(dir, '.gjc'))
+      await writeFile(file(), 'User rules.\n')
+      const { uid, gid: newFileGroup } = await stat(file())
+      const otherGroup = groups.find((group) => group !== newFileGroup) ?? -1
+      if (inOtherGroup) {
+        await chown(file(), uid, otherGroup)
+      }
+      await chmod(file(), mode)
+      await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+        const snapshot = await readFile(file(), 'utf8')
+        expect((await stat(file())).gid).toBe(newFileGroup)
+        await writeFile(file(), blockRemoved ? 'Saved.\n' : snapshot.replace('User rules', 'Saved'))
+        await during({ uid, otherGroup })
+      })
+      expect(await readFile(file(), 'utf8')).toBe('Saved.\n')
+      const { mode: endMode, gid } = await stat(file())
+      return { mode: endMode & 0o777, group: gid === otherGroup ? 'other' : 'new file' }
+    }
+
+    it.each([
+      ['no mode change', null, 0o640],
+      ['a narrower mode', 0o440, 0o440],
+      ['a wider mode', 0o660, 0o660]
+    ])('gives the original group back after %s', async (_change, userMode, mode) => {
+      const result = await openWithRules(true, 0o640, async () => {
+        if (userMode !== null) {
+          await chmod(file(), userMode)
+        }
+      })
+      expect(result).toEqual({ mode, group: 'other' })
+    })
+
+    it('drops group access the user set when the original group cannot be given back', async () => {
+      chownFails = true
+      const result = await openWithRules(true, 0o640, () => chmod(file(), 0o440))
+      expect(result).toEqual({ mode: 0o400, group: 'new file' })
+    })
+
+    it('keeps a group the user set without giving it the original group access', async () => {
+      const result = await openWithRules(false, 0o644, ({ uid, otherGroup }) =>
+        chown(file(), uid, otherGroup)
+      )
+      expect(result).toEqual({ mode: 0o600, group: 'other' })
+    })
+
+    it('keeps the mode and group of a file that replaced the published one', async () => {
+      const result = await openWithRules(true, 0o644, async () => {
+        const replacement = `${file()}.save`
+        await writeFile(replacement, await readFile(file()))
+        await chmod(replacement, 0o640)
+        await rename(replacement, file())
+      })
+      expect(result).toEqual({ mode: 0o640, group: 'new file' })
+    })
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a block edited during the open private and reports it',
+    async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await mkdir(join(dir, '.gjc'))
+      await writeFile(file(), 'User rules.\n')
+      await chmod(file(), 0o644)
+      await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+        await writeFile(file(), (await readFile(file(), 'utf8')).replace('private', 'edited'))
+      })
+      expect(await readFile(file(), 'utf8')).toContain('edited rules')
+      expect((await stat(file())).mode & 0o777).toBe(0o600)
+      expect(warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ message: expect.stringContaining('could not remove') })
+      )
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps group bits only when the original group can be restored',
+    async () => {
+      await mkdir(join(dir, '.gjc'))
+      await writeFile(file(), 'User rules.\n')
+      await chmod(file(), 0o640)
+      chownFails = true
+      await withAcpSessionOpen(await launch('private rules'), dir, async () => {})
+      expect(await readFile(file(), 'utf8')).toBe('User rules.\n')
+      expect((await stat(file())).mode & 0o777).toBe(0o600)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    "keeps the restored file readable when another user's file can't be given back",
+    async () => {
+      await mkdir(join(dir, '.gjc'))
+      await writeFile(file(), 'User rules.\n')
+      reportedRulesMode = 0o044
+      chownFails = true
+      await withAcpSessionOpen(await launch('private rules'), dir, async () => {})
+      reportedRulesMode = null
+      expect((await stat(file())).mode & 0o777).toBe(0o400)
+      expect(await readFile(file(), 'utf8')).toBe('User rules.\n')
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps the mode of a private file that replaced the published one',
+    async () => {
+      await mkdir(join(dir, '.gjc'))
+      await writeFile(file(), 'User rules.\n')
+      await chmod(file(), 0o644)
+      await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+        const replacement = `${file()}.save`
+        await writeFile(replacement, 'Private rules.\n', { mode: 0o600 })
+        await rename(replacement, file())
+      })
+      expect(await readFile(file(), 'utf8')).toBe('Private rules.\n')
+      expect((await stat(file())).mode & 0o777).toBe(0o600)
+    }
+  )
+
+  it.each([
+    ['without a save', ''],
+    ['after an unrelated save', 'Saved prefix.\n']
+  ])("keeps the user's own earlier marker pair byte-identical %s", async (_name, prefix) => {
+    const userPair = '<!-- orca:begin -->\nUser notes.\n<!-- orca:end -->\n'
+    await mkdir(join(dir, '.gjc'))
+    await writeFile(
+      file(),
+      `User rules.\n${userPair}\n<!-- orca:begin -->\nstale\n<!-- orca:end -->\n`
+    )
+    await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+      const snapshot = await readFile(file(), 'utf8')
+      expect(snapshot).toContain(userPair)
+      expect(snapshot).toContain('private rules')
+      await writeFile(file(), prefix + snapshot)
+    })
+    expect(await readFile(file(), 'utf8')).toBe(`${prefix}User rules.\n${userPair}`)
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps the file mode when a plain open removes a stale block',
+    async () => {
+      await mkdir(join(dir, '.gjc'))
+      await writeFile(file(), 'User rules.\n\n<!-- orca:begin -->\nstale\n<!-- orca:end -->\n')
+      await chmod(file(), 0o644)
+      await withAcpSessionOpen(await launch(null), dir, async () => {})
+      expect(await readFile(file(), 'utf8')).toBe('User rules.\n')
+      expect((await stat(file())).mode & 0o777).toBe(0o644)
+    }
+  )
+
+  it('removes the temporary file when there were no user rules', async () => {
+    await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+      expect(await readFile(file(), 'utf8')).toContain('private rules')
+    })
+    await expect(lstat(file())).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it.each([
+    ['LF and trailing spaces', 'User rules.  \n\n', 'Saved rules.  \n\n'],
+    ['a CRLF conversion', 'User rules.  \n\n', 'Saved rules.  \r\n\r\n'],
+    ['a trailing carriage return', 'User rules.  \r', 'Saved rules.  \r']
+  ])('keeps the user bytes after an editor saves %s', async (_, user, expected) => {
+    await mkdir(join(dir, '.gjc'))
+    await writeFile(file(), user)
+    await withAcpSessionOpen(await launch('private rules'), dir, async () => {
+      const replacement = `${file()}.save`
+      const snapshot = await readFile(file(), 'utf8')
+      expect(snapshot.startsWith(user)).toBe(true)
+      const saved = snapshot.replace('User', 'Saved')
+      await writeFile(
+        replacement,
+        expected.endsWith('\r\n') ? saved.replaceAll('\n', '\r\n') : saved
+      )
+      await rename(replacement, file())
+    })
+    expect(await readFile(file(), 'utf8')).toBe(expected)
+  })
+
+  it('exposes only the opening chat rules, including when a plain chat opens concurrently', async () => {
+    await mkdir(join(dir, '.gjc'))
+    await writeFile(file(), 'User rules.  \n\n')
+    const [first, plain, second] = await Promise.all([
+      launch('First private rules', 'first'),
+      launch(null, 'plain'),
+      launch('Second private rules', 'second')
+    ])
+    const snapshot = () => readFile(file(), 'utf8')
+    const results = await Promise.all(
+      [first, plain, second].map((input) => withAcpSessionOpen(input, dir, snapshot))
+    )
+    expect(results).toEqual([
+      'User rules.  \n\n\n\n<!-- orca:begin -->\nFirst private rules\n<!-- orca:end -->\n',
+      'User rules.  \n\n',
+      'User rules.  \n\n\n\n<!-- orca:begin -->\nSecond private rules\n<!-- orca:end -->\n'
+    ])
+    expect(await snapshot()).toBe('User rules.  \n\n')
+  })
 })
 
 describe('Hermes context file', () => {
