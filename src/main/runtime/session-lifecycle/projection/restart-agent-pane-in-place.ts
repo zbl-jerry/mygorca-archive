@@ -216,7 +216,7 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
           undefined,
           {
             command: resume.command,
-            env: resume.env,
+            env: session.extraLaunchEnv ? { ...resume.env, ...session.extraLaunchEnv } : resume.env,
             startupCommandDelivery: resume.startupCommandDelivery,
             ...(prompt &&
               followup && {

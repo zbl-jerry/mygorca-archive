@@ -14,6 +14,7 @@ export type PaneRestartSession = {
   alreadyAtRest?: boolean
   useSelectedAccount?: true
   claudeResumeFolder?: ClaudeResumeFolder
+  extraLaunchEnv?: Record<string, string>
 }
 
 export type AgentPaneRestartRefusal =
