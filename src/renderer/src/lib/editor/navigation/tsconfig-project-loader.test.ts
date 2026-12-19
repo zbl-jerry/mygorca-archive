@@ -278,4 +278,156 @@ describe('tsconfig project loader invariants', () => {
       'apps/web/src/x.ts'
     )
   })
+
+  it('marks extends depth cutoffs incomplete without default ownership while caching exact-fit chains', async () => {
+    const chainFiles = (depthCount: number): Record<string, string> => {
+      const files: Record<string, string> = {
+        '/chain/tsconfig.json': `{
+          "include": ["apps/**/*"],
+          "compilerOptions": { "paths": { "@/*": ["./root-src/*"] } },
+          "references": [{ "path": "./apps/ref" }]
+        }`,
+        '/chain/apps/ref/tsconfig.json': `{
+          "extends": "./b1.json",
+          "compilerOptions": { "paths": { "@/*": ["./ref-src/*"] } }
+        }`
+      }
+      for (let i = 1; i <= depthCount; i += 1) {
+        files[`/chain/apps/ref/b${i}.json`] =
+          i < depthCount ? `{ "extends": "./b${i + 1}.json" }` : `{ "files": ["only.ts"] }`
+      }
+      return files
+    }
+
+    const exactFiles = chainFiles(4)
+    let exactReads = 0
+    const exact = await loadWorktreeTsconfigPaths('/chain', async (p) => {
+      exactReads += 1
+      return p in exactFiles ? { content: exactFiles[p] } : null
+    })
+    expect(exact.incomplete).toBeFalsy()
+    const readsAfterExact = exactReads
+    await loadWorktreeTsconfigPaths('/chain', async (p) => {
+      exactReads += 1
+      return p in exactFiles ? { content: exactFiles[p] } : null
+    })
+    expect(exactReads).toBe(readsAfterExact)
+
+    clearTsconfigPathsCache()
+    const cutoffFiles = chainFiles(5)
+    let cutoffReads = 0
+    const cutoff = await loadWorktreeTsconfigPaths('/chain', async (p) => {
+      cutoffReads += 1
+      return p in cutoffFiles ? { content: cutoffFiles[p] } : null
+    })
+    expect(cutoff.incomplete).toBe(true)
+    expect(buildTsconfigAliasCandidates('@/x', cutoff, 'apps/ref/other.ts')[0]).toBe(
+      'root-src/x.ts'
+    )
+    const readsAfterCutoff = cutoffReads
+    await loadWorktreeTsconfigPaths('/chain', async (p) => {
+      cutoffReads += 1
+      return p in cutoffFiles ? { content: cutoffFiles[p] } : null
+    })
+    expect(cutoffReads).toBeGreaterThan(readsAfterCutoff)
+  })
+
+  it('keeps missing required extends and reference dependencies non-cacheable until present', async () => {
+    const extFiles: Record<string, string> = {
+      '/ext-miss/tsconfig.json': `{ "extends": "./generated.json", "include": ["src"] }`
+    }
+    const firstExt = await loadWorktreeTsconfigPaths('/ext-miss', async (p) =>
+      p in extFiles ? { content: extFiles[p] } : null
+    )
+    expect(firstExt.incomplete).toBe(true)
+
+    extFiles['/ext-miss/generated.json'] =
+      `{ "compilerOptions": { "paths": { "@gen/*": ["./gen/*"] } } }`
+    let secondExtReads = 0
+    const secondExt = await loadWorktreeTsconfigPaths('/ext-miss', async (p) => {
+      secondExtReads += 1
+      return p in extFiles ? { content: extFiles[p] } : null
+    })
+    expect(secondExt.incomplete).toBeFalsy()
+    expect(buildTsconfigAliasCandidates('@gen/x', secondExt, 'src/a.ts')[0]).toBe('gen/x.ts')
+    const afterSecondExt = secondExtReads
+    await loadWorktreeTsconfigPaths('/ext-miss', async () => {
+      secondExtReads += 1
+      return null
+    })
+    expect(secondExtReads).toBe(afterSecondExt)
+
+    clearTsconfigPathsCache()
+    const refFiles: Record<string, string> = {
+      '/ref-miss/tsconfig.json': `{ "files": [], "references": [{ "path": "./apps/gen" }] }`
+    }
+    const firstRef = await loadWorktreeTsconfigPaths('/ref-miss', async (p) =>
+      p in refFiles ? { content: refFiles[p] } : null
+    )
+    expect(firstRef.incomplete).toBe(true)
+
+    refFiles['/ref-miss/apps/gen/tsconfig.json'] =
+      `{ "include": ["src"], "compilerOptions": { "paths": { "@g/*": ["./src/*"] } } }`
+    const secondRef = await loadWorktreeTsconfigPaths('/ref-miss', async (p) =>
+      p in refFiles ? { content: refFiles[p] } : null
+    )
+    expect(secondRef.incomplete).toBeFalsy()
+    expect(buildTsconfigAliasCandidates('@g/x', secondRef, 'apps/gen/src/a.ts')[0]).toBe(
+      'apps/gen/src/x.ts'
+    )
+  })
+
+  it('marks capped ancestor discovery incomplete, blocks merged fallback, and reuses negative probe', async () => {
+    const files: Record<string, string> = {
+      '/deep-anc/tsconfig.json': `{ "files": [], "references": [{ "path": "./apps/sibling" }] }`,
+      '/deep-anc/apps/sibling/tsconfig.json': `{
+        "include": ["src"],
+        "compilerOptions": { "paths": { "@/*": ["./sib-src/*"] } }
+      }`
+    }
+    const deepRel = `${Array.from({ length: 18 }, (_, i) => `d${i}`).join('/')}/file.ts`
+    const readFile = async (p: string) => (p in files ? { content: files[p] } : null)
+    const probePathsExist = vi.fn(async (paths: string[]) => paths.map((p) => p in files))
+
+    const first = await loadWorktreeTsconfigPaths('/deep-anc', readFile, 'local', {
+      importerRelativePath: deepRel,
+      probePathsExist
+    })
+    expect(first.incomplete).toBe(true)
+    expect(buildTsconfigAliasCandidates('@/x', first, deepRel)).toEqual([])
+    expect(probePathsExist).toHaveBeenCalledTimes(1)
+
+    const second = await loadWorktreeTsconfigPaths('/deep-anc', readFile, 'local', {
+      importerRelativePath: deepRel,
+      probePathsExist
+    })
+    expect(second.incomplete).toBe(true)
+    expect(buildTsconfigAliasCandidates('@/x', second, deepRel)).toEqual([])
+    expect(probePathsExist).toHaveBeenCalledTimes(1)
+  })
+
+  it('matches filesystem error identifiers instead of path tokens in isConfirmedMissingFileError', () => {
+    expect(isConfirmedMissingFileError({ code: 'EACCES', message: 'ENOENT: fake' })).toBe(false)
+    expect(
+      isConfirmedMissingFileError(new Error('RPC timeout reading /tmp/ENOENT/tsconfig.json'))
+    ).toBe(false)
+    expect(isConfirmedMissingFileError(new Error('Failed to stat /repo/EISDIR/index.ts'))).toBe(
+      false
+    )
+    expect(
+      isConfirmedMissingFileError(
+        new Error("Error invoking remote method 'fs:read': Error: ENOENT: no such file")
+      )
+    ).toBe(true)
+    expect(
+      isConfirmedMissingFileError(
+        new Error("Error invoking remote method 'fs:read': Error: ENOTDIR: not a directory")
+      )
+    ).toBe(true)
+    expect(
+      isConfirmedMissingFileError(
+        new Error("Error invoking remote method 'fs:read': Not a regular file")
+      )
+    ).toBe(true)
+  })
 })

@@ -147,7 +147,8 @@ export async function loadOwningAncestorConfig(args: {
   // Skip already-loaded config paths, not whole directories (a tooling config doesn't own the dir).
   const knownPaths = new Set(rootProjects.map((project) => project.configPath))
   const candidates: string[] = []
-  for (const dir of ancestorDirsBelowRoot(importerRelativePath)) {
+  const { dirs, truncated: ancestorTruncated } = ancestorDirsBelowRoot(importerRelativePath)
+  for (const dir of dirs) {
     for (const name of ['tsconfig.json', 'jsconfig.json']) {
       const rel = `${dir}/${name}`
       if (!knownPaths.has(rel)) {
@@ -156,13 +157,13 @@ export async function loadOwningAncestorConfig(args: {
     }
   }
   if (candidates.length === 0) {
-    return { config: null, incomplete: false }
+    return { config: null, incomplete: ancestorTruncated }
   }
   const probeKey = `${cacheScopeKey}\0${worktreePath}\0${candidates.join('\0')}`
   const cachedProbe = ancestorProbeCache.get(probeKey)
   if (cachedProbe !== undefined) {
     if (cachedProbe.length === 0) {
-      return { config: null, incomplete: false }
+      return { config: null, incomplete: ancestorTruncated }
     }
     let firstCached: TsconfigPathsConfig | null = null
     let sawUncached = false
@@ -180,7 +181,7 @@ export async function loadOwningAncestorConfig(args: {
       }
     }
     if (!sawUncached) {
-      return { config: firstCached, incomplete: false }
+      return { config: firstCached, incomplete: ancestorTruncated }
     }
   } else if (passive) {
     for (let i = 0; i < candidates.length; i += 1) {
@@ -239,5 +240,5 @@ export async function loadOwningAncestorConfig(args: {
       return { config: graph, incomplete }
     }
   }
-  return { config: firstLoaded, incomplete }
+  return { config: firstLoaded, incomplete: incomplete || ancestorTruncated }
 }

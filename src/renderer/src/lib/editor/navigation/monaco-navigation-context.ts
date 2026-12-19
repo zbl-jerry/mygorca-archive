@@ -143,16 +143,15 @@ function resolveWorktreeRoot(
 export function isConfirmedMissingFileError(error: unknown): boolean {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const code = error.code
-    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
-      return true
+    if (typeof code === 'string' && code.length > 0) {
+      return code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR'
     }
   }
-  const message = error instanceof Error ? error.message : String(error)
-  return (
-    message === 'Not a regular file' ||
-    /\b(?:ENOENT|EISDIR)\b/.test(message) ||
-    /ENOTDIR:\s*not a directory/i.test(message)
-  )
+  const raw = error instanceof Error ? error.message : String(error)
+  const message = raw
+    .trim()
+    .replace(/^(?:Error invoking remote method '[^']+':\s*)?(?:Error:\s*)?/, '')
+  return message === 'Not a regular file' || /^(?:ENOENT|ENOTDIR|EISDIR)(?::|\s|$)/.test(message)
 }
 
 export function resolveModelNavContext(

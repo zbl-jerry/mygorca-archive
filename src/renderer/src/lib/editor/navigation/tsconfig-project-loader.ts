@@ -9,28 +9,25 @@ import {
 import {
   createLoadBudget,
   dirnameRel,
-  mapBudgetedBatches,
   mergeUniqueByPath,
-  resolveRelativeConfigPath,
-  runWithReadSlot,
   setBoundedGeneration,
   type LoadBudget
 } from './tsconfig-config-dir'
 import {
+  MAX_READ_CONCURRENCY,
+  resolveProjectWithExtends,
+  type GraphCtx,
+  type TsconfigReadFile
+} from './tsconfig-extends-loader'
+import {
   EMPTY_CONFIG,
   MAX_TSCONFIG_BYTES,
-  mergeExtendedTsconfig,
   mergeTsconfigConfigs,
-  parseTsconfigPathsJson,
   type TsconfigPathsConfig
 } from './tsconfig-paths-resolver'
-import { mergeTsconfigOwnershipScope, type TsconfigProject } from './tsconfig-project-ownership'
+import type { TsconfigProject } from './tsconfig-project-ownership'
 
-export type { TsconfigPathsProbe }
-
-export type TsconfigReadFile = (
-  filePath: string
-) => Promise<{ content: string; isBinary?: boolean } | null>
+export type { TsconfigPathsProbe, TsconfigReadFile }
 
 export type LoadWorktreeTsconfigOptions = {
   importerRelativePath?: string
@@ -40,21 +37,12 @@ export type LoadWorktreeTsconfigOptions = {
   passive?: boolean
 }
 
-type ResolvedProjectNode = {
-  project: TsconfigProject
-  hasExplicitPaths: boolean
-  referencePaths: string[]
-  truncated: boolean
-}
-
 const CACHE_MAX_WORKTREES = 32
 const CACHE_TTL_MS = 30_000
 const MAX_PROJECTS = 32
-const MAX_EXTENDS_DEPTH = 4
 const MAX_REFERENCE_DEPTH = 3
 const MAX_CONFIG_READS_ACTIVE = 48
 const MAX_CONFIG_READS_PASSIVE = 16
-const MAX_READ_CONCURRENCY = 4
 
 const configCache = createTimedLruCache<TsconfigPathsConfig>(CACHE_MAX_WORKTREES, CACHE_TTL_MS)
 const configCacheGenerations = new Map<string, number>()
@@ -68,85 +56,11 @@ export function clearTsconfigPathsCache(): void {
   clearTsconfigAncestorCaches()
 }
 
-function makeBudget(options?: LoadWorktreeTsconfigOptions): LoadBudget {
-  return createLoadBudget(
+const makeBudget = (options?: LoadWorktreeTsconfigOptions): LoadBudget =>
+  createLoadBudget(
     options?.passive ? MAX_CONFIG_READS_PASSIVE : MAX_CONFIG_READS_ACTIVE,
     options?.signal
   )
-}
-
-type GraphCtx = { worktreePath: string; readFile: TsconfigReadFile; budget: LoadBudget }
-
-async function resolveProjectWithExtends(
-  ctx: GraphCtx,
-  configPath: string,
-  templateConfigDir: string,
-  depth: number,
-  visited: Set<string>,
-  rawText?: string
-): Promise<ResolvedProjectNode | null> {
-  if (depth > MAX_EXTENDS_DEPTH || visited.has(configPath)) {
-    return null
-  }
-  if (ctx.budget.signal?.aborted) {
-    ctx.budget.hadReadError = true
-    return null
-  }
-  visited.add(configPath)
-  const fileData =
-    rawText !== undefined
-      ? { content: rawText }
-      : await runWithReadSlot(ctx.budget, MAX_READ_CONCURRENCY, () =>
-          ctx.readFile(joinWorktreePath(ctx.worktreePath, configPath))
-        ).then((res) => (res.ok ? res.value : null))
-  if (!fileData || fileData.isBinary || fileData.content.length > MAX_TSCONFIG_BYTES) {
-    return null
-  }
-  const configDir = dirnameRel(configPath)
-  const isJsConfig = configPath.endsWith('/jsconfig.json') || configPath === 'jsconfig.json'
-  const parsed = parseTsconfigPathsJson(fileData.content, configDir, templateConfigDir, isJsConfig)
-  if (parsed.invalid) {
-    return null
-  }
-  const resolvedRefs = parsed.referencePaths
-    .map((p) => resolveRelativeConfigPath(configDir, p, '/tsconfig.json'))
-    .filter((p): p is string => p !== null)
-  // TypeScript 5.0+ array `extends` gives later entries precedence over earlier ones.
-  const extPaths = parsed.extendsPaths
-    .toReversed()
-    .map((ext) => resolveRelativeConfigPath(configDir, ext, '.json'))
-    .filter((p): p is string => p !== null)
-  const parents = await mapBudgetedBatches(extPaths, MAX_READ_CONCURRENCY, ctx.budget, (ext) =>
-    resolveProjectWithExtends(ctx, ext, templateConfigDir, depth + 1, new Set(visited))
-  )
-  let { config, scope } = parsed
-  let truncated = Boolean(parsed.truncated)
-  for (const parent of parents) {
-    if (!parent) {
-      continue
-    }
-    truncated ||= parent.truncated
-    const { project } = parent
-    config = mergeExtendedTsconfig(config, {
-      ...project,
-      hasExplicitPaths: parent.hasExplicitPaths
-    })
-    scope = mergeTsconfigOwnershipScope(scope, project.scope)
-  }
-  return {
-    project: {
-      configPath,
-      configDir,
-      baseUrl: config.baseUrl,
-      hasExplicitBaseUrl: Boolean(config.hasExplicitBaseUrl),
-      rules: config.rules,
-      scope
-    },
-    hasExplicitPaths: Boolean(config.hasExplicitPaths),
-    referencePaths: resolvedRefs,
-    truncated
-  }
-}
 
 async function loadTsconfigGraphFromEntry(
   ctx: GraphCtx,
@@ -161,15 +75,13 @@ async function loadTsconfigGraphFromEntry(
   ]
   let truncated = false
   for (let depth = 0; depth <= MAX_REFERENCE_DEPTH && frontier.length > 0; depth += 1) {
-    if (projects.length >= MAX_PROJECTS) {
-      truncated = true
-      break
-    }
     const nextFrontier: { configPath: string }[] = []
     let offset = 0
     while (offset < frontier.length && projects.length < MAX_PROJECTS) {
-      const noBudget = budget.readsRemaining <= 0 && frontier[offset].initialText === undefined
-      if (budget.signal?.aborted || noBudget) {
+      if (
+        budget.signal?.aborted ||
+        (budget.readsRemaining <= 0 && frontier[offset].initialText === undefined)
+      ) {
         budget.hadReadError = true
         frontier = []
         break
@@ -191,8 +103,12 @@ async function loadTsconfigGraphFromEntry(
           )
         )
       )
-      for (const loaded of level) {
-        if (!loaded || projects.length >= MAX_PROJECTS) {
+      for (let i = 0; i < level.length; i += 1) {
+        const loaded = level[i]
+        if (!loaded) {
+          if (batch[i].initialText === undefined) {
+            budget.hadReadError = true
+          }
           continue
         }
         truncated ||= loaded.truncated

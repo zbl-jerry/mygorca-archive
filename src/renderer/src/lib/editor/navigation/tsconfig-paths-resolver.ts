@@ -46,6 +46,7 @@ export type ParsedTsconfig = {
   scope: TsconfigProjectScope
   invalid?: boolean
   truncated?: boolean
+  extendsTruncated?: boolean
 }
 
 const EMPTY_SCOPE: TsconfigProjectScope = {
@@ -106,9 +107,12 @@ export function parseTsconfigPathsJson(
     const clean = rawPath.trim().replace(/\\/g, '/')
     return clean.endsWith('.json') ? clean : `${clean.replace(/\/+$/, '')}/tsconfig.json`
   })
-  const truncated =
-    dedupedExtends.length > MAX_EXTENDS_PER_CONFIG || validRefs.length > MAX_REFERENCE_CONFIGS
-  const meta = truncated ? { truncated: true } : {}
+  const extendsTruncated = dedupedExtends.length > MAX_EXTENDS_PER_CONFIG
+  const truncated = extendsTruncated || validRefs.length > MAX_REFERENCE_CONFIGS
+  const meta = {
+    ...(truncated ? { truncated: true } : {}),
+    ...(extendsTruncated ? { extendsTruncated: true } : {})
+  }
   const compilerOptions: unknown = Reflect.get(raw, 'compilerOptions')
   if (typeof compilerOptions !== 'object' || compilerOptions === null) {
     return { config: EMPTY_CONFIG, extendsPaths, referencePaths, scope, ...meta }
@@ -235,28 +239,19 @@ function collectAliasBases(
   let matchedRule = false
   for (const rule of rules) {
     const ruleBase = rule.baseUrl ?? baseUrl
-    if (
-      !rule.hasWildcard ||
-      specifier.length < rule.prefix.length + rule.suffix.length ||
-      !specifier.startsWith(rule.prefix) ||
-      !specifier.endsWith(rule.suffix)
-    ) {
-      if (!rule.hasWildcard && specifier === rule.prefix) {
-        matchedRule = true
-        for (const target of rule.targets) {
-          addBase(resolveTsconfigRuleTarget(ruleBase, rule.configDir, target))
-        }
-        if (firstMatchOnly) {
-          break
-        }
-      }
+    const isExact = !rule.hasWildcard && specifier === rule.prefix
+    const isWild =
+      rule.hasWildcard &&
+      specifier.length >= rule.prefix.length + rule.suffix.length &&
+      specifier.startsWith(rule.prefix) &&
+      specifier.endsWith(rule.suffix)
+    if (!isExact && !isWild) {
       continue
     }
     matchedRule = true
-    const matched = specifier.slice(
-      rule.prefix.length,
-      rule.suffix.length > 0 ? specifier.length - rule.suffix.length : specifier.length
-    )
+    const matched = isWild
+      ? specifier.slice(rule.prefix.length, specifier.length - rule.suffix.length)
+      : undefined
     for (const target of rule.targets) {
       addBase(resolveTsconfigRuleTarget(ruleBase, rule.configDir, target, matched))
     }

@@ -59,10 +59,13 @@ export function resolveRelativeConfigPath(
   return normalizePosixUnderRoot(joinBaseAndTarget(baseDir, withExt))
 }
 
-export function ancestorDirsBelowRoot(importerRelativePath: string, maxDepth = 16): string[] {
+export function ancestorDirsBelowRoot(
+  importerRelativePath: string,
+  maxDepth = 16
+): { dirs: string[]; truncated: boolean } {
   const normalized = normalizePosixUnderRoot(importerRelativePath)
   if (!normalized) {
-    return []
+    return { dirs: [], truncated: false }
   }
   const dirs: string[] = []
   let dir = dirnameRel(normalized)
@@ -70,7 +73,7 @@ export function ancestorDirsBelowRoot(importerRelativePath: string, maxDepth = 1
     dirs.push(dir)
     dir = dirnameRel(dir)
   }
-  return dirs
+  return { dirs, truncated: Boolean(dir) }
 }
 
 export type LoadBudget = {

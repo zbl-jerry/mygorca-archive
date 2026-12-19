@@ -13,6 +13,7 @@ export type TsconfigProjectScope = {
   checkJs?: boolean
   outDir?: string
   isJsConfig: boolean
+  incompleteInheritance?: boolean
 }
 
 export type TsconfigProject = {
@@ -100,26 +101,17 @@ export function parseTsconfigOwnershipScope(
   const include = parsePatternList(Reflect.get(raw, 'include'), configDirRel, templateConfigDirRel)
   const exclude = parsePatternList(Reflect.get(raw, 'exclude'), configDirRel, templateConfigDirRel)
   const compilerOptions: unknown = Reflect.get(raw, 'compilerOptions')
-  let allowJs: boolean | undefined
-  let checkJs: boolean | undefined
-  let outDir: string | undefined
-  if (typeof compilerOptions === 'object' && compilerOptions !== null) {
-    const rawAllowJs: unknown = Reflect.get(compilerOptions, 'allowJs')
-    const rawCheckJs: unknown = Reflect.get(compilerOptions, 'checkJs')
-    const rawOutDir: unknown = Reflect.get(compilerOptions, 'outDir')
-    if (typeof rawAllowJs === 'boolean') {
-      allowJs = rawAllowJs
-    }
-    if (typeof rawCheckJs === 'boolean') {
-      checkJs = rawCheckJs
-    }
-    if (typeof rawOutDir === 'string' && rawOutDir.trim().length > 0) {
-      const normalizedOutDir = resolveTsconfigBaseUrl(rawOutDir, configDirRel, templateConfigDirRel)
-      if (normalizedOutDir !== null) {
-        outDir = normalizedOutDir
-      }
-    }
-  }
+  const co =
+    typeof compilerOptions === 'object' && compilerOptions !== null ? compilerOptions : null
+  const rawAllowJs: unknown = co ? Reflect.get(co, 'allowJs') : undefined
+  const rawCheckJs: unknown = co ? Reflect.get(co, 'checkJs') : undefined
+  const rawOutDir: unknown = co ? Reflect.get(co, 'outDir') : undefined
+  const allowJs = typeof rawAllowJs === 'boolean' ? rawAllowJs : undefined
+  const checkJs = typeof rawCheckJs === 'boolean' ? rawCheckJs : undefined
+  const outDir =
+    typeof rawOutDir === 'string' && rawOutDir.trim()
+      ? (resolveTsconfigBaseUrl(rawOutDir, configDirRel, templateConfigDirRel) ?? undefined)
+      : undefined
   return {
     files,
     hasExplicitFiles,
@@ -148,7 +140,10 @@ export function mergeTsconfigOwnershipScope(
     allowJs: child.allowJs ?? parent.allowJs,
     checkJs: child.checkJs ?? parent.checkJs,
     outDir: child.outDir ?? parent.outDir,
-    isJsConfig: child.isJsConfig || parent.isJsConfig
+    isJsConfig: child.isJsConfig || parent.isJsConfig,
+    ...(child.incompleteInheritance || parent.incompleteInheritance
+      ? { incompleteInheritance: true }
+      : {})
   }
 }
 
@@ -253,7 +248,7 @@ function matchOwnershipTier(
   }
   const effectiveInclude = scope.hasExplicitInclude
     ? scope.include
-    : scope.hasExplicitFiles
+    : scope.hasExplicitFiles || scope.incompleteInheritance
       ? []
       : [project.configDir ? `${project.configDir}/**/*` : '**/*']
   if (effectiveInclude.length === 0) {
