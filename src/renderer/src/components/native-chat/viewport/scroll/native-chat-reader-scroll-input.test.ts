@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { readNativeChatVisualFrameMessage } from '../../../../../../shared/native-chat/visuals/native-chat-visual-shell'
 import { useNativeChatReaderScrollInput } from './native-chat-reader-scroll-input'
@@ -55,4 +55,54 @@ it('keeps following when the press lands with the chat at its end', () => {
   expect(callbacks.onReaderAct).toHaveBeenCalledOnce()
   expect(callbacks.onLeaveEnd).not.toHaveBeenCalled()
   expect(callbacks.onScrollGesture).toHaveBeenCalledWith({ kind: 'content-press' })
+})
+
+it('ignores horizontal-dominant wheel and press inside overflowing scrollers but keeps diagonal wheels over plain text', () => {
+  const callbacks = {
+    onReaderScroll: vi.fn(),
+    onTakeScroll: vi.fn(),
+    onLeaveEnd: vi.fn(),
+    onScrollGesture: vi.fn(),
+    onReaderAct: vi.fn()
+  }
+  const transcript = transcriptAt(1000)
+  const codeBlock = document.createElement('pre')
+  codeBlock.style.overflowX = 'auto'
+  Object.defineProperty(codeBlock, 'scrollWidth', { configurable: true, get: () => 400 })
+  Object.defineProperty(codeBlock, 'clientWidth', { configurable: true, get: () => 100 })
+  const plainText = document.createElement('p')
+  transcript.append(codeBlock, plainText)
+  document.body.append(transcript)
+  const scrollRef = { current: transcript }
+  const { result } = renderHook(() => useNativeChatReaderScrollInput(scrollRef, callbacks))
+  const wheelEvent = (target: Element, deltaX: number, deltaY: number) =>
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: reads only these fields.
+    ({ ctrlKey: false, deltaX, deltaY, target, currentTarget: transcript }) as never
+  const pointerEvent = (target: Element) =>
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: reads only these fields.
+    ({ target, currentTarget: transcript }) as never
+
+  try {
+    act(() => {
+      result.current.scrollerProps.onWheel?.(wheelEvent(codeBlock, 40, 10))
+      result.current.scrollerProps.onPointerDown?.(pointerEvent(codeBlock))
+    })
+    expect(callbacks.onReaderAct).toHaveBeenCalledOnce()
+    expect(callbacks.onReaderScroll).not.toHaveBeenCalled()
+    expect(callbacks.onLeaveEnd).not.toHaveBeenCalled()
+    expect(callbacks.onScrollGesture).not.toHaveBeenCalled()
+
+    act(() => {
+      result.current.scrollerProps.onWheel?.(wheelEvent(codeBlock, 5, -40))
+    })
+    expect(callbacks.onReaderScroll).toHaveBeenCalledTimes(1)
+    expect(callbacks.onLeaveEnd).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      result.current.scrollerProps.onWheel?.(wheelEvent(plainText, 40, 10))
+    })
+    expect(callbacks.onReaderScroll).toHaveBeenCalledTimes(2)
+  } finally {
+    transcript.remove()
+  }
 })

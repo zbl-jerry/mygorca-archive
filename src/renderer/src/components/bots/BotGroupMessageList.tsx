@@ -1,14 +1,25 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { Fragment, useCallback, useLayoutEffect, useRef } from 'react'
 import { defaultRangeExtractor, elementScroll, type Range } from '@tanstack/react-virtual'
 import { useWindowedVirtualizer } from '@/lib/list-interaction/use-windowed-command-virtualizer'
 import type { ProgrammaticScrollMarks } from '@/lib/list-interaction/virtualized-scrolling/programmatic-scroll-marks'
 import type { BotGroup, BotGroupMessage } from '../../../../shared/bots/bot-group'
 import type { NativeChatMessage } from '../../../../shared/native-chat/native-chat-types'
 import { MessageRow } from '../native-chat/messages/rows/NativeChatMessageRow'
+import {
+  geometryOf,
+  type ScrollGeometry
+} from '../native-chat/viewport/scroll/native-chat-autoscroll'
 import { measureNativeChatRowElement } from '../native-chat/viewport/virtualization/use-native-chat-kept-row-sizes'
 import { useNativeChatRowMeasure } from '../native-chat/viewport/virtualization/use-native-chat-row-measure'
-import { useNativeChatScrollMargin } from '../native-chat/viewport/virtualization/use-native-chat-scroll-margin'
-import { useNativeChatViewMemory } from '../native-chat/pane/ownership/native-chat-view-memory'
+import {
+  hasUnseenScrollWrite,
+  useNativeChatScrollMargin
+} from '../native-chat/viewport/virtualization/use-native-chat-scroll-margin'
+import {
+  useBotGroupKeptRowSizesEffects,
+  useBotGroupKeptRowSizesState,
+  useBotGroupReadingAnchor
+} from './use-bot-group-reading-anchor'
 import type { BotGroupRoomLinks } from './use-bot-group-room-links'
 import type { useBotGroupFileContexts } from './BotGroupTranscriptOwner'
 import type { BotGroupSession } from './BotGroupSessionReader'
@@ -20,9 +31,6 @@ import { BotGroupRemoteAsk } from './BotGroupRemoteAsk'
 const BOT_GROUP_WINDOW_OVERSCAN = 6
 
 type TimelineMessage = BotGroupMessage & { detached?: true }
-type BotGroupReadingAnchor =
-  | { atEnd: true }
-  | { atEnd: false; messageId: string; offsetInRow: number }
 type BotGroupFileContexts = ReturnType<typeof useBotGroupFileContexts>
 type BotGroupFileContext = BotGroupFileContexts extends ReadonlyMap<string, infer V> ? V : never
 
@@ -35,9 +43,17 @@ export function BotGroupMessageList({
   isVisible,
   findActive,
   scrollRef,
+  contentRef,
   programmaticScrollMarks,
   readerAtEnd,
+  isFollowingEnd,
   leaveEnd,
+  scrollToEnd,
+  recordApplicationGeometry,
+  resetReaderAnchor,
+  shiftReaderAnchor,
+  readerAnchorSuspendedRef,
+  onUserNavigationRef,
   ownerRows,
   roomContext,
   fileContexts,
@@ -56,9 +72,17 @@ export function BotGroupMessageList({
   isVisible: boolean
   findActive: boolean
   scrollRef: React.RefObject<HTMLDivElement | null>
+  contentRef: React.RefObject<HTMLDivElement | null>
   programmaticScrollMarks: ProgrammaticScrollMarks
   readerAtEnd: () => boolean
+  isFollowingEnd: () => boolean
   leaveEnd: () => void
+  scrollToEnd: () => void
+  recordApplicationGeometry: (geometry: ScrollGeometry) => void
+  resetReaderAnchor: () => void
+  shiftReaderAnchor: (delta: number) => void
+  readerAnchorSuspendedRef: React.RefObject<boolean>
+  onUserNavigationRef: React.RefObject<(() => void) | null>
   ownerRows: ReadonlyMap<string, NativeChatMessage>
   roomContext: BotGroupFileContext | null
   fileContexts: ReadonlyMap<string, BotGroupFileContext>
@@ -96,6 +120,7 @@ export function BotGroupMessageList({
     [findActive]
   )
   const restoredAnchorKeyRef = useRef<string | null>(null)
+  const keptRowSizes = useBotGroupKeptRowSizesState()
   const { virtualizer, virtualItems, totalSize } = useWindowedVirtualizer(
     {
       count: messages.length,
@@ -103,6 +128,7 @@ export function BotGroupMessageList({
       estimateSize,
       getItemKey,
       measureElement: measureNativeChatRowElement,
+      initialMeasurementsCache: keptRowSizes.initialMeasurementsCache,
       rangeExtractor,
       overscan: BOT_GROUP_WINDOW_OVERSCAN,
       gap: 0,
@@ -118,10 +144,15 @@ export function BotGroupMessageList({
         const landing = element?.scrollTop
         if (element && previous !== undefined && landing !== undefined && landing !== previous) {
           programmaticScrollMarks.mark(landing)
+          recordApplicationGeometry(geometryOf(element))
+          shiftReaderAnchor(landing - previous)
         }
       }
     },
     (item, _delta, instance) => {
+      if (isFollowingEnd()) {
+        return false
+      }
       // Do not shift scrollTop when the restored anchor row first measures above the fold.
       if (
         restoredAnchorKeyRef.current !== null &&
@@ -131,6 +162,9 @@ export function BotGroupMessageList({
         return false
       }
       const offset = instance.scrollOffset ?? 0
+      if (hasUnseenScrollWrite(offset, scrollRef.current)) {
+        return false
+      }
       const firstMeasure = !instance.itemSizeCache.has(item.key)
       return firstMeasure
         ? item.start < offset
@@ -140,98 +174,41 @@ export function BotGroupMessageList({
   useLayoutEffect(() => {
     virtualizerScrollOffset.current = () => virtualizer.scrollOffset
   }, [virtualizer])
-
-  // Anchor reading position by message id + row offset so remounting with estimated row heights lands on the exact row.
-  const readingAnchorMemory = useNativeChatViewMemory<BotGroupReadingAnchor>(
-    'bot-group-reading-anchor'
-  )
-  const restoredAnchorRef = useRef(false)
-  const latestAnchorRef = useRef<BotGroupReadingAnchor>({ atEnd: true })
-  const latestMessagesRef = useRef(messages)
-  const latestVirtualizerRef = useRef(virtualizer)
+  // Re-pin following readers when same-frame shrink+grow swaps leave totalSize changed.
   useLayoutEffect(() => {
-    latestMessagesRef.current = messages
-    latestVirtualizerRef.current = virtualizer
-  }, [messages, virtualizer])
-
-  // Track the current row anchor on scroll in a ref (zero view-memory writes during scroll) so
-  // unmount cleanup never depends on ancestor scrollRef.current still being attached in React 19.
-  useEffect(() => {
     const element = scrollRef.current
-    if (!element || !isVisible) {
+    if (!isVisible || !isFollowingEnd() || !element) {
       return
     }
-    const capture = (): void => {
-      if (readerAtEnd()) {
-        latestAnchorRef.current = { atEnd: true }
-        return
-      }
-      const scrollTop = element.scrollTop
-      const anchor = latestVirtualizerRef.current.getVirtualItemForOffset(scrollTop)
-      const message = anchor ? latestMessagesRef.current[anchor.index] : undefined
-      latestAnchorRef.current =
-        anchor && message
-          ? {
-              atEnd: false,
-              messageId: message.id,
-              offsetInRow: Math.max(0, scrollTop - anchor.start)
-            }
-          : { atEnd: true }
+    const previous = element.scrollTop
+    scrollToEnd()
+    if (element.scrollTop !== previous) {
+      recordApplicationGeometry(geometryOf(element))
     }
-    element.addEventListener('scroll', capture, { passive: true })
-    return () => {
-      element.removeEventListener('scroll', capture)
-    }
-  }, [isVisible, readerAtEnd, scrollRef])
-
-  // Restore only once the virtualizer itself has attached its scrollElement (after commit 2's
-  // layout effect); before attachment getOffsetForIndex returns [0, 'start'].
-  const attachedScrollElement = virtualizer.scrollElement
-  useEffect(() => {
-    if (restoredAnchorRef.current || !isVisible || messages.length === 0) {
-      return
-    }
-    const element = scrollRef.current
-    if (!attachedScrollElement || !element) {
-      return
-    }
-    restoredAnchorRef.current = true
-    const saved = readingAnchorMemory.saved
-    if (!saved || saved.atEnd) {
-      return
-    }
-    const index = messages.findIndex((message) => message.id === saved.messageId)
-    if (index === -1) {
-      return
-    }
-    const offset = virtualizer.getOffsetForIndex(index, 'start')
-    if (!offset) {
-      return
-    }
-    leaveEnd()
-    restoredAnchorKeyRef.current = saved.messageId
-    const target = Math.max(0, offset[0] + saved.offsetInRow)
-    element.scrollTop = target
-    programmaticScrollMarks.mark(element.scrollTop)
-    latestAnchorRef.current = saved
-  }, [
-    attachedScrollElement,
+  }, [isFollowingEnd, isVisible, recordApplicationGeometry, scrollRef, scrollToEnd, totalSize])
+  useBotGroupKeptRowSizesEffects({
+    saved: keptRowSizes.saved,
+    write: keptRowSizes.write,
+    virtualizer,
     isVisible,
-    leaveEnd,
+    messages
+  })
+  useBotGroupReadingAnchor({
     messages,
-    programmaticScrollMarks,
-    readingAnchorMemory.saved,
-    scrollMargin,
+    isVisible,
     scrollRef,
-    virtualizer
-  ])
-
-  useEffect(
-    () => () => {
-      readingAnchorMemory.write(latestAnchorRef.current)
-    },
-    [readingAnchorMemory]
-  )
+    contentRef,
+    virtualizer,
+    totalSize,
+    scrollMargin,
+    programmaticScrollMarks,
+    readerAtEnd,
+    leaveEnd,
+    resetReaderAnchor,
+    readerAnchorSuspendedRef,
+    restoredAnchorKeyRef,
+    onUserNavigationRef
+  })
   const measureRow = useNativeChatRowMeasure(virtualizer, isVisible)
 
   return (

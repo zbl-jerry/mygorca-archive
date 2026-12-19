@@ -4,6 +4,7 @@ import {
   geometryOf,
   isNearBottom,
   NATIVE_CHAT_FOLLOW_REARM_PX,
+  type ReaderGesture,
   type ScrollGeometry
 } from '../native-chat/viewport/scroll/native-chat-autoscroll'
 import { useNativeChatReaderScrollInput } from '../native-chat/viewport/scroll/native-chat-reader-scroll-input'
@@ -40,6 +41,12 @@ export function useBotTranscriptFollow({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
+  const pendingApplicationGeometryRef = useRef<ScrollGeometry | null>(null)
+  const readerAnchorSuspendedRef = useRef(false)
+  const onUserNavigationRef = useRef<(() => void) | null>(null)
+  const notifyUserNavigation = useCallback(() => {
+    onUserNavigationRef.current?.()
+  }, [])
   const [marks] = useState(createProgrammaticScrollMarks)
   const scrollTo = useCallback(
     (offset: number) => {
@@ -54,6 +61,15 @@ export function useBotTranscriptFollow({
     },
     [marks]
   )
+  const scrollToEnd = useCallback(() => scrollTo(scrollRef.current?.scrollHeight ?? 0), [scrollTo])
+  const recordApplicationGeometry = useCallback((geometry: ScrollGeometry) => {
+    pendingApplicationGeometryRef.current = geometry
+  }, [])
+  const takePendingApplicationGeometry = useCallback(() => {
+    const geometry = pendingApplicationGeometryRef.current
+    pendingApplicationGeometryRef.current = null
+    return geometry
+  }, [])
   const scroll = useNativeChatTranscriptScroll({
     scrollRef,
     contentRef,
@@ -82,8 +98,9 @@ export function useBotTranscriptFollow({
       [scrollTo]
     ),
     isAlignPending: useCallback(() => false, []),
-    scrollToEnd: useCallback(() => scrollTo(scrollRef.current?.scrollHeight ?? 0), [scrollTo]),
+    scrollToEnd,
     restoreScrollOffset: scrollTo,
+    takePendingApplicationGeometry,
     consumeProgrammaticScroll: useCallback(
       (event: Event, previous: ScrollGeometry | null) => {
         const element = scrollRef.current
@@ -116,12 +133,17 @@ export function useBotTranscriptFollow({
     { markProgrammaticScroll: marks.mark },
     scroll
   )
-  const recordAnchor = useBotTranscriptReaderAnchor({
+  const {
+    onScroll: recordAnchor,
+    resetAnchor: resetReaderAnchor,
+    shiftAnchor: shiftReaderAnchor
+  } = useBotTranscriptReaderAnchor({
     scrollRef,
     contentRef,
     followingEnd: scroll.isFollowingEnd,
     scrollTo,
-    enabled: !disableReaderAnchor
+    enabled: !disableReaderAnchor,
+    suspendedRef: readerAnchorSuspendedRef
   })
   const followScroll = scroll.onScroll
   const onScroll = useCallback(
@@ -131,13 +153,47 @@ export function useBotTranscriptFollow({
     },
     [followScroll, recordAnchor]
   )
+  const {
+    forwardedGesture: scrollForwardedGesture,
+    scrollMessageToTop: baseScrollMessageToTop,
+    scrollToBottom: baseScrollToBottom
+  } = scroll
+  const onScrollGesture = useCallback(
+    (gesture: ReaderGesture) => {
+      scrollForwardedGesture(gesture)
+      notifyUserNavigation()
+    },
+    [notifyUserNavigation, scrollForwardedGesture]
+  )
   const reader = useNativeChatReaderScrollInput(scrollRef, {
     onReaderScroll: noop,
     onLeaveEnd: scroll.readerLeavesEnd,
-    onScrollGesture: scroll.forwardedGesture
+    onScrollGesture
   })
+  const { revealFindMatch: baseRevealFindMatch } = reader
+  const revealFindMatch = useCallback(
+    (...args: Parameters<typeof baseRevealFindMatch>) => {
+      const result = baseRevealFindMatch(...args)
+      notifyUserNavigation()
+      return result
+    },
+    [baseRevealFindMatch, notifyUserNavigation]
+  )
+  const jumpToLatest = useCallback(
+    (reason?: 'send') => {
+      baseScrollToBottom(reason)
+      notifyUserNavigation()
+    },
+    [baseScrollToBottom, notifyUserNavigation]
+  )
+  const scrollMessageToTop = useCallback(
+    (row: HTMLElement, edge?: 'start' | 'end', inset?: number) => {
+      baseScrollMessageToTop(row, edge, inset)
+      notifyUserNavigation()
+    },
+    [baseScrollMessageToTop, notifyUserNavigation]
+  )
   // Group transcripts render every loaded row, so a reply can jump directly to its original.
-  const { scrollMessageToTop } = scroll
   const revealMessage = useCallback(
     ({ messageId }: NativeChatRevealMessage, probe: boolean) => {
       const row = contentRef.current?.querySelector<HTMLElement>(
@@ -159,12 +215,12 @@ export function useBotTranscriptFollow({
   const transcriptRef = useMemo(
     () => ({
       current: {
-        revealFindMatch: reader.revealFindMatch,
+        revealFindMatch,
         messageCopyText: rows?.messageCopyText ?? noCopyText,
         messageReplyBot: rows?.messageReplyBot
       }
     }),
-    [reader.revealFindMatch, rows]
+    [revealFindMatch, rows]
   )
   return {
     scrollRef,
@@ -172,9 +228,16 @@ export function useBotTranscriptFollow({
     scrollerProps: { ...reader.scrollerProps, onScroll },
     toolRunScroll,
     showJump: scroll.showJump,
-    jumpToLatest: scroll.scrollToBottom,
+    jumpToLatest,
     readerAtEnd: scroll.readerAtEnd,
+    isFollowingEnd: scroll.isFollowingEnd,
     leaveEnd: scroll.readerLeavesEnd,
+    scrollToEnd,
+    recordApplicationGeometry,
+    resetReaderAnchor,
+    shiftReaderAnchor,
+    readerAnchorSuspendedRef,
+    onUserNavigationRef,
     forwardedGesture: reader.forwardedGesture,
     transcriptRef,
     scrollMessageToTop,

@@ -29,8 +29,28 @@ function isEditableTarget(target: EventTarget): boolean {
   )
 }
 
+/** True when `target` sits inside a horizontally overflowing descendant of `boundary`. */
+export function hasHorizontallyScrollableAncestor(
+  target: EventTarget | null,
+  boundary: HTMLElement
+): boolean {
+  if (!(target instanceof Element) || !boundary.contains(target)) {
+    return false
+  }
+  for (let node: Element | null = target; node && node !== boundary; node = node.parentElement) {
+    const overflowX = getComputedStyle(node).overflowX
+    if (
+      (overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay') &&
+      node.scrollWidth > node.clientWidth
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 /** Nested scroll areas own gestures until they can chain into the transcript. */
-function gestureReachesTranscript(
+export function gestureReachesTranscript(
   target: EventTarget,
   transcript: HTMLElement,
   direction: -1 | 0 | 1
@@ -109,7 +129,12 @@ export function nativeChatReaderScrollInputHandlers({
     tabIndex: 0,
     role: 'region',
     onWheel: (event) => {
-      if (event.ctrlKey || event.deltaY === 0) {
+      if (
+        event.ctrlKey ||
+        event.deltaY === 0 ||
+        (Math.abs(event.deltaX) > Math.abs(event.deltaY) &&
+          hasHorizontallyScrollableAncestor(event.target, event.currentTarget))
+      ) {
         return
       }
       report({ kind: 'wheel', deltaY: event.deltaY, zoom: event.ctrlKey }, event)
@@ -139,6 +164,9 @@ export function nativeChatReaderScrollInputHandlers({
         return
       }
       onReaderAct?.()
+      if (hasHorizontallyScrollableAncestor(event.target, event.currentTarget)) {
+        return
+      }
       report({ kind: 'content-press' }, event)
     }
   }

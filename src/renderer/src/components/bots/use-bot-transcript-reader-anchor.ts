@@ -74,22 +74,43 @@ function topRow(
     if (!found) {
       return { node, top: nodeTop ?? node.getBoundingClientRect().top, fallback }
     }
-    const next = node.children[found.index]!
+    let next = node.children[found.index]!
+    let nextRect = found.rect
+    // Virtualizer spacer divs are aria-hidden; anchor to the first real sibling below the edge.
+    if (next.getAttribute('aria-hidden') === 'true') {
+      let picked: { node: Element; rect: DOMRect } | null = null
+      for (let i = found.index + 1; i < node.children.length; i++) {
+        const sibling = node.children[i]!
+        if (sibling.getAttribute('aria-hidden') === 'true') {
+          continue
+        }
+        const rect = sibling.getBoundingClientRect()
+        if (rect.bottom > edge) {
+          picked = { node: sibling, rect }
+          break
+        }
+      }
+      if (!picked) {
+        return { node, top: nodeTop ?? node.getBoundingClientRect().top, fallback }
+      }
+      next = picked.node
+      nextRect = picked.rect
+    }
     if (next.hasAttribute(BOT_ITEM_ACTIVITY_SLOT_ATTRIBUTE)) {
-      if (found.rect.top >= edge || next.children.length === 0) {
-        return { node: next, top: found.rect.top }
+      if (nextRect.top >= edge || next.children.length === 0) {
+        return { node: next, top: nextRect.top }
       }
       // Straddling slot: descend for inner growth while keeping the slot as fallback if a leaf disconnects.
-      fallback = { node: next, top: found.rect.top }
+      fallback = { node: next, top: nextRect.top }
       node = next
-      nodeTop = found.rect.top
+      nodeTop = nextRect.top
       continue
     }
-    if (found.rect.top >= edge || next.children.length === 0) {
-      return { node: next, top: found.rect.top, fallback }
+    if (nextRect.top >= edge || next.children.length === 0) {
+      return { node: next, top: nextRect.top, fallback }
     }
     node = next
-    nodeTop = found.rect.top
+    nodeTop = nextRect.top
   }
 }
 
@@ -135,14 +156,16 @@ export function useBotTranscriptReaderAnchor({
   contentRef,
   followingEnd,
   scrollTo,
-  enabled = true
+  enabled = true,
+  suspendedRef
 }: {
   scrollRef: RefObject<HTMLElement | null>
   contentRef: RefObject<HTMLElement | null>
   followingEnd: () => boolean
   scrollTo: (offset: number) => void
   enabled?: boolean
-}): () => void {
+  suspendedRef?: RefObject<boolean>
+}): { onScroll: () => void; resetAnchor: () => void; shiftAnchor: (delta: number) => void } {
   const anchor = useRef<Anchor | null>(null)
   // A layout change can land in the same frame as a scroll event, so both hold the anchor before
   // taking a new one.
@@ -150,7 +173,13 @@ export function useBotTranscriptReaderAnchor({
     (source: 'scroll' | 'resize') => {
       const scroller = scrollRef.current
       const content = contentRef.current
-      if (!enabled || !scroller || !content || scroller.clientHeight === 0) {
+      if (
+        !enabled ||
+        suspendedRef?.current ||
+        !scroller ||
+        !content ||
+        scroller.clientHeight === 0
+      ) {
         anchor.current = null
         return
       }
@@ -193,9 +222,27 @@ export function useBotTranscriptReaderAnchor({
             : undefined
       }
     },
-    [contentRef, enabled, followingEnd, scrollRef, scrollTo]
+    [contentRef, enabled, followingEnd, scrollRef, scrollTo, suspendedRef]
   )
   const holdOnScroll = useCallback(() => hold('scroll'), [hold])
+  const resetAnchor = useCallback(() => {
+    anchor.current = null
+    if (enabled && !suspendedRef?.current) {
+      hold('scroll')
+    }
+  }, [enabled, hold, suspendedRef])
+  const shiftAnchor = useCallback((delta: number) => {
+    const held = anchor.current
+    if (!held || delta === 0) {
+      return
+    }
+    held.offset += delta
+    held.scrollTop += delta
+    if (held.fallback) {
+      held.fallback.offset += delta
+      held.fallback.scrollTop += delta
+    }
+  }, [])
   useEffect(() => {
     if (!enabled) {
       anchor.current = null
@@ -210,5 +257,5 @@ export function useBotTranscriptReaderAnchor({
     observer.observe(content)
     return () => observer.disconnect()
   }, [contentRef, enabled, hold, scrollRef])
-  return holdOnScroll
+  return { onScroll: holdOnScroll, resetAnchor, shiftAnchor }
 }
