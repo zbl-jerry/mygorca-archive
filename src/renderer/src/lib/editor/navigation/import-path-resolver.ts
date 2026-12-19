@@ -302,8 +302,11 @@ export async function resolveImportTargetPath(
       }
     }
     if (relCandidates.length === 0) {
-      const config = await loadWorktreeTsconfigPaths(worktreePath, readFile, cacheScopeKey)
-      relCandidates = buildTsconfigAliasCandidates(specifier, config)
+      const config = await loadWorktreeTsconfigPaths(worktreePath, readFile, cacheScopeKey, {
+        importerRelativePath: currentRelativePath,
+        pathsExist
+      })
+      relCandidates = buildTsconfigAliasCandidates(specifier, config, currentRelativePath)
     }
   }
   if (signal?.aborted || relCandidates.length === 0) {

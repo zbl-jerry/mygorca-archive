@@ -41,3 +41,34 @@ export function resolveTsconfigRuleTarget(
     expanded === null ? joinBaseAndTarget(ruleBase, fill(target)) : fill(expanded)
   )
 }
+
+export function dirnameRel(relPath: string): string {
+  return relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : ''
+}
+
+export function resolveRelativeConfigPath(
+  baseDir: string,
+  rawPath: string,
+  suffix: string
+): string | null {
+  const clean = rawPath.trim().replace(/\\/g, '/')
+  if (!clean || clean.includes('\0')) {
+    return null
+  }
+  const withExt = clean.endsWith('.json') ? clean : `${clean.replace(/\/+$/, '')}${suffix}`
+  return normalizePosixUnderRoot(joinBaseAndTarget(baseDir, withExt))
+}
+
+export function ancestorDirsBelowRoot(importerRelativePath: string, maxDepth = 16): string[] {
+  const normalized = normalizePosixUnderRoot(importerRelativePath)
+  if (!normalized) {
+    return []
+  }
+  const dirs: string[] = []
+  let dir = dirnameRel(normalized)
+  while (dir && dirs.length < maxDepth) {
+    dirs.push(dir)
+    dir = dirnameRel(dir)
+  }
+  return dirs
+}

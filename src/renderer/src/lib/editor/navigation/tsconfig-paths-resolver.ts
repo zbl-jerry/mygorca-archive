@@ -1,15 +1,22 @@
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser'
-import { createTimedLruCache } from './definition-candidate-ranking'
-import {
-  buildEcmascriptCandidatesForBase,
-  joinWorktreePath,
-  normalizePosixUnderRoot
-} from './import-candidate-paths'
+import { buildEcmascriptCandidatesForBase, normalizePosixUnderRoot } from './import-candidate-paths'
 import {
   joinBaseAndTarget,
   resolveTsconfigBaseUrl,
   resolveTsconfigRuleTarget
 } from './tsconfig-config-dir'
+import {
+  parseTsconfigOwnershipScope,
+  selectOwningProjectsForFile,
+  type TsconfigProject,
+  type TsconfigProjectScope
+} from './tsconfig-project-ownership'
+
+export {
+  clearTsconfigPathsCache,
+  loadWorktreeTsconfigPaths,
+  type LoadWorktreeTsconfigOptions
+} from './tsconfig-project-loader'
 
 export type TsconfigPathRule = {
   prefix: string
@@ -26,42 +33,44 @@ export type TsconfigPathsConfig = {
   baseUrl: string
   hasExplicitBaseUrl?: boolean
   rules: readonly TsconfigPathRule[]
+  projects?: readonly TsconfigProject[]
 }
 
-type ParsedTsconfig = {
+export type ParsedTsconfig = {
   config: TsconfigPathsConfig
   extendsPaths: readonly string[]
   referencePaths: readonly string[]
+  scope: TsconfigProjectScope
 }
 
-const EMPTY_CONFIG: TsconfigPathsConfig = { baseUrl: '', rules: [] }
-const CACHE_MAX_WORKTREES = 32
-const CACHE_TTL_MS = 30_000
-const MAX_TSCONFIG_BYTES = 256 * 1024
-const MAX_REFERENCE_CONFIGS = 6
+const EMPTY_SCOPE: TsconfigProjectScope = {
+  files: [],
+  hasExplicitFiles: false,
+  include: [],
+  hasExplicitInclude: false,
+  exclude: [],
+  hasExplicitExclude: false,
+  isJsConfig: false
+}
+export const EMPTY_CONFIG: TsconfigPathsConfig = { baseUrl: '', rules: [] }
+export const MAX_TSCONFIG_BYTES = 256 * 1024
+const MAX_REFERENCE_CONFIGS = 32
 const MAX_RULES = 128
 const MAX_ALIAS_CANDIDATES = 64
 
-const configCache = createTimedLruCache<TsconfigPathsConfig>(CACHE_MAX_WORKTREES, CACHE_TTL_MS)
-const inFlightLoads = new Map<string, Promise<TsconfigPathsConfig>>()
-
-export function clearTsconfigPathsCache(): void {
-  configCache.clear()
-  inFlightLoads.clear()
-}
-
-/** Parses `compilerOptions.baseUrl` and `compilerOptions.paths` from JSONC text. */
+/** Parses `compilerOptions.baseUrl`, `compilerOptions.paths`, and ownership metadata from JSONC. */
 export function parseTsconfigPathsJson(
   jsonText: string,
   configDirRel = '',
-  templateConfigDirRel = configDirRel
+  templateConfigDirRel = configDirRel,
+  isJsConfig = false
 ): ParsedTsconfig {
   const errors: ParseError[] = []
   const raw: unknown = parseJsonc(jsonText, errors, { allowTrailingComma: true })
   if (errors.length > 0 || typeof raw !== 'object' || raw === null) {
-    return { config: EMPTY_CONFIG, extendsPaths: [], referencePaths: [] }
+    return { config: EMPTY_CONFIG, extendsPaths: [], referencePaths: [], scope: EMPTY_SCOPE }
   }
-
+  const scope = parseTsconfigOwnershipScope(raw, configDirRel, templateConfigDirRel, isJsConfig)
   const rawExtends: unknown = Reflect.get(raw, 'extends')
   const extendsItems = Array.isArray(rawExtends)
     ? rawExtends
@@ -72,7 +81,6 @@ export function parseTsconfigPathsJson(
     .filter((item): item is string => typeof item === 'string')
     .map((item) => item.replace(/\\/g, '/'))
     .filter((slashed) => slashed.startsWith('./') || slashed.startsWith('../'))
-
   const rawRefs: unknown = Reflect.get(raw, 'references')
   const referencePaths = Array.isArray(rawRefs)
     ? rawRefs
@@ -84,23 +92,20 @@ export function parseTsconfigPathsJson(
           return clean.endsWith('.json') ? clean : `${clean.replace(/\/+$/, '')}/tsconfig.json`
         })
     : []
-
   const compilerOptions: unknown = Reflect.get(raw, 'compilerOptions')
   if (typeof compilerOptions !== 'object' || compilerOptions === null) {
-    return { config: EMPTY_CONFIG, extendsPaths, referencePaths }
+    return { config: EMPTY_CONFIG, extendsPaths, referencePaths, scope }
   }
-
   const rawBaseUrl = Reflect.get(compilerOptions, 'baseUrl')
   const hasExplicitBaseUrl = typeof rawBaseUrl === 'string' && rawBaseUrl.trim().length > 0
   let baseUrl = configDirRel
   if (hasExplicitBaseUrl) {
     const normalized = resolveTsconfigBaseUrl(rawBaseUrl, configDirRel, templateConfigDirRel)
     if (normalized === null) {
-      return { config: EMPTY_CONFIG, extendsPaths, referencePaths }
+      return { config: EMPTY_CONFIG, extendsPaths, referencePaths, scope }
     }
     baseUrl = normalized
   }
-
   const rawPaths: unknown = Reflect.get(compilerOptions, 'paths')
   const rules: TsconfigPathRule[] = []
   if (typeof rawPaths === 'object' && rawPaths !== null) {
@@ -136,9 +141,8 @@ export function parseTsconfigPathsJson(
       }
     }
   }
-
   sortTsconfigRules(rules)
-  return { config: { baseUrl, hasExplicitBaseUrl, rules }, extendsPaths, referencePaths }
+  return { config: { baseUrl, hasExplicitBaseUrl, rules }, extendsPaths, referencePaths, scope }
 }
 
 function sortTsconfigRules(rules: TsconfigPathRule[]): void {
@@ -148,7 +152,7 @@ function sortTsconfigRules(rules: TsconfigPathRule[]): void {
   )
 }
 
-function mergeTsconfigConfigs(
+export function mergeTsconfigConfigs(
   primary: TsconfigPathsConfig,
   secondary: readonly TsconfigPathsConfig[]
 ): TsconfigPathsConfig {
@@ -178,19 +182,11 @@ function mergeTsconfigConfigs(
   return { baseUrl, hasExplicitBaseUrl, rules: mergedRules }
 }
 
-/** Resolves a non-relative specifier against parsed `tsconfig.json` `paths` + `baseUrl`. */
-export function buildTsconfigAliasCandidates(
+function collectAliasBases(
   specifier: string,
-  config: TsconfigPathsConfig
-): string[] {
-  if (
-    !specifier ||
-    specifier.startsWith('.') ||
-    specifier.startsWith('/') ||
-    specifier.includes('\0')
-  ) {
-    return []
-  }
+  rules: readonly TsconfigPathRule[],
+  baseUrl: string
+): { matchedRule: boolean; bases: string[] } {
   const bases: string[] = []
   const seenBase = new Set<string>()
   const addBase = (candidate: string | null): void => {
@@ -199,10 +195,9 @@ export function buildTsconfigAliasCandidates(
       bases.push(candidate)
     }
   }
-
   let matchedRule = false
-  for (const rule of config.rules) {
-    const ruleBase = rule.baseUrl ?? config.baseUrl
+  for (const rule of rules) {
+    const ruleBase = rule.baseUrl ?? baseUrl
     if (
       !rule.hasWildcard ||
       specifier.length < rule.prefix.length + rule.suffix.length ||
@@ -226,10 +221,10 @@ export function buildTsconfigAliasCandidates(
       addBase(resolveTsconfigRuleTarget(ruleBase, rule.configDir, target, matched))
     }
   }
+  return { matchedRule, bases }
+}
 
-  if (!matchedRule && bases.length === 0 && config.hasExplicitBaseUrl) {
-    addBase(normalizePosixUnderRoot(joinBaseAndTarget(config.baseUrl, specifier)))
-  }
+function expandAliasBases(bases: readonly string[]): string[] {
   const candidates: string[] = []
   const seen = new Set<string>()
   for (const base of bases) {
@@ -246,79 +241,47 @@ export function buildTsconfigAliasCandidates(
   return candidates
 }
 
-/** Loads & caches `tsconfig.json` / `jsconfig.json` paths (merging 1-level `extends` and `references`). */
-export async function loadWorktreeTsconfigPaths(
-  worktreePath: string,
-  readFile: (filePath: string) => Promise<{ content: string; isBinary?: boolean } | null>,
-  cacheScopeKey = 'local'
-): Promise<TsconfigPathsConfig> {
-  const key = `${cacheScopeKey}\0${worktreePath}`
-  const cached = configCache.get(key)
-  if (cached) {
-    return cached
+/** Resolves a non-relative specifier against owning project `paths` (or merged worktree rules). */
+export function buildTsconfigAliasCandidates(
+  specifier: string,
+  config: TsconfigPathsConfig,
+  importerRelativePath?: string
+): string[] {
+  if (
+    !specifier ||
+    specifier.startsWith('.') ||
+    specifier.startsWith('/') ||
+    specifier.includes('\0')
+  ) {
+    return []
   }
-  const existingFlight = inFlightLoads.get(key)
-  if (existingFlight) {
-    return existingFlight
+  const owningProjects =
+    importerRelativePath && config.projects && config.projects.length > 0
+      ? selectOwningProjectsForFile(config.projects, importerRelativePath)
+      : []
+  for (const project of owningProjects) {
+    const match = collectAliasBases(specifier, project.rules, project.baseUrl)
+    if (match.matchedRule) {
+      return expandAliasBases(match.bases)
+    }
   }
-  const promise = loadTsconfigUncached(worktreePath, readFile)
-    .then(({ config, cacheable }) => {
-      if (cacheable) {
-        configCache.set(key, config)
+  const mergedMatch = collectAliasBases(specifier, config.rules, config.baseUrl)
+  if (mergedMatch.matchedRule) {
+    return expandAliasBases(mergedMatch.bases)
+  }
+  for (const project of owningProjects) {
+    if (project.hasExplicitBaseUrl) {
+      const base = normalizePosixUnderRoot(joinBaseAndTarget(project.baseUrl, specifier))
+      if (base) {
+        return expandAliasBases([base])
       }
-      return config
-    })
-    .finally(() => inFlightLoads.delete(key))
-  inFlightLoads.set(key, promise)
-  return promise
-}
-
-async function loadTsconfigUncached(
-  worktreePath: string,
-  readFile: (filePath: string) => Promise<{ content: string; isBinary?: boolean } | null>
-): Promise<{ config: TsconfigPathsConfig; cacheable: boolean }> {
-  const readSubConfig = async (
-    relCandidate: string,
-    templateConfigDirRel?: string
-  ): Promise<TsconfigPathsConfig | null> => {
-    const parentRel = normalizePosixUnderRoot(
-      relCandidate.endsWith('.json') ? relCandidate : `${relCandidate}.json`
-    )
-    if (!parentRel) {
-      return null
     }
-    const data = await readFile(joinWorktreePath(worktreePath, parentRel)).catch(() => null)
-    if (!data || data.isBinary || data.content.length > MAX_TSCONFIG_BYTES) {
-      return null
-    }
-    const parentDir = parentRel.includes('/') ? parentRel.slice(0, parentRel.lastIndexOf('/')) : ''
-    return parseTsconfigPathsJson(data.content, parentDir, templateConfigDirRel ?? parentDir).config
   }
-
-  let sawTransportError = false
-  for (const name of ['tsconfig.json', 'jsconfig.json']) {
-    let fileData: { content: string; isBinary?: boolean } | null = null
-    try {
-      fileData = await readFile(joinWorktreePath(worktreePath, name))
-    } catch {
-      sawTransportError = true
-      continue
+  if (config.hasExplicitBaseUrl) {
+    const base = normalizePosixUnderRoot(joinBaseAndTarget(config.baseUrl, specifier))
+    if (base) {
+      return expandAliasBases([base])
     }
-    if (!fileData || fileData.isBinary || fileData.content.length > MAX_TSCONFIG_BYTES) {
-      continue
-    }
-    const parsed = parseTsconfigPathsJson(fileData.content, '')
-    if (parsed.extendsPaths.length === 0 && parsed.referencePaths.length === 0) {
-      return { config: parsed.config, cacheable: true }
-    }
-    const subConfigs = (
-      await Promise.all([
-        ...parsed.extendsPaths.map((p) => readSubConfig(p, '')),
-        ...parsed.referencePaths.map((p) => readSubConfig(p))
-      ])
-    ).filter((c): c is TsconfigPathsConfig => c !== null)
-    return { config: mergeTsconfigConfigs(parsed.config, subConfigs), cacheable: true }
   }
-
-  return { config: EMPTY_CONFIG, cacheable: !sawTransportError }
+  return []
 }
