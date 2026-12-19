@@ -1,14 +1,19 @@
 import { createTimedLruCache } from './definition-candidate-ranking'
 import { joinWorktreePath } from './import-candidate-paths'
-import { ancestorDirsBelowRoot } from './tsconfig-config-dir'
+import { ancestorDirsBelowRoot, setBoundedGeneration } from './tsconfig-config-dir'
 import { MAX_TSCONFIG_BYTES, type TsconfigPathsConfig } from './tsconfig-paths-resolver'
 import { selectOwningProjectsForFile } from './tsconfig-project-ownership'
 
 export type TsconfigPathsProbe = (filePaths: string[]) => Promise<(boolean | null)[]>
 
 export type LoadedTsconfigGraph = {
-  config: TsconfigPathsConfig
+  config: TsconfigPathsConfig | null
   cacheable: boolean
+}
+
+export type AncestorDiscoveryResult = {
+  config: TsconfigPathsConfig | null
+  incomplete: boolean
 }
 
 type AncestorReadFile = (
@@ -26,28 +31,33 @@ const ancestorProbeCache = createTimedLruCache<readonly string[]>(
   CACHE_MAX_WORKTREES * 8,
   CACHE_TTL_MS
 )
+const ancestorCacheGenerations = new Map<string, number>()
+const ancestorProbeGenerations = new Map<string, number>()
+let nextAncestorGeneration = 0
 
 export function clearTsconfigAncestorCaches(): void {
   ancestorCache.clear()
   ancestorProbeCache.clear()
+  ancestorCacheGenerations.clear()
+  ancestorProbeGenerations.clear()
 }
 
 async function probeAncestorCandidates(args: {
   worktreePath: string
   readFile: AncestorReadFile
-  cacheScopeKey: string
+  probeKey: string
   candidates: readonly string[]
   pathsExist?: (filePaths: string[]) => Promise<boolean[]>
   probePathsExist?: TsconfigPathsProbe
   signal?: AbortSignal
-}): Promise<readonly string[]> {
-  const { worktreePath, readFile, cacheScopeKey, candidates, pathsExist, probePathsExist, signal } =
-    args
-  const probeKey = `${cacheScopeKey}\0${worktreePath}\0${candidates.join('\0')}`
+}): Promise<{ existing: readonly string[]; indeterminate: boolean }> {
+  const { worktreePath, readFile, probeKey, candidates, pathsExist, probePathsExist, signal } = args
   const cachedProbe = ancestorProbeCache.get(probeKey)
   if (cachedProbe !== undefined) {
-    return cachedProbe
+    return { existing: cachedProbe, indeterminate: false }
   }
+  const probeGen = ++nextAncestorGeneration
+  setBoundedGeneration(ancestorProbeGenerations, probeKey, probeGen, CACHE_MAX_WORKTREES * 16)
   let indeterminate = false
   const existing: string[] = []
   if (probePathsExist) {
@@ -99,10 +109,10 @@ async function probeAncestorCandidates(args: {
       }
     }
   }
-  if (!indeterminate && !signal?.aborted) {
+  if (!indeterminate && !signal?.aborted && ancestorProbeGenerations.get(probeKey) === probeGen) {
     ancestorProbeCache.set(probeKey, existing)
   }
-  return existing
+  return { existing, indeterminate }
 }
 
 /** Discovers the nearest unreferenced ancestor tsconfig/jsconfig graph owning `importerRelativePath`. */
@@ -116,8 +126,8 @@ export async function loadOwningAncestorConfig(args: {
   probePathsExist?: TsconfigPathsProbe
   signal?: AbortSignal
   passive?: boolean
-  loadGraph: (configPath: string) => Promise<LoadedTsconfigGraph | null>
-}): Promise<TsconfigPathsConfig | null> {
+  loadGraph: (configPath: string) => Promise<LoadedTsconfigGraph>
+}): Promise<AncestorDiscoveryResult> {
   const {
     worktreePath,
     readFile,
@@ -131,12 +141,9 @@ export async function loadOwningAncestorConfig(args: {
     loadGraph
   } = args
   if (signal?.aborted) {
-    return null
+    return { config: null, incomplete: true }
   }
   const rootProjects = rootConfig.projects ?? []
-  if (passive && selectOwningProjectsForFile(rootProjects, importerRelativePath).length > 0) {
-    return null
-  }
   // Skip already-loaded config paths, not whole directories (a tooling config doesn't own the dir).
   const knownPaths = new Set(rootProjects.map((project) => project.configPath))
   const candidates: string[] = []
@@ -149,38 +156,67 @@ export async function loadOwningAncestorConfig(args: {
     }
   }
   if (candidates.length === 0) {
-    return null
+    return { config: null, incomplete: false }
   }
-  const existing = await probeAncestorCandidates({
+  for (const candidate of candidates) {
+    const cachedGraph = ancestorCache.get(`${cacheScopeKey}\0${worktreePath}\0${candidate}`)
+    if (
+      cachedGraph &&
+      selectOwningProjectsForFile(cachedGraph.projects ?? [], importerRelativePath).length > 0
+    ) {
+      return { config: cachedGraph, incomplete: false }
+    }
+  }
+  const probeKey = `${cacheScopeKey}\0${worktreePath}\0${candidates.join('\0')}`
+  const cachedProbe = ancestorProbeCache.get(probeKey)
+  if (cachedProbe !== undefined && cachedProbe.length === 0) {
+    return { config: null, incomplete: false }
+  }
+  if (passive && selectOwningProjectsForFile(rootProjects, importerRelativePath).length > 0) {
+    return { config: null, incomplete: true }
+  }
+  const probe = await probeAncestorCandidates({
     worktreePath,
     readFile,
-    cacheScopeKey,
+    probeKey,
     candidates,
     pathsExist,
     probePathsExist,
     signal
   })
+  if (signal?.aborted) {
+    return { config: null, incomplete: true }
+  }
+  let incomplete = probe.indeterminate
   let firstLoaded: TsconfigPathsConfig | null = null
-  for (const candidate of existing) {
+  for (const candidate of probe.existing) {
     if (signal?.aborted) {
-      break
+      return { config: null, incomplete: true }
     }
     const key = `${cacheScopeKey}\0${worktreePath}\0${candidate}`
     let graph = ancestorCache.get(key)
     if (!graph) {
+      const loadGen = ++nextAncestorGeneration
+      setBoundedGeneration(ancestorCacheGenerations, key, loadGen, CACHE_MAX_WORKTREES * 8)
       const loaded = await loadGraph(candidate)
-      if (!loaded) {
+      if (signal?.aborted) {
+        return { config: null, incomplete: true }
+      }
+      if (!loaded.cacheable) {
+        incomplete = true
+      }
+      if (!loaded.config) {
         continue
       }
-      if (loaded.cacheable) {
+      if (loaded.cacheable && ancestorCacheGenerations.get(key) === loadGen) {
         ancestorCache.set(key, loaded.config)
       }
       graph = loaded.config
     }
     firstLoaded ??= graph
     if (selectOwningProjectsForFile(graph.projects ?? [], importerRelativePath).length > 0) {
-      return graph
+      return { config: graph, incomplete }
     }
   }
-  return firstLoaded
+  return { config: firstLoaded, incomplete }
 }

@@ -73,25 +73,72 @@ export function ancestorDirsBelowRoot(importerRelativePath: string, maxDepth = 1
   return dirs
 }
 
-export async function mapBounded<T, R>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<R>
-): Promise<R[]> {
-  if (items.length === 0) {
-    return []
+export type LoadBudget = {
+  readsRemaining: number
+  hadReadError: boolean
+  signal?: AbortSignal
+  activeReads: number
+  readQueue: (() => void)[]
+}
+
+export function createLoadBudget(maxReads: number, signal?: AbortSignal): LoadBudget {
+  return {
+    readsRemaining: maxReads,
+    hadReadError: false,
+    signal,
+    activeReads: 0,
+    readQueue: []
   }
-  const results: R[] = Array.from({ length: items.length })
-  let nextIndex = 0
-  const run = async (): Promise<void> => {
-    while (nextIndex < items.length) {
-      const current = nextIndex
-      nextIndex += 1
-      results[current] = await worker(items[current])
+}
+
+export async function runWithReadSlot<T>(
+  budget: LoadBudget,
+  maxConcurrency: number,
+  read: () => Promise<T>
+): Promise<{ ok: true; value: T } | { ok: false }> {
+  if (budget.activeReads >= maxConcurrency) {
+    await new Promise<void>((resolve) => {
+      budget.readQueue.push(() => {
+        budget.activeReads += 1
+        resolve()
+      })
+    })
+  } else {
+    budget.activeReads += 1
+  }
+  try {
+    if (budget.signal?.aborted || budget.readsRemaining <= 0) {
+      budget.hadReadError = true
+      return { ok: false }
+    }
+    budget.readsRemaining -= 1
+    return { ok: true, value: await read() }
+  } catch {
+    budget.hadReadError = true
+    return { ok: false }
+  } finally {
+    budget.activeReads -= 1
+    const next = budget.readQueue.shift()
+    if (next) {
+      next()
     }
   }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => run()))
-  return results
+}
+
+export function setBoundedGeneration(
+  map: Map<string, number>,
+  key: string,
+  generation: number,
+  maxEntries: number
+): void {
+  map.delete(key)
+  if (map.size >= maxEntries) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) {
+      map.delete(oldest)
+    }
+  }
+  map.set(key, generation)
 }
 
 export function mergeUniqueByPath<T extends { configPath: string }>(

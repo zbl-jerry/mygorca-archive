@@ -180,7 +180,13 @@ export function resolveModelNavContext(
       return rows.map((row) => 'exists' in row && row.exists === true)
     },
     probePathsExist: async (paths) => {
-      const rows = await runtimePathsExist(fileContext, paths)
+      const rows = await runtimePathsExist(fileContext, paths, undefined, {
+        codedAbsenceOnly: true
+      })
+      if (rows.length > 0 && rows.every((row) => 'error' in row && row.error === 'unverifiable')) {
+        const fallbackRows = await runtimePathsExist(fileContext, paths)
+        return fallbackRows.map((row) => ('exists' in row && row.exists === true ? true : null))
+      }
       return rows.map((row) => ('exists' in row ? row.exists === true : null))
     },
     listDir: async (dirPath) => {

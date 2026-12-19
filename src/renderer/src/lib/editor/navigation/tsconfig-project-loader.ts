@@ -7,10 +7,13 @@ import {
   type TsconfigPathsProbe
 } from './tsconfig-ancestor-discovery'
 import {
+  createLoadBudget,
   dirnameRel,
-  mapBounded,
   mergeUniqueByPath,
-  resolveRelativeConfigPath
+  resolveRelativeConfigPath,
+  runWithReadSlot,
+  setBoundedGeneration,
+  type LoadBudget
 } from './tsconfig-config-dir'
 import {
   EMPTY_CONFIG,
@@ -36,12 +39,6 @@ export type LoadWorktreeTsconfigOptions = {
   passive?: boolean
 }
 
-type LoadBudget = {
-  readsRemaining: number
-  hadReadError: boolean
-  signal?: AbortSignal
-}
-
 type ResolvedProjectNode = {
   project: TsconfigProject
   hasExplicitPaths: boolean
@@ -58,62 +55,57 @@ const MAX_CONFIG_READS_PASSIVE = 16
 const MAX_READ_CONCURRENCY = 4
 
 const configCache = createTimedLruCache<TsconfigPathsConfig>(CACHE_MAX_WORKTREES, CACHE_TTL_MS)
+const configCacheGenerations = new Map<string, number>()
 const inFlightLoads = new Map<string, Promise<TsconfigPathsConfig>>()
+let nextLoadGeneration = 0
 
 export function clearTsconfigPathsCache(): void {
   configCache.clear()
+  configCacheGenerations.clear()
   inFlightLoads.clear()
   clearTsconfigAncestorCaches()
 }
 
-function createBudget(options?: LoadWorktreeTsconfigOptions): LoadBudget {
-  return {
-    readsRemaining: options?.passive ? MAX_CONFIG_READS_PASSIVE : MAX_CONFIG_READS_ACTIVE,
-    hadReadError: false,
-    signal: options?.signal
-  }
+function makeBudget(options?: LoadWorktreeTsconfigOptions): LoadBudget {
+  return createLoadBudget(
+    options?.passive ? MAX_CONFIG_READS_PASSIVE : MAX_CONFIG_READS_ACTIVE,
+    options?.signal
+  )
 }
 
+type GraphCtx = { worktreePath: string; readFile: TsconfigReadFile; budget: LoadBudget }
+
 async function resolveProjectWithExtends(
-  worktreePath: string,
-  readFile: TsconfigReadFile,
+  ctx: GraphCtx,
   configPath: string,
   templateConfigDir: string,
   depth: number,
   visited: Set<string>,
-  budget: LoadBudget,
   rawText?: string
 ): Promise<ResolvedProjectNode | null> {
   if (depth > MAX_EXTENDS_DEPTH || visited.has(configPath)) {
     return null
   }
-  if (budget.signal?.aborted) {
-    budget.hadReadError = true
+  if (ctx.budget.signal?.aborted) {
+    ctx.budget.hadReadError = true
     return null
   }
   visited.add(configPath)
-  let fileData: { content: string; isBinary?: boolean } | null = null
-  if (rawText !== undefined) {
-    fileData = { content: rawText }
-  } else {
-    if (budget.readsRemaining <= 0) {
-      budget.hadReadError = true
-      return null
-    }
-    budget.readsRemaining -= 1
-    try {
-      fileData = await readFile(joinWorktreePath(worktreePath, configPath))
-    } catch {
-      budget.hadReadError = true
-      return null
-    }
-  }
+  const fileData =
+    rawText !== undefined
+      ? { content: rawText }
+      : await runWithReadSlot(ctx.budget, MAX_READ_CONCURRENCY, () =>
+          ctx.readFile(joinWorktreePath(ctx.worktreePath, configPath))
+        ).then((res) => (res.ok ? res.value : null))
   if (!fileData || fileData.isBinary || fileData.content.length > MAX_TSCONFIG_BYTES) {
     return null
   }
   const configDir = dirnameRel(configPath)
   const isJsConfig = configPath.endsWith('/jsconfig.json') || configPath === 'jsconfig.json'
   const parsed = parseTsconfigPathsJson(fileData.content, configDir, templateConfigDir, isJsConfig)
+  if (parsed.invalid) {
+    return null
+  }
   const resolvedRefs = parsed.referencePaths
     .map((p) => resolveRelativeConfigPath(configDir, p, '/tsconfig.json'))
     .filter((p): p is string => p !== null)
@@ -122,134 +114,128 @@ async function resolveProjectWithExtends(
     .toReversed()
     .map((ext) => resolveRelativeConfigPath(configDir, ext, '.json'))
     .filter((p): p is string => p !== null)
-  const parents = await mapBounded(extPaths, MAX_READ_CONCURRENCY, (extPath) =>
-    resolveProjectWithExtends(
-      worktreePath,
-      readFile,
-      extPath,
-      templateConfigDir,
-      depth + 1,
-      new Set(visited),
-      budget
+  const parents = await Promise.all(
+    extPaths.map((ext) =>
+      resolveProjectWithExtends(ctx, ext, templateConfigDir, depth + 1, new Set(visited))
     )
   )
-  let config = parsed.config
-  let scope = parsed.scope
+  let { config, scope } = parsed
   for (const parent of parents) {
-    if (parent) {
-      config = mergeExtendedTsconfig(config, {
-        baseUrl: parent.project.baseUrl,
-        hasExplicitBaseUrl: parent.project.hasExplicitBaseUrl,
-        hasExplicitPaths: parent.hasExplicitPaths,
-        rules: parent.project.rules
-      })
-      scope = mergeTsconfigOwnershipScope(scope, parent.project.scope)
+    if (!parent) {
+      continue
     }
-  }
-  const project: TsconfigProject = {
-    configPath,
-    configDir,
-    baseUrl: config.baseUrl,
-    hasExplicitBaseUrl: Boolean(config.hasExplicitBaseUrl),
-    rules: config.rules,
-    scope
+    const { project } = parent
+    config = mergeExtendedTsconfig(config, {
+      ...project,
+      hasExplicitPaths: parent.hasExplicitPaths
+    })
+    scope = mergeTsconfigOwnershipScope(scope, project.scope)
   }
   return {
-    project,
+    project: {
+      configPath,
+      configDir,
+      baseUrl: config.baseUrl,
+      hasExplicitBaseUrl: Boolean(config.hasExplicitBaseUrl),
+      rules: config.rules,
+      scope
+    },
     hasExplicitPaths: Boolean(config.hasExplicitPaths),
     referencePaths: resolvedRefs
   }
 }
 
 async function loadTsconfigGraphFromEntry(
-  worktreePath: string,
-  readFile: TsconfigReadFile,
+  ctx: GraphCtx,
   entryPath: string,
-  budget: LoadBudget,
   rawText?: string
-): Promise<LoadedTsconfigGraph | null> {
+): Promise<LoadedTsconfigGraph> {
+  const { budget } = ctx
   const projects: TsconfigProject[] = []
   const visitedRefs = new Set<string>([entryPath])
   let frontier: { configPath: string; initialText?: string }[] = [
     { configPath: entryPath, initialText: rawText }
   ]
-  for (
-    let depth = 0;
-    depth <= MAX_REFERENCE_DEPTH && frontier.length > 0 && projects.length < MAX_PROJECTS;
-    depth += 1
-  ) {
-    if (budget.signal?.aborted) {
-      budget.hadReadError = true
+  for (let depth = 0; depth <= MAX_REFERENCE_DEPTH && frontier.length > 0; depth += 1) {
+    if (projects.length >= MAX_PROJECTS) {
       break
     }
-    const level = await mapBounded(frontier, MAX_READ_CONCURRENCY, (item) =>
-      resolveProjectWithExtends(
-        worktreePath,
-        readFile,
-        item.configPath,
-        dirnameRel(item.configPath),
-        0,
-        new Set<string>(),
-        budget,
-        item.initialText
-      )
-    )
     const nextFrontier: { configPath: string }[] = []
-    for (const loaded of level) {
-      if (!loaded || projects.length >= MAX_PROJECTS) {
-        continue
+    let offset = 0
+    while (offset < frontier.length && projects.length < MAX_PROJECTS) {
+      const noBudget = budget.readsRemaining <= 0 && frontier[offset].initialText === undefined
+      if (budget.signal?.aborted || noBudget) {
+        budget.hadReadError = true
+        frontier = []
+        break
       }
-      projects.push(loaded.project)
-      if (depth < MAX_REFERENCE_DEPTH) {
-        for (const refPath of loaded.referencePaths) {
-          if (!visitedRefs.has(refPath)) {
-            visitedRefs.add(refPath)
-            nextFrontier.push({ configPath: refPath })
+      const batch = frontier.slice(
+        offset,
+        offset + Math.min(MAX_READ_CONCURRENCY, MAX_PROJECTS - projects.length)
+      )
+      offset += batch.length
+      const level = await Promise.all(
+        batch.map((item) =>
+          resolveProjectWithExtends(
+            ctx,
+            item.configPath,
+            dirnameRel(item.configPath),
+            0,
+            new Set(),
+            item.initialText
+          )
+        )
+      )
+      for (const loaded of level) {
+        if (!loaded || projects.length >= MAX_PROJECTS) {
+          continue
+        }
+        projects.push(loaded.project)
+        if (depth < MAX_REFERENCE_DEPTH) {
+          for (const refPath of loaded.referencePaths) {
+            if (!visitedRefs.has(refPath)) {
+              visitedRefs.add(refPath)
+              nextFrontier.push({ configPath: refPath })
+            }
           }
         }
       }
     }
-    frontier = nextFrontier.slice(0, Math.max(0, MAX_PROJECTS - projects.length))
+    if (frontier.length === 0) {
+      break
+    }
+    frontier = nextFrontier
   }
+  const cacheable = !budget.hadReadError && !budget.signal?.aborted
   if (projects.length === 0) {
-    return null
+    return { config: null, cacheable }
   }
   const [root, ...rest] = projects
-  return {
-    config: { ...mergeTsconfigConfigs(root, rest), projects },
-    cacheable: !budget.hadReadError && !budget.signal?.aborted
-  }
+  return { config: { ...mergeTsconfigConfigs(root, rest), projects }, cacheable }
 }
 
 async function loadTsconfigUncached(
-  worktreePath: string,
-  readFile: TsconfigReadFile,
-  budget: LoadBudget
-): Promise<LoadedTsconfigGraph> {
+  ctx: GraphCtx
+): Promise<{ config: TsconfigPathsConfig; cacheable: boolean }> {
+  const { worktreePath, readFile, budget } = ctx
   let sawTransportError = false
   for (const name of ['tsconfig.json', 'jsconfig.json']) {
     if (budget.signal?.aborted) {
       return { config: EMPTY_CONFIG, cacheable: false }
     }
-    let fileData: { content: string; isBinary?: boolean } | null = null
-    try {
-      fileData = await readFile(joinWorktreePath(worktreePath, name))
-    } catch {
+    const fileData = await readFile(joinWorktreePath(worktreePath, name)).catch(() => {
       sawTransportError = true
-      continue
-    }
+      return null
+    })
     if (!fileData || fileData.isBinary || fileData.content.length > MAX_TSCONFIG_BYTES) {
       continue
     }
-    const loaded = await loadTsconfigGraphFromEntry(
-      worktreePath,
-      readFile,
-      name,
-      budget,
-      fileData.content
-    )
-    if (loaded) {
+    const loaded = await loadTsconfigGraphFromEntry(ctx, name, fileData.content)
+    if (loaded.config) {
       return { config: loaded.config, cacheable: loaded.cacheable && !sawTransportError }
+    }
+    if (!loaded.cacheable) {
+      sawTransportError = true
     }
   }
   return { config: EMPTY_CONFIG, cacheable: !sawTransportError && !budget.signal?.aborted }
@@ -271,14 +257,18 @@ export async function loadWorktreeTsconfigPaths(
     const shareFlight = !options?.signal && !options?.passive
     let flight = inFlightLoads.get(key)
     if (!flight) {
-      const run = loadTsconfigUncached(worktreePath, readFile, createBudget(options)).then(
-        ({ config, cacheable }) => {
-          if (cacheable) {
-            configCache.set(key, config)
-          }
-          return config
+      const generation = ++nextLoadGeneration
+      setBoundedGeneration(configCacheGenerations, key, generation, CACHE_MAX_WORKTREES * 4)
+      const ctx: GraphCtx = { worktreePath, readFile, budget: makeBudget(options) }
+      const run = loadTsconfigUncached(ctx).then(({ config, cacheable }) => {
+        if (!cacheable) {
+          return { ...config, incomplete: true }
         }
-      )
+        if (configCacheGenerations.get(key) === generation) {
+          configCache.set(key, config)
+        }
+        return config
+      })
       flight = shareFlight ? run.finally(() => inFlightLoads.delete(key)) : run
       if (shareFlight) {
         inFlightLoads.set(key, flight)
@@ -303,11 +293,21 @@ export async function loadWorktreeTsconfigPaths(
     signal: options.signal,
     passive: options.passive,
     loadGraph: (configPath) =>
-      loadTsconfigGraphFromEntry(worktreePath, readFile, configPath, createBudget(options))
+      loadTsconfigGraphFromEntry(
+        { worktreePath, readFile, budget: makeBudget(options) },
+        configPath
+      )
   })
-  if (!ancestor) {
-    return rootConfig
+  if (options?.signal?.aborted) {
+    return EMPTY_CONFIG
   }
-  const projects = mergeUniqueByPath(ancestor.projects, rootConfig.projects)
-  return { ...mergeTsconfigConfigs(ancestor, [rootConfig]), projects }
+  const incomplete = Boolean(rootConfig.incomplete || ancestor.incomplete)
+  if (!ancestor.config) {
+    return incomplete ? { ...rootConfig, incomplete: true } : rootConfig
+  }
+  return {
+    ...mergeTsconfigConfigs(ancestor.config, [rootConfig]),
+    projects: mergeUniqueByPath(ancestor.config.projects, rootConfig.projects),
+    ...(incomplete ? { incomplete: true } : {})
+  }
 }

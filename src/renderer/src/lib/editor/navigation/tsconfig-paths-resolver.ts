@@ -34,6 +34,7 @@ export type TsconfigPathsConfig = {
   baseUrl: string
   hasExplicitBaseUrl?: boolean
   hasExplicitPaths?: boolean
+  incomplete?: boolean
   rules: readonly TsconfigPathRule[]
   projects?: readonly TsconfigProject[]
 }
@@ -43,6 +44,7 @@ export type ParsedTsconfig = {
   extendsPaths: readonly string[]
   referencePaths: readonly string[]
   scope: TsconfigProjectScope
+  invalid?: boolean
 }
 
 const EMPTY_SCOPE: TsconfigProjectScope = {
@@ -69,8 +71,14 @@ export function parseTsconfigPathsJson(
 ): ParsedTsconfig {
   const errors: ParseError[] = []
   const raw: unknown = parseJsonc(jsonText, errors, { allowTrailingComma: true })
-  if (errors.length > 0 || typeof raw !== 'object' || raw === null) {
-    return { config: EMPTY_CONFIG, extendsPaths: [], referencePaths: [], scope: EMPTY_SCOPE }
+  if (errors.length > 0 || typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return {
+      config: EMPTY_CONFIG,
+      extendsPaths: [],
+      referencePaths: [],
+      scope: EMPTY_SCOPE,
+      invalid: true
+    }
   }
   const scope = parseTsconfigOwnershipScope(raw, configDirRel, templateConfigDirRel, isJsConfig)
   const rawExtends: unknown = Reflect.get(raw, 'extends')
@@ -124,25 +132,17 @@ export function parseTsconfigPathsJson(
         continue
       }
       const starIdx = pattern.indexOf('*')
-      if (starIdx === -1) {
-        rules.push({
-          prefix: pattern,
-          suffix: '',
-          hasWildcard: false,
-          targets,
-          baseUrl,
-          configDir: templateConfigDirRel
-        })
-      } else if (!pattern.includes('*', starIdx + 1)) {
-        rules.push({
-          prefix: pattern.slice(0, starIdx),
-          suffix: pattern.slice(starIdx + 1),
-          hasWildcard: true,
-          targets,
-          baseUrl,
-          configDir: templateConfigDirRel
-        })
+      if (starIdx !== -1 && pattern.includes('*', starIdx + 1)) {
+        continue
       }
+      rules.push({
+        prefix: starIdx === -1 ? pattern : pattern.slice(0, starIdx),
+        suffix: starIdx === -1 ? '' : pattern.slice(starIdx + 1),
+        hasWildcard: starIdx !== -1,
+        targets,
+        baseUrl,
+        configDir: templateConfigDirRel
+      })
     }
   }
   sortTsconfigRules(rules)
@@ -173,11 +173,10 @@ export function mergeExtendedTsconfig(
       ? parent.baseUrl
       : child.baseUrl
   const hasExplicitPaths = Boolean(child.hasExplicitPaths || parent.hasExplicitPaths)
-  const rules = child.hasExplicitPaths
-    ? !child.hasExplicitBaseUrl && parent.hasExplicitBaseUrl
-      ? child.rules.map((rule) => ({ ...rule, baseUrl: parent.baseUrl }))
-      : child.rules
-    : parent.rules
+  const rawRules = child.hasExplicitPaths ? child.rules : parent.rules
+  const rules = hasExplicitBaseUrl
+    ? rawRules.map((rule) => (rule.baseUrl === baseUrl ? rule : { ...rule, baseUrl }))
+    : rawRules
   return { baseUrl, hasExplicitBaseUrl, hasExplicitPaths, rules }
 }
 
@@ -294,9 +293,12 @@ export function buildTsconfigAliasCandidates(
       return expandAliasBases(match.bases)
     }
   }
-  const mergedMatch = collectAliasBases(specifier, config.rules, config.baseUrl)
-  if (mergedMatch.matchedRule) {
-    return expandAliasBases(mergedMatch.bases)
+  const allowMergedFallback = !config.incomplete || !importerRelativePath
+  if (allowMergedFallback) {
+    const mergedMatch = collectAliasBases(specifier, config.rules, config.baseUrl)
+    if (mergedMatch.matchedRule) {
+      return expandAliasBases(mergedMatch.bases)
+    }
   }
   for (const project of owningProjects) {
     if (project.hasExplicitBaseUrl) {
@@ -306,7 +308,7 @@ export function buildTsconfigAliasCandidates(
       }
     }
   }
-  if (config.hasExplicitBaseUrl) {
+  if (allowMergedFallback && config.hasExplicitBaseUrl) {
     const base = normalizePosixUnderRoot(joinBaseAndTarget(config.baseUrl, specifier))
     if (base) {
       return expandAliasBases([base])

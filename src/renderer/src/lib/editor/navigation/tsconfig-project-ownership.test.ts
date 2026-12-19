@@ -552,10 +552,12 @@ describe('tsconfig project ownership', () => {
 
     clearTsconfigPathsCache()
     const controller = new AbortController()
+    const abortStarted: string[] = []
     let readCount = 0
     const aborted = await loadWorktreeTsconfigPaths(
       '/repo',
       async (p) => {
+        abortStarted.push(p)
         readCount += 1
         if (p.endsWith('apps/a/tsconfig.json')) {
           controller.abort()
@@ -566,6 +568,7 @@ describe('tsconfig project ownership', () => {
       { signal: controller.signal }
     )
     expect(aborted.rules).toEqual([])
+    expect(abortStarted).not.toContain('/repo/apps/b/tsconfig.json')
     const afterAbort = readCount
     const fresh = await loadWorktreeTsconfigPaths('/repo', async (p) => {
       readCount += 1
@@ -575,5 +578,268 @@ describe('tsconfig project ownership', () => {
     expect(buildTsconfigAliasCandidates('@a/x', fresh, 'apps/a/src/main.ts')[0]).toBe(
       'apps/a/src/x.ts'
     )
+  })
+
+  it('skips malformed nested configs while valid empty configs keep default ownership', async () => {
+    const files: Record<string, string> = {
+      '/repo/tsconfig.json': `{ "files": [] }`,
+      '/repo/apps/admin/tsconfig.json': `{ "include": ["src"], "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }`,
+      '/repo/apps/admin/src/tsconfig.json': `{`
+    }
+    const { host } = createHost(files)
+    const malformed = await loadWorktreeTsconfigPaths('/repo', host.readFile, 'local', {
+      importerRelativePath: 'apps/admin/src/page.ts',
+      pathsExist: host.pathsExist
+    })
+    expect(buildTsconfigAliasCandidates('@/util', malformed, 'apps/admin/src/page.ts')[0]).toBe(
+      'apps/admin/src/util.ts'
+    )
+    clearTsconfigPathsCache()
+    files['/repo/apps/admin/src/tsconfig.json'] = `{}`
+    const emptyValid = await loadWorktreeTsconfigPaths('/repo', host.readFile, 'local', {
+      importerRelativePath: 'apps/admin/src/page.ts',
+      pathsExist: host.pathsExist
+    })
+    expect(buildTsconfigAliasCandidates('@/util', emptyValid, 'apps/admin/src/page.ts')).toEqual([])
+  })
+
+  it('marks cold passive root fallback incomplete and uses cached app owner on retry', async () => {
+    const files: Record<string, string> = {
+      '/repo/tsconfig.json': `{ "include": ["**/*"], "compilerOptions": { "paths": { "@/*": ["./root/*"] } } }`,
+      '/repo/apps/admin/tsconfig.json': `{ "include": ["src"], "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }`,
+      '/repo/root/util.ts': `export const util = 'root'\n`,
+      '/repo/apps/admin/src/util.ts': `export const util = 'admin'\n`
+    }
+    const { host } = createHost(files)
+    const probePathsExist = vi.fn(async (paths: string[]) => paths.map((p) => p in files))
+    host.probePathsExist = probePathsExist
+    let incompleteCalls = 0
+    const baseReq = {
+      worktreePath: '/repo',
+      filePath: '/repo/apps/admin/src/page.ts',
+      relativePath: 'apps/admin/src/page.ts',
+      languageId: 'typescript',
+      sourceText: "import { util } from '@/util'\n",
+      lineText: "import { util } from '@/util'",
+      lineNumber: 1,
+      column: 24,
+      symbolName: 'util',
+      passive: true,
+      disableWorkspaceSearch: true
+    }
+    const cold = await resolveSymbolDefinitions(
+      { ...baseReq, onIncomplete: () => void (incompleteCalls += 1) },
+      host
+    )
+    expect([cold[0]?.relativePath, incompleteCalls]).toEqual(['root/util.ts', 1])
+    expect(probePathsExist).not.toHaveBeenCalled()
+    const active = await resolveSymbolDefinitions({ ...baseReq, passive: false }, host)
+    expect(active[0]?.relativePath).toBe('apps/admin/src/util.ts')
+    expect(probePathsExist).toHaveBeenCalledTimes(1)
+    const warm = await resolveSymbolDefinitions(baseReq, host)
+    expect(warm[0]?.relativePath).toBe('apps/admin/src/util.ts')
+    expect(probePathsExist).toHaveBeenCalledTimes(1)
+  })
+
+  it('fills project slots when an earlier reference is missing', async () => {
+    const refs = [
+      ...Array.from({ length: 31 }, (_, i) => ({ path: `./pkgs/p${i}` })),
+      { path: './pkgs/last/tsconfig.app.json' }
+    ]
+    const files: Record<string, string> = {
+      '/repo/tsconfig.json': JSON.stringify({ files: [], references: refs })
+    }
+    for (let i = 1; i < 31; i += 1) {
+      files[`/repo/pkgs/p${i}/tsconfig.json`] = JSON.stringify({
+        include: ['src'],
+        compilerOptions: { paths: { [`@p${i}/*`]: ['./src/*'] } }
+      })
+    }
+    files['/repo/pkgs/last/tsconfig.app.json'] = JSON.stringify({
+      include: ['src'],
+      compilerOptions: { paths: { '@last/*': ['./src/*'] } }
+    })
+    const config = await loadWorktreeTsconfigPaths('/repo', createHost(files).host.readFile)
+    expect(buildTsconfigAliasCandidates('@last/x', config, 'pkgs/last/src/main.ts')[0]).toBe(
+      'pkgs/last/src/x.ts'
+    )
+  })
+
+  it('prevents an older out-of-order unshared load from overwriting a newer cached graph', async () => {
+    let releaseOld!: () => void
+    const oldGate = new Promise<void>((resolve) => (releaseOld = resolve))
+    let readOld = false
+    const slowOld = loadWorktreeTsconfigPaths(
+      '/repo',
+      async (p) => {
+        if (p !== '/repo/tsconfig.json') {
+          return null
+        }
+        readOld = true
+        await oldGate
+        return { content: `{ "compilerOptions": { "paths": { "@/*": ["./old/*"] } } }` }
+      },
+      'local',
+      { signal: new AbortController().signal }
+    )
+    await vi.waitFor(() => expect(readOld).toBe(true))
+    const fastNew = await loadWorktreeTsconfigPaths('/repo', async (p) =>
+      p === '/repo/tsconfig.json'
+        ? { content: `{ "compilerOptions": { "paths": { "@/*": ["./new/*"] } } }` }
+        : null
+    )
+    expect(buildTsconfigAliasCandidates('@/x', fastNew)[0]).toBe('new/x.ts')
+    releaseOld()
+    await slowOld
+    expect(
+      buildTsconfigAliasCandidates(
+        '@/x',
+        await loadWorktreeTsconfigPaths('/repo', async () => null)
+      )[0]
+    ).toBe('new/x.ts')
+  })
+
+  it('does not cache indeterminate discovery or passive budget misses in definition resolution', async () => {
+    const files: Record<string, string> = {
+      '/repo/tsconfig.json': `{ "include": ["**/*"], "compilerOptions": { "paths": { "@/*": ["./root/*"] } } }`,
+      '/repo/apps/admin/tsconfig.json': `{ "include": ["src"], "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }`,
+      '/repo/root/util.ts': `export function util() { return 'root' }\n`,
+      '/repo/apps/admin/src/util.ts': `export function util() { return 'admin' }\n`
+    }
+    let indeterminate = true
+    const { host } = createHost(files)
+    host.probePathsExist = vi.fn(async (paths: string[]) =>
+      paths.map((p) =>
+        p.endsWith('apps/admin/tsconfig.json') ? (indeterminate ? null : true) : false
+      )
+    )
+    host.findDefinitions = async (_g, content, symbol) =>
+      content.includes(`function ${symbol}`)
+        ? [{ line: 1, column: 17, endLine: 1, endColumn: 17 + symbol.length }]
+        : []
+    let incompleteCount = 0
+    const specReq = {
+      worktreePath: '/repo',
+      filePath: '/repo/apps/admin/src/page.ts',
+      relativePath: 'apps/admin/src/page.ts',
+      languageId: 'typescript',
+      sourceText: "import { util } from '@/util'\nutil()\n",
+      lineText: "import { util } from '@/util'",
+      lineNumber: 1,
+      column: 24,
+      symbolName: 'util',
+      disableWorkspaceSearch: true,
+      onIncomplete: () => void (incompleteCount += 1)
+    }
+    const symReq = { ...specReq, lineText: 'util()', lineNumber: 2, column: 2 }
+    expect((await resolveSymbolDefinitions(specReq, host))[0]?.relativePath).toBe('root/util.ts')
+    expect((await resolveSymbolDefinitions(symReq, host))[0]?.relativePath).toBe('root/util.ts')
+    expect(incompleteCount).toBe(2)
+    indeterminate = false
+    expect((await resolveSymbolDefinitions(specReq, host))[0]?.relativePath).toBe(
+      'apps/admin/src/util.ts'
+    )
+    expect((await resolveSymbolDefinitions(symReq, host))[0]?.relativePath).toBe(
+      'apps/admin/src/util.ts'
+    )
+
+    clearTsconfigPathsCache()
+    clearDefinitionResolutionCache()
+    const refs = [
+      ...Array.from({ length: 17 }, (_, i) => ({ path: `./pkgs/p${i}` })),
+      { path: './pkgs/p17/tsconfig.app.json' }
+    ]
+    const bigFiles: Record<string, string> = {
+      '/big/tsconfig.json': JSON.stringify({ files: [], references: refs }),
+      '/big/pkgs/p0/src/x.ts': `export const x = 0\n`,
+      '/big/pkgs/p17/tsconfig.app.json': JSON.stringify({
+        include: ['src'],
+        compilerOptions: { paths: { '@/*': ['./src/*'] } }
+      }),
+      '/big/pkgs/p17/src/x.ts': `export const x = 17\n`
+    }
+    for (let i = 0; i < 17; i += 1) {
+      bigFiles[`/big/pkgs/p${i}/tsconfig.json`] = JSON.stringify({
+        include: ['src'],
+        compilerOptions: { paths: { '@/*': ['./src/*'] } }
+      })
+    }
+    const bigHost = createHost(bigFiles).host
+    let bigIncomplete = 0
+    const bigReq = {
+      worktreePath: '/big',
+      filePath: '/big/pkgs/p17/src/main.ts',
+      relativePath: 'pkgs/p17/src/main.ts',
+      languageId: 'typescript',
+      sourceText: "import { x } from '@/x'\n",
+      lineText: "import { x } from '@/x'",
+      lineNumber: 1,
+      column: 21,
+      symbolName: 'x',
+      passive: true,
+      disableWorkspaceSearch: true,
+      onIncomplete: () => void (bigIncomplete += 1)
+    }
+    expect(await resolveSymbolDefinitions(bigReq, bigHost)).toEqual([])
+    expect(bigIncomplete).toBe(2)
+    expect(
+      (await resolveSymbolDefinitions({ ...bigReq, passive: false }, bigHost))[0]?.relativePath
+    ).toBe('pkgs/p17/src/x.ts')
+  })
+
+  it('rebases inherited paths to the effective baseUrl from extends', async () => {
+    const files: Record<string, string> = {
+      '/repo/bases/aliases.json': `{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }`,
+      '/repo/bases/url.json': `{ "compilerOptions": { "baseUrl": "../appbase" } }`,
+      '/repo/tsconfig.json': `{ "extends": ["./bases/aliases.json", "./bases/url.json"] }`
+    }
+    const config = await loadWorktreeTsconfigPaths('/repo', createHost(files).host.readFile)
+    expect(buildTsconfigAliasCandidates('@/util', config, 'src/main.ts')[0]).toBe('appbase/util.ts')
+  })
+
+  it('caps concurrent reads across the graph and returns empty when aborted during ancestor discovery', async () => {
+    const files: Record<string, string> = {
+      '/repo/tsconfig.json': JSON.stringify({
+        files: [],
+        references: ['a', 'b', 'c', 'd'].map((app) => ({ path: `./apps/${app}` }))
+      }),
+      '/repo/base1.json': `{ "compilerOptions": { "paths": { "@1/*": ["./one/*"] } } }`,
+      '/repo/base2.json': `{ "compilerOptions": { "paths": { "@2/*": ["./two/*"] } } }`
+    }
+    for (const app of ['a', 'b', 'c', 'd']) {
+      files[`/repo/apps/${app}/tsconfig.json`] = JSON.stringify({
+        extends: ['../../base1.json', '../../base2.json'],
+        include: ['src']
+      })
+    }
+    let inFlight = 0
+    let peak = 0
+    await loadWorktreeTsconfigPaths('/repo', async (p) => {
+      peak = Math.max(peak, (inFlight += 1))
+      await Promise.resolve()
+      await Promise.resolve()
+      inFlight -= 1
+      return p in files ? { content: files[p] } : null
+    })
+    expect(peak).toBeLessThanOrEqual(4)
+    clearTsconfigPathsCache()
+    const abortController = new AbortController()
+    const aborted = await loadWorktreeTsconfigPaths(
+      '/repo2',
+      async (p) =>
+        p === '/repo2/tsconfig.json'
+          ? { content: `{ "compilerOptions": { "paths": { "@/*": ["./root/*"] } } }` }
+          : null,
+      'local',
+      {
+        importerRelativePath: 'apps/admin/src/page.ts',
+        signal: abortController.signal,
+        probePathsExist: async () => {
+          abortController.abort()
+          return [false, false]
+        }
+      }
+    )
+    expect(aborted.rules).toEqual([])
   })
 })
