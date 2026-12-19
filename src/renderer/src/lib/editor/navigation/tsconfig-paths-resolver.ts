@@ -85,15 +85,16 @@ export function parseTsconfigPathsJson(
   }
   const scope = parseTsconfigOwnershipScope(raw, configDirRel, templateConfigDirRel, isJsConfig)
   const rawExtends: unknown = Reflect.get(raw, 'extends')
-  const extendsItems = Array.isArray(rawExtends)
-    ? rawExtends
-    : typeof rawExtends === 'string'
-      ? [rawExtends]
-      : []
-  const rawExtendsItems = extendsItems
+  const extendsStrings = (
+    Array.isArray(rawExtends) ? rawExtends : typeof rawExtends === 'string' ? [rawExtends] : []
+  )
     .filter((item): item is string => typeof item === 'string')
-    .map((item) => item.replace(/\\/g, '/'))
-    .filter((slashed) => slashed.startsWith('./') || slashed.startsWith('../'))
+    .map((item) => item.trim().replace(/\\/g, '/'))
+    .filter((slashed) => slashed.length > 0)
+  const rawExtendsItems = extendsStrings.filter(
+    (slashed) => slashed.startsWith('./') || slashed.startsWith('../')
+  )
+  const hasUnhandledExtends = extendsStrings.length > rawExtendsItems.length
   // Preserve last occurrence so TypeScript 5.0+ array `extends` precedence stays intact.
   const dedupedExtends = [...new Set(rawExtendsItems.toReversed())].toReversed()
   const extendsPaths = dedupedExtends.slice(-MAX_EXTENDS_PER_CONFIG)
@@ -107,7 +108,7 @@ export function parseTsconfigPathsJson(
     const clean = rawPath.trim().replace(/\\/g, '/')
     return clean.endsWith('.json') ? clean : `${clean.replace(/\/+$/, '')}/tsconfig.json`
   })
-  const extendsTruncated = dedupedExtends.length > MAX_EXTENDS_PER_CONFIG
+  const extendsTruncated = hasUnhandledExtends || dedupedExtends.length > MAX_EXTENDS_PER_CONFIG
   const truncated = extendsTruncated || validRefs.length > MAX_REFERENCE_CONFIGS
   const meta = {
     ...(truncated ? { truncated: true } : {}),

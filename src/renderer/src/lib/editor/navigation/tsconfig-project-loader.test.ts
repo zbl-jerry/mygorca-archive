@@ -102,6 +102,34 @@ describe('tsconfig project loader invariants', () => {
       'apps/admin/src/util.ts'
     )
 
+    // Existing-but-uncached nearer config must not fall back to the farther cached ancestor during passive hover.
+    const passiveExistingUncached = await loadWorktreeTsconfigPaths('/repo', readFile, 'local', {
+      importerRelativePath: 'apps/admin/src/special/page.ts',
+      probePathsExist,
+      passive: true
+    })
+    expect(
+      buildTsconfigAliasCandidates(
+        '@/util',
+        passiveExistingUncached,
+        'apps/admin/src/special/page.ts'
+      )
+    ).toEqual([])
+    expect(passiveExistingUncached.incomplete).toBe(true)
+
+    // Nonexistent nearer configs already confirmed missing allow passive reuse of the farther cached owner.
+    const probesBeforeMissing = probePathsExist.mock.calls.length
+    const passiveAfterMissing = await loadWorktreeTsconfigPaths('/repo', readFile, 'local', {
+      importerRelativePath: 'apps/admin/src/only.ts',
+      probePathsExist,
+      passive: true
+    })
+    expect(
+      buildTsconfigAliasCandidates('@/util', passiveAfterMissing, 'apps/admin/src/only.ts')[0]
+    ).toBe('apps/admin/src/util.ts')
+    expect(passiveAfterMissing.incomplete).toBeFalsy()
+    expect(probePathsExist).toHaveBeenCalledTimes(probesBeforeMissing)
+
     const nearer = await loadWorktreeTsconfigPaths('/repo', readFile, 'local', {
       importerRelativePath: 'apps/admin/src/special/page.ts',
       probePathsExist
@@ -116,8 +144,8 @@ describe('tsconfig project loader invariants', () => {
       passive: true
     })
     expect(
-      buildTsconfigAliasCandidates('@/util', passive, 'apps/admin/src/unprobed/page.ts')[0]
-    ).toBe('apps/admin/src/util.ts')
+      buildTsconfigAliasCandidates('@/util', passive, 'apps/admin/src/unprobed/page.ts')
+    ).toEqual([])
     expect(passive.incomplete).toBe(true)
   })
 
@@ -429,5 +457,120 @@ describe('tsconfig project loader invariants', () => {
         new Error("Error invoking remote method 'fs:read': Not a regular file")
       )
     ).toBe(true)
+  })
+
+  it('prefers a complete root project record over a partial ancestor copy for the same configPath', async () => {
+    const files: Record<string, string> = {
+      '/merge/tsconfig.json': `{
+        "files": [],
+        "references": [{ "path": "./packages/shared" }]
+      }`,
+      '/merge/packages/shared/tsconfig.json': `{
+        "extends": "./files-base.json",
+        "compilerOptions": { "paths": { "@/*": ["./shared-src/*"] } }
+      }`,
+      '/merge/packages/shared/files-base.json': `{ "files": ["only.ts"] }`,
+      '/merge/apps/web/tsconfig.json': `{
+        "include": ["../../packages/shared/**/*"],
+        "compilerOptions": { "paths": { "@/*": ["./web-src/*"] } },
+        "references": [
+          ${Array.from({ length: 14 }, (_, i) => `{ "path": "./pad${i}" }`).join(', ')},
+          { "path": "../../packages/shared" }
+        ]
+      }`
+    }
+    for (let i = 0; i < 14; i += 1) {
+      files[`/merge/apps/web/pad${i}/tsconfig.json`] = `{ "files": [] }`
+    }
+    const readFile = async (p: string) => (p in files ? { content: files[p] } : null)
+    const probePathsExist = async (paths: string[]) => paths.map((p) => p in files)
+
+    const merged = await loadWorktreeTsconfigPaths('/merge', readFile, 'local', {
+      importerRelativePath: 'packages/shared/only.ts',
+      probePathsExist,
+      passive: false
+    })
+    // Trigger passive budget exhaustion on ancestor load: only 16 reads -> shared loads without its parent.
+    clearTsconfigPathsCache()
+    await loadWorktreeTsconfigPaths('/merge', readFile, 'local')
+    const withPartialAncestor = await loadWorktreeTsconfigPaths('/merge', readFile, 'local', {
+      importerRelativePath: 'apps/web/entry.ts',
+      probePathsExist,
+      passive: true
+    })
+    expect(
+      buildTsconfigAliasCandidates('@/x', withPartialAncestor, 'packages/shared/only.ts')[0]
+    ).toBe('packages/shared/shared-src/x.ts')
+    expect(buildTsconfigAliasCandidates('@/x', merged, 'packages/shared/only.ts')[0]).toBe(
+      'packages/shared/shared-src/x.ts'
+    )
+  })
+
+  it('deduplicates normalized references before exhausting the read budget', async () => {
+    const files: Record<string, string> = {
+      '/dedup/tsconfig.json': JSON.stringify({
+        files: [],
+        references: [
+          { path: './apps/a' },
+          { path: './apps/a/' },
+          { path: './apps/a/tsconfig.json' },
+          { path: './apps/a/../a' },
+          { path: './apps/b' }
+        ]
+      }),
+      '/dedup/apps/a/tsconfig.json': JSON.stringify({
+        extends: Array.from({ length: 8 }, (_, i) => `./b${i}.json`),
+        include: ['src']
+      }),
+      '/dedup/apps/b/tsconfig.json': `{
+        "include": ["src"],
+        "compilerOptions": { "paths": { "@b/*": ["./src/*"] } }
+      }`
+    }
+    for (let i = 0; i < 8; i += 1) {
+      files[`/dedup/apps/a/b${i}.json`] = `{ "extends": "./leaf${i}.json" }`
+      files[`/dedup/apps/a/leaf${i}.json`] = `{}`
+    }
+    let aReads = 0
+    const config = await loadWorktreeTsconfigPaths('/dedup', async (p) => {
+      if (p === '/dedup/apps/a/tsconfig.json') {
+        aReads += 1
+      }
+      return p in files ? { content: files[p] } : null
+    })
+    expect(aReads).toBe(1)
+    expect(config.incomplete).toBeFalsy()
+    expect(buildTsconfigAliasCandidates('@b/x', config, 'apps/b/src/main.ts')[0]).toBe(
+      'apps/b/src/x.ts'
+    )
+  })
+
+  it('marks package-based extends incomplete without synthesizing default directory ownership', async () => {
+    const files: Record<string, string> = {
+      '/pkg-ext/tsconfig.json': `{
+        "include": ["apps/**/*"],
+        "compilerOptions": { "paths": { "@/*": ["./root-src/*"] } },
+        "references": [{ "path": "./apps/admin" }]
+      }`,
+      '/pkg-ext/apps/admin/tsconfig.json': `{
+        "extends": "@company/tsconfig/base.json",
+        "compilerOptions": { "paths": { "@/*": ["./admin-src/*"] } }
+      }`
+    }
+    let reads = 0
+    const config = await loadWorktreeTsconfigPaths('/pkg-ext', async (p) => {
+      reads += 1
+      return p in files ? { content: files[p] } : null
+    })
+    expect(config.incomplete).toBe(true)
+    expect(buildTsconfigAliasCandidates('@/x', config, 'apps/admin/src/page.ts')[0]).toBe(
+      'root-src/x.ts'
+    )
+    const afterFirst = reads
+    await loadWorktreeTsconfigPaths('/pkg-ext', async (p) => {
+      reads += 1
+      return p in files ? { content: files[p] } : null
+    })
+    expect(reads).toBeGreaterThan(afterFirst)
   })
 })

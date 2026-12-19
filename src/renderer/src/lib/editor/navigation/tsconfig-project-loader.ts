@@ -217,6 +217,9 @@ export async function loadWorktreeTsconfigPaths(
   if (options?.signal?.aborted) {
     return EMPTY_CONFIG
   }
+  if (ancestor.withheld) {
+    return { ...EMPTY_CONFIG, incomplete: true }
+  }
   const incomplete = Boolean(rootConfig.incomplete || ancestor.incomplete)
   if (!ancestor.config) {
     return incomplete ? { ...rootConfig, incomplete: true } : rootConfig

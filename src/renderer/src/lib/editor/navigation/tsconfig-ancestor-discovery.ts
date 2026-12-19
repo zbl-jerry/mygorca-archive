@@ -14,6 +14,7 @@ export type LoadedTsconfigGraph = {
 export type AncestorDiscoveryResult = {
   config: TsconfigPathsConfig | null
   incomplete: boolean
+  withheld?: boolean
 }
 
 type AncestorReadFile = (
@@ -31,6 +32,7 @@ const ancestorProbeCache = createTimedLruCache<readonly string[]>(
   CACHE_MAX_WORKTREES * 8,
   CACHE_TTL_MS
 )
+const ancestorMissingCache = createTimedLruCache<boolean>(CACHE_MAX_WORKTREES * 32, CACHE_TTL_MS)
 const ancestorCacheGenerations = new Map<string, number>()
 const ancestorProbeGenerations = new Map<string, number>()
 let nextAncestorGeneration = 0
@@ -38,12 +40,14 @@ let nextAncestorGeneration = 0
 export function clearTsconfigAncestorCaches(): void {
   ancestorCache.clear()
   ancestorProbeCache.clear()
+  ancestorMissingCache.clear()
   ancestorCacheGenerations.clear()
   ancestorProbeGenerations.clear()
 }
 
 async function probeAncestorCandidates(args: {
   worktreePath: string
+  cacheScopeKey: string
   readFile: AncestorReadFile
   probeKey: string
   candidates: readonly string[]
@@ -51,7 +55,16 @@ async function probeAncestorCandidates(args: {
   probePathsExist?: TsconfigPathsProbe
   signal?: AbortSignal
 }): Promise<{ existing: readonly string[]; indeterminate: boolean }> {
-  const { worktreePath, readFile, probeKey, candidates, pathsExist, probePathsExist, signal } = args
+  const {
+    worktreePath,
+    cacheScopeKey,
+    readFile,
+    probeKey,
+    candidates,
+    pathsExist,
+    probePathsExist,
+    signal
+  } = args
   const cachedProbe = ancestorProbeCache.get(probeKey)
   if (cachedProbe !== undefined) {
     return { existing: cachedProbe, indeterminate: false }
@@ -60,6 +73,7 @@ async function probeAncestorCandidates(args: {
   setBoundedGeneration(ancestorProbeGenerations, probeKey, probeGen, CACHE_MAX_WORKTREES * 16)
   let indeterminate = false
   const existing: string[] = []
+  const confirmedMissing: string[] = []
   if (probePathsExist) {
     try {
       const rows = await probePathsExist(
@@ -72,7 +86,9 @@ async function probeAncestorCandidates(args: {
         const entry = rows[i]
         if (entry === true) {
           existing.push(candidates[i])
-        } else if (entry === null || entry === undefined) {
+        } else if (entry === false) {
+          confirmedMissing.push(candidates[i])
+        } else {
           indeterminate = true
         }
       }
@@ -88,6 +104,8 @@ async function probeAncestorCandidates(args: {
       for (let i = 0; i < candidates.length; i += 1) {
         if (rows[i] === true) {
           existing.push(candidates[i])
+        } else if (!indeterminate && rows[i] === false) {
+          confirmedMissing.push(candidates[i])
         }
       }
     } catch {
@@ -101,7 +119,9 @@ async function probeAncestorCandidates(args: {
       }
       try {
         const data = await readFile(joinWorktreePath(worktreePath, rel))
-        if (data && !data.isBinary && data.content.length <= MAX_TSCONFIG_BYTES) {
+        if (data === null) {
+          confirmedMissing.push(rel)
+        } else if (!data.isBinary && data.content.length <= MAX_TSCONFIG_BYTES) {
           existing.push(rel)
         }
       } catch {
@@ -109,8 +129,16 @@ async function probeAncestorCandidates(args: {
       }
     }
   }
-  if (!indeterminate && !signal?.aborted && ancestorProbeGenerations.get(probeKey) === probeGen) {
-    ancestorProbeCache.set(probeKey, existing)
+  if (!signal?.aborted && ancestorProbeGenerations.get(probeKey) === probeGen) {
+    for (const rel of existing) {
+      ancestorMissingCache.set(`${cacheScopeKey}\0${worktreePath}\0${rel}`, false)
+    }
+    for (const rel of confirmedMissing) {
+      ancestorMissingCache.set(`${cacheScopeKey}\0${worktreePath}\0${rel}`, true)
+    }
+    if (!indeterminate) {
+      ancestorProbeCache.set(probeKey, existing)
+    }
   }
   return { existing, indeterminate }
 }
@@ -184,13 +212,20 @@ export async function loadOwningAncestorConfig(args: {
       return { config: firstCached, incomplete: ancestorTruncated }
     }
   } else if (passive) {
-    for (let i = 0; i < candidates.length; i += 1) {
-      const cachedGraph = ancestorCache.get(`${cacheScopeKey}\0${worktreePath}\0${candidates[i]}`)
+    let sawUncheckedNearer = false
+    for (const candidate of candidates) {
+      const candidateKey = `${cacheScopeKey}\0${worktreePath}\0${candidate}`
+      const cachedGraph = ancestorCache.get(candidateKey)
       if (
         cachedGraph &&
         selectOwningProjectsForFile(cachedGraph.projects ?? [], importerRelativePath).length > 0
       ) {
-        return { config: cachedGraph, incomplete: i > 0 }
+        return sawUncheckedNearer
+          ? { config: null, incomplete: true, withheld: true }
+          : { config: cachedGraph, incomplete: false }
+      }
+      if (!cachedGraph && ancestorMissingCache.get(candidateKey) !== true) {
+        sawUncheckedNearer = true
       }
     }
     if (selectOwningProjectsForFile(rootProjects, importerRelativePath).length > 0) {
@@ -199,6 +234,7 @@ export async function loadOwningAncestorConfig(args: {
   }
   const probe = await probeAncestorCandidates({
     worktreePath,
+    cacheScopeKey,
     readFile,
     probeKey,
     candidates,

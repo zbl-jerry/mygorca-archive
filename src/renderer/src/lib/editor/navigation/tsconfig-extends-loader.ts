@@ -68,17 +68,26 @@ export async function resolveProjectWithExtends(
   if (parsed.invalid) {
     return null
   }
-  const resolvedRefs = parsed.referencePaths
-    .map((p) => resolveRelativeConfigPath(configDir, p, '/tsconfig.json'))
-    .filter((p): p is string => p !== null)
+  const resolvedRefs = [
+    ...new Set(
+      parsed.referencePaths
+        .map((p) => resolveRelativeConfigPath(configDir, p, '/tsconfig.json'))
+        .filter((p): p is string => p !== null)
+    )
+  ]
   // TypeScript 5.0+ array `extends` gives later entries precedence over earlier ones.
-  const unvisitedExt = parsed.extendsPaths
-    .toReversed()
-    .map((ext) => resolveRelativeConfigPath(configDir, ext, '.json'))
-    .filter((p): p is string => p !== null && !visited.has(p))
-  let { config, scope } = parsed
   let truncated = Boolean(parsed.truncated)
   let inheritanceIncomplete = Boolean(parsed.extendsTruncated)
+  const unvisitedExt: string[] = []
+  for (const ext of parsed.extendsPaths.toReversed()) {
+    const resolved = resolveRelativeConfigPath(configDir, ext, '.json')
+    if (resolved === null) {
+      truncated = inheritanceIncomplete = true
+    } else if (!visited.has(resolved)) {
+      unvisitedExt.push(resolved)
+    }
+  }
+  let { config, scope } = parsed
   if (unvisitedExt.length > 0 && depth >= MAX_EXTENDS_DEPTH) {
     truncated = inheritanceIncomplete = true
   } else if (unvisitedExt.length > 0) {

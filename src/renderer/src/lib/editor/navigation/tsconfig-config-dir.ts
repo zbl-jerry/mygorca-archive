@@ -173,16 +173,21 @@ export function setBoundedGeneration(
   map.set(key, generation)
 }
 
-export function mergeUniqueByPath<T extends { configPath: string }>(
-  first: readonly T[] | undefined,
-  second: readonly T[] | undefined
-): T[] {
-  const seen = new Set<string>()
+export function mergeUniqueByPath<
+  T extends { configPath: string; scope?: { incompleteInheritance?: boolean } }
+>(first: readonly T[] | undefined, second: readonly T[] | undefined): T[] {
+  const indexByPath = new Map<string, number>()
   const merged: T[] = []
   for (const item of [...(first ?? []), ...(second ?? [])]) {
-    if (!seen.has(item.configPath)) {
-      seen.add(item.configPath)
+    const existingIdx = indexByPath.get(item.configPath)
+    if (existingIdx === undefined) {
+      indexByPath.set(item.configPath, merged.length)
       merged.push(item)
+    } else if (
+      merged[existingIdx].scope?.incompleteInheritance &&
+      !item.scope?.incompleteInheritance
+    ) {
+      merged[existingIdx] = item
     }
   }
   return merged
