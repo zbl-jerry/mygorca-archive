@@ -7,18 +7,39 @@ type CleanupInFlight = {
 }
 
 const cleanupInFlight = new Map<string, CleanupInFlight>()
-const pendingCleanups = new Set<{ key: string; controller: AbortController }>()
+const pendingCleanups = new Set<{ key: string; stop: () => void }>()
 
 // Keep queue waiters separate so a destroy ahead of them never joins a request waiting on it.
 export async function queueEphemeralVmRuntimeCleanup(args: {
   userDataPath: string
   runtimeId: string
+  enqueue: (cleanup: () => Promise<EphemeralVmRuntimeRecord>) => Promise<EphemeralVmRuntimeRecord>
   run: (signal: AbortSignal) => Promise<EphemeralVmRuntimeRecord>
+  stopped: () => EphemeralVmRuntimeRecord
 }): Promise<EphemeralVmRuntimeRecord> {
-  const pending = { key: cleanupKey(args), controller: new AbortController() }
+  const controller = new AbortController()
+  const cancelled = Promise.withResolvers<EphemeralVmRuntimeRecord>()
+  let started = false
+  const pending = {
+    key: cleanupKey(args),
+    stop() {
+      controller.abort()
+      // Once started, let the actual cleanup report its outcome.
+      if (!started) {
+        cancelled.resolve(args.stopped())
+      }
+    }
+  }
   pendingCleanups.add(pending)
   try {
-    return await args.run(pending.controller.signal)
+    const queued = args.enqueue(() => {
+      if (controller.signal.aborted) {
+        return cancelled.promise
+      }
+      started = true
+      return args.run(controller.signal)
+    })
+    return await Promise.race([queued, cancelled.promise])
   } finally {
     pendingCleanups.delete(pending)
   }
@@ -64,7 +85,7 @@ export function stopEphemeralVmRuntimeCleanup(args: {
   for (const pending of pendingCleanups) {
     if (pending.key === key) {
       pendingCleanups.delete(pending)
-      pending.controller.abort()
+      pending.stop()
     }
   }
   const cleanup = cleanupInFlight.get(key)

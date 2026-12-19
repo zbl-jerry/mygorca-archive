@@ -10,6 +10,10 @@ import {
 import { findWorkspaceEphemeralVmRuntime } from '../../../shared/remote-runtime/ephemeral-vm-store/ephemeral-vm-workspace-runtime'
 import { removeTempDirs } from '../../../shared/testing/remove-temp-dirs.test-support'
 import { ShellRecipeDriver } from '../../environment-providers/shell-recipe-driver'
+import {
+  beginEphemeralVmProvisioning,
+  endEphemeralVmProvisioning
+} from '../../ephemeral-vm/runtime-provisioning-persistence'
 import type { Store } from '../../persistence/loading-store/store'
 import { desktopWorkspaceSleepPlatform } from '../../runtime/construction/desktop-workspace-services'
 import { OrcaRuntimeService } from '../../runtime/orca-runtime'
@@ -29,7 +33,7 @@ vi.mock('../../ephemeral-vm/runtime-environment-release', () => ({
 
 let userDataPath: string
 
-async function queueCleanupDuringSuspend() {
+async function startSuspend() {
   userDataPath = mkdtempSync(join(tmpdir(), 'orca-vm-suspend-'))
   onTestFinished(() => {
     vi.restoreAllMocks()
@@ -77,17 +81,23 @@ async function queueCleanupDuringSuspend() {
   registerEphemeralVmRuntimeHandlers(store, { handle: (key, fn) => handlers.set(key, fn) }, host)
   const suspending = host.suspendWorkspaceVm(workspaceId)
   await started.promise
-  const invoke = (channel: string) =>
-    handlers.get(channel)!(undefined as never, { runtimeId: runtime.id })
-  const cleaning = invoke('ephemeralVm:cleanup')
-  await setImmediate()
-  return { workspaceId, suspending, finish, cleaning, invoke, destroy }
+  const invoke = (channel: string, runtimeId = runtime.id) =>
+    handlers.get(channel)!(undefined as never, { runtimeId })
+  const finishSuspend = async () => {
+    finish.resolve()
+    await suspending
+    // Drain any cleanup queued behind suspend before checking the provider and store.
+    await host.destroyWorkspaceVm(workspaceId, () => Promise.resolve())
+  }
+  return { workspaceId, recipe, runtime, finishSuspend, invoke, destroy }
 }
 
 it('keeps a VM cleaned when Settings requests cleanup during suspend', async () => {
-  const { workspaceId, suspending, finish, cleaning } = await queueCleanupDuringSuspend()
-  finish.resolve()
-  await Promise.all([suspending, cleaning])
+  const { workspaceId, finishSuspend, invoke } = await startSuspend()
+  const cleaning = invoke('ephemeralVm:cleanup')
+  await setImmediate()
+  await finishSuspend()
+  await cleaning
 
   expect(listEphemeralVmRuntimes(userDataPath)).toMatchObject([
     { status: 'cleaned', cleanupStatus: 'succeeded' }
@@ -95,11 +105,35 @@ it('keeps a VM cleaned when Settings requests cleanup during suspend', async () 
   expect(findWorkspaceEphemeralVmRuntime(userDataPath, workspaceId)).toBeUndefined()
 })
 
-it('stops a queued Settings cleanup before suspend finishes without destroying the VM', async () => {
-  const { suspending, finish, cleaning, invoke, destroy } = await queueCleanupDuringSuspend()
+it('rejects cleanup of a live provision before waiting for the workspace queue', async () => {
+  const { workspaceId, recipe, runtime, finishSuspend, invoke, destroy } = await startSuspend()
+  const args = { userDataPath, repoPath: userDataPath, workspaceId, recipe }
+  const provision = beginEphemeralVmProvisioning(args)
+  try {
+    const cleaning = invoke('ephemeralVm:cleanup', provision.instanceId)
+    await expect(Promise.race([cleaning, setImmediate()])).rejects.toThrow('still provisioning')
+    upsertEphemeralVmRuntime(userDataPath, { ...runtime, id: provision.instanceId })
+  } finally {
+    endEphemeralVmProvisioning(args, provision)
+    await finishSuspend()
+  }
+
+  expect(destroy).not.toHaveBeenCalled()
+  expect(listEphemeralVmRuntimes(userDataPath)).toContainEqual(
+    expect.objectContaining({
+      id: provision.instanceId,
+      status: 'running',
+      cleanupStatus: 'not_started'
+    })
+  )
+})
+
+it('settles a stopped Settings cleanup before suspend finishes without destroying the VM', async () => {
+  const { finishSuspend, invoke, destroy } = await startSuspend()
+  const cleaning = invoke('ephemeralVm:cleanup')
   await invoke('ephemeralVm:stopCleanup')
-  finish.resolve()
-  const [, result] = await Promise.all([suspending, cleaning])
+  const result = await Promise.race([cleaning, setImmediate()])
+  await finishSuspend()
 
   expect(destroy).not.toHaveBeenCalled()
   expect(result).toMatchObject({ cleanupStatus: 'failed', cleanupLastErrorCode: 'cleanupStopped' })

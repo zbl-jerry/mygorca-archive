@@ -12,7 +12,11 @@ import {
   onEphemeralVmRuntimesChanged
 } from '../../../shared/remote-runtime/ephemeral-vm-store/ephemeral-vm-runtime-store-events'
 import type { EphemeralVmRuntimeRecord } from '../../../shared/remote-runtime/ephemeral-vm-store/ephemeral-vm-runtimes'
-import { cleanupOwnedEphemeralVmRuntime } from '../../ephemeral-vm/owned-runtime-cleanup'
+import {
+  assertEphemeralVmCleanupAllowed,
+  cleanupOwnedEphemeralVmRuntime,
+  stoppedCleanup
+} from '../../ephemeral-vm/owned-runtime-cleanup'
 import {
   queueEphemeralVmRuntimeCleanup,
   stopEphemeralVmRuntimeCleanup
@@ -161,15 +165,17 @@ export function registerEphemeralVmRuntimeHandlers(
     'ephemeralVm:cleanup',
     async (_event, { runtimeId }: { runtimeId: string }): Promise<EphemeralVmRuntimeRecord> => {
       const userDataPath = app.getPath('userData')
-      const { workspaceId } = requireRuntime(userDataPath, runtimeId)
+      const record = requireRuntime(userDataPath, runtimeId)
+      // A live create could finish while cleanup waits behind a workspace operation.
+      assertEphemeralVmCleanupAllowed(record)
+      const { workspaceId } = record
       return queueEphemeralVmRuntimeCleanup({
         userDataPath,
         runtimeId,
-        run: (signal) => {
-          const cleanup = () =>
-            cleanupOwnedEphemeralVmRuntime(store, userDataPath, runtimeId, signal)
-          return workspaceId ? runtime.destroyWorkspaceVm(workspaceId, cleanup) : cleanup()
-        }
+        enqueue: (cleanup) =>
+          workspaceId ? runtime.destroyWorkspaceVm(workspaceId, cleanup) : cleanup(),
+        run: (signal) => cleanupOwnedEphemeralVmRuntime(store, userDataPath, runtimeId, signal),
+        stopped: () => stoppedCleanup(record)
       })
     }
   )

@@ -18,8 +18,14 @@ import { removeEphemeralVmRuntimeSshTarget } from './runtime-ssh-cleanup'
 import { removeRuntimeOwnedSshTarget } from './runtime-ssh'
 import { isEphemeralVmProvisionLive } from './runtime-provisioning-persistence'
 
+export function assertEphemeralVmCleanupAllowed(runtime: EphemeralVmRuntimeRecord): void {
+  if (runtime.status === 'provisioning' && isEphemeralVmProvisionLive(runtime.id)) {
+    throw new Error(`Ephemeral VM runtime is still provisioning: ${runtime.id}`)
+  }
+}
+
 // Report the stop to Settings without persisting a failed attempt for a destroy that never ran.
-function stoppedCleanup(runtime: EphemeralVmRuntimeRecord): EphemeralVmRuntimeRecord {
+export function stoppedCleanup(runtime: EphemeralVmRuntimeRecord): EphemeralVmRuntimeRecord {
   return {
     ...runtime,
     cleanupStatus: 'failed',
@@ -44,10 +50,7 @@ export async function cleanupOwnedEphemeralVmRuntime(
   if (signal?.aborted) {
     return stoppedCleanup(runtime)
   }
-  if (runtime.status === 'provisioning' && isEphemeralVmProvisionLive(runtime.id)) {
-    // Why: don't mark a create in flight as cleanup_failed; its own outcome settles the row.
-    throw new Error(`Ephemeral VM runtime is still provisioning: ${runtime.id}`)
-  }
+  assertEphemeralVmCleanupAllowed(runtime)
   let result
   if (runtime.cleanupStatus === 'succeeded') {
     result = { ok: true as const, runtime, skipped: false }
