@@ -24,7 +24,7 @@ const MARKUP = new RegExp(
 // Elements whose contents are never shown as message text.
 const HIDDEN = new Set(['script', 'style', 'head'])
 
-const BLOCK_END = /^(?:p|div|li|tr|h[1-6]|blockquote)$/
+const BLOCK_END = /^(?:p|div|tr|h[1-6]|blockquote)$/
 
 function tagToText(tagName: string, isEndTag: boolean): string {
   if (tagName === 'br') {
@@ -46,9 +46,17 @@ function markupToText(html: string): string {
   // A hidden element with no end tag left keeps its text, and later ones skip the search.
   const unclosed = new Set<string>()
   let text = ''
+  let atLineStart = true
+  const append = (chunk: string): void => {
+    text += chunk
+    // Layout spaces and cell edges (NUL) show nothing, so a line holding only those is still fresh.
+    const shown = decodeHtmlEntities(chunk).replaceAll('\0', '')
+    const lineStart = shown.lastIndexOf('\n') + 1
+    atLineStart = (lineStart > 0 || atLineStart) && shown.slice(lineStart).trim() === ''
+  }
   let last = 0
   for (let match = markup.exec(html); match; match = markup.exec(html)) {
-    text += html.slice(last, match.index)
+    append(html.slice(last, match.index))
     last = markup.lastIndex
     const [, slash, name] = match
     if (!name) {
@@ -65,7 +73,11 @@ function markupToText(html: string): string {
       }
       continue
     }
-    text += tagToText(tagName, Boolean(slash))
+    const endsItem = tagName === 'li' || (slash && (tagName === 'ul' || tagName === 'ol'))
+    if (endsItem && !atLineStart) {
+      append('\n')
+    }
+    append(tagToText(tagName, Boolean(slash)))
   }
   return text + html.slice(last)
 }
