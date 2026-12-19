@@ -129,10 +129,10 @@ describe('tsconfig project ownership', () => {
     expect(buildTsconfigAliasCandidates('features/home', config, 'apps/admin/src/app.ts')[0]).toBe(
       'apps/admin/features/home.ts'
     )
-    // ...while still allowing non-overlapping @shared/* from the root tsconfig.
-    expect(buildTsconfigAliasCandidates('@shared/env', config, 'apps/admin/src/app.ts')[0]).toBe(
-      'shared/env.ts'
-    )
+    // ...and uses admin's own baseUrl without leaking root's @shared/* paths mapping.
+    const adminShared = buildTsconfigAliasCandidates('@shared/env', config, 'apps/admin/src/app.ts')
+    expect(adminShared[0]).toBe('apps/admin/@shared/env.ts')
+    expect(adminShared).not.toContain('shared/env.ts')
   })
 
   it('follows nested Vite solution-style references (files: [] -> tsconfig.app.json)', async () => {

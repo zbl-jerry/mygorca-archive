@@ -79,6 +79,7 @@ export type LoadBudget = {
   signal?: AbortSignal
   activeReads: number
   readQueue: (() => void)[]
+  readQueueHead: number
 }
 
 export function createLoadBudget(maxReads: number, signal?: AbortSignal): LoadBudget {
@@ -87,7 +88,8 @@ export function createLoadBudget(maxReads: number, signal?: AbortSignal): LoadBu
     hadReadError: false,
     signal,
     activeReads: 0,
-    readQueue: []
+    readQueue: [],
+    readQueueHead: 0
   }
 }
 
@@ -96,6 +98,10 @@ export async function runWithReadSlot<T>(
   maxConcurrency: number,
   read: () => Promise<T>
 ): Promise<{ ok: true; value: T } | { ok: false }> {
+  if (budget.signal?.aborted || budget.readsRemaining <= 0) {
+    budget.hadReadError = true
+    return { ok: false }
+  }
   if (budget.activeReads >= maxConcurrency) {
     await new Promise<void>((resolve) => {
       budget.readQueue.push(() => {
@@ -118,11 +124,34 @@ export async function runWithReadSlot<T>(
     return { ok: false }
   } finally {
     budget.activeReads -= 1
-    const next = budget.readQueue.shift()
+    const next = budget.readQueue[budget.readQueueHead]
     if (next) {
+      budget.readQueueHead += 1
+      if (budget.readQueueHead >= budget.readQueue.length) {
+        budget.readQueue.length = 0
+        budget.readQueueHead = 0
+      }
       next()
     }
   }
+}
+
+export async function mapBudgetedBatches<T, R>(
+  items: readonly T[],
+  batchSize: number,
+  budget: LoadBudget,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = []
+  for (let offset = 0; offset < items.length; offset += batchSize) {
+    if (budget.signal?.aborted || budget.readsRemaining <= 0) {
+      budget.hadReadError = true
+      break
+    }
+    const batch = items.slice(offset, offset + batchSize)
+    results.push(...(await Promise.all(batch.map(worker))))
+  }
+  return results
 }
 
 export function setBoundedGeneration(

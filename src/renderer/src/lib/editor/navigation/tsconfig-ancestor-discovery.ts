@@ -158,22 +158,43 @@ export async function loadOwningAncestorConfig(args: {
   if (candidates.length === 0) {
     return { config: null, incomplete: false }
   }
-  for (const candidate of candidates) {
-    const cachedGraph = ancestorCache.get(`${cacheScopeKey}\0${worktreePath}\0${candidate}`)
-    if (
-      cachedGraph &&
-      selectOwningProjectsForFile(cachedGraph.projects ?? [], importerRelativePath).length > 0
-    ) {
-      return { config: cachedGraph, incomplete: false }
-    }
-  }
   const probeKey = `${cacheScopeKey}\0${worktreePath}\0${candidates.join('\0')}`
   const cachedProbe = ancestorProbeCache.get(probeKey)
-  if (cachedProbe !== undefined && cachedProbe.length === 0) {
-    return { config: null, incomplete: false }
-  }
-  if (passive && selectOwningProjectsForFile(rootProjects, importerRelativePath).length > 0) {
-    return { config: null, incomplete: true }
+  if (cachedProbe !== undefined) {
+    if (cachedProbe.length === 0) {
+      return { config: null, incomplete: false }
+    }
+    let firstCached: TsconfigPathsConfig | null = null
+    let sawUncached = false
+    for (const candidate of cachedProbe) {
+      const cachedGraph = ancestorCache.get(`${cacheScopeKey}\0${worktreePath}\0${candidate}`)
+      if (!cachedGraph) {
+        sawUncached = true
+        break
+      }
+      firstCached ??= cachedGraph
+      if (
+        selectOwningProjectsForFile(cachedGraph.projects ?? [], importerRelativePath).length > 0
+      ) {
+        return { config: cachedGraph, incomplete: false }
+      }
+    }
+    if (!sawUncached) {
+      return { config: firstCached, incomplete: false }
+    }
+  } else if (passive) {
+    for (let i = 0; i < candidates.length; i += 1) {
+      const cachedGraph = ancestorCache.get(`${cacheScopeKey}\0${worktreePath}\0${candidates[i]}`)
+      if (
+        cachedGraph &&
+        selectOwningProjectsForFile(cachedGraph.projects ?? [], importerRelativePath).length > 0
+      ) {
+        return { config: cachedGraph, incomplete: i > 0 }
+      }
+    }
+    if (selectOwningProjectsForFile(rootProjects, importerRelativePath).length > 0) {
+      return { config: null, incomplete: true }
+    }
   }
   const probe = await probeAncestorCandidates({
     worktreePath,

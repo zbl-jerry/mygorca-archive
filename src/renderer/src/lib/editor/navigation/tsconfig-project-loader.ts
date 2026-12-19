@@ -9,6 +9,7 @@ import {
 import {
   createLoadBudget,
   dirnameRel,
+  mapBudgetedBatches,
   mergeUniqueByPath,
   resolveRelativeConfigPath,
   runWithReadSlot,
@@ -43,6 +44,7 @@ type ResolvedProjectNode = {
   project: TsconfigProject
   hasExplicitPaths: boolean
   referencePaths: string[]
+  truncated: boolean
 }
 
 const CACHE_MAX_WORKTREES = 32
@@ -114,16 +116,16 @@ async function resolveProjectWithExtends(
     .toReversed()
     .map((ext) => resolveRelativeConfigPath(configDir, ext, '.json'))
     .filter((p): p is string => p !== null)
-  const parents = await Promise.all(
-    extPaths.map((ext) =>
-      resolveProjectWithExtends(ctx, ext, templateConfigDir, depth + 1, new Set(visited))
-    )
+  const parents = await mapBudgetedBatches(extPaths, MAX_READ_CONCURRENCY, ctx.budget, (ext) =>
+    resolveProjectWithExtends(ctx, ext, templateConfigDir, depth + 1, new Set(visited))
   )
   let { config, scope } = parsed
+  let truncated = Boolean(parsed.truncated)
   for (const parent of parents) {
     if (!parent) {
       continue
     }
+    truncated ||= parent.truncated
     const { project } = parent
     config = mergeExtendedTsconfig(config, {
       ...project,
@@ -141,7 +143,8 @@ async function resolveProjectWithExtends(
       scope
     },
     hasExplicitPaths: Boolean(config.hasExplicitPaths),
-    referencePaths: resolvedRefs
+    referencePaths: resolvedRefs,
+    truncated
   }
 }
 
@@ -156,8 +159,10 @@ async function loadTsconfigGraphFromEntry(
   let frontier: { configPath: string; initialText?: string }[] = [
     { configPath: entryPath, initialText: rawText }
   ]
+  let truncated = false
   for (let depth = 0; depth <= MAX_REFERENCE_DEPTH && frontier.length > 0; depth += 1) {
     if (projects.length >= MAX_PROJECTS) {
+      truncated = true
       break
     }
     const nextFrontier: { configPath: string }[] = []
@@ -190,13 +195,14 @@ async function loadTsconfigGraphFromEntry(
         if (!loaded || projects.length >= MAX_PROJECTS) {
           continue
         }
+        truncated ||= loaded.truncated
         projects.push(loaded.project)
-        if (depth < MAX_REFERENCE_DEPTH) {
-          for (const refPath of loaded.referencePaths) {
-            if (!visitedRefs.has(refPath)) {
-              visitedRefs.add(refPath)
-              nextFrontier.push({ configPath: refPath })
-            }
+        for (const refPath of loaded.referencePaths.filter((ref) => !visitedRefs.has(ref))) {
+          if (depth < MAX_REFERENCE_DEPTH) {
+            visitedRefs.add(refPath)
+            nextFrontier.push({ configPath: refPath })
+          } else {
+            truncated = true
           }
         }
       }
@@ -204,9 +210,11 @@ async function loadTsconfigGraphFromEntry(
     if (frontier.length === 0) {
       break
     }
+    truncated ||=
+      offset < frontier.length || (projects.length >= MAX_PROJECTS && nextFrontier.length > 0)
     frontier = nextFrontier
   }
-  const cacheable = !budget.hadReadError && !budget.signal?.aborted
+  const cacheable = !truncated && !budget.hadReadError && !budget.signal?.aborted
   if (projects.length === 0) {
     return { config: null, cacheable }
   }
@@ -217,13 +225,12 @@ async function loadTsconfigGraphFromEntry(
 async function loadTsconfigUncached(
   ctx: GraphCtx
 ): Promise<{ config: TsconfigPathsConfig; cacheable: boolean }> {
-  const { worktreePath, readFile, budget } = ctx
   let sawTransportError = false
   for (const name of ['tsconfig.json', 'jsconfig.json']) {
-    if (budget.signal?.aborted) {
+    if (ctx.budget.signal?.aborted) {
       return { config: EMPTY_CONFIG, cacheable: false }
     }
-    const fileData = await readFile(joinWorktreePath(worktreePath, name)).catch(() => {
+    const fileData = await ctx.readFile(joinWorktreePath(ctx.worktreePath, name)).catch(() => {
       sawTransportError = true
       return null
     })
@@ -234,11 +241,9 @@ async function loadTsconfigUncached(
     if (loaded.config) {
       return { config: loaded.config, cacheable: loaded.cacheable && !sawTransportError }
     }
-    if (!loaded.cacheable) {
-      sawTransportError = true
-    }
+    sawTransportError ||= !loaded.cacheable
   }
-  return { config: EMPTY_CONFIG, cacheable: !sawTransportError && !budget.signal?.aborted }
+  return { config: EMPTY_CONFIG, cacheable: !sawTransportError && !ctx.budget.signal?.aborted }
 }
 
 /** Loads & caches `tsconfig.json` / `jsconfig.json` paths (with extends, references, and ancestor discovery). */
@@ -282,21 +287,16 @@ export async function loadWorktreeTsconfigPaths(
   if (!options?.importerRelativePath) {
     return rootConfig
   }
+  const loadGraph = (configPath: string) =>
+    loadTsconfigGraphFromEntry({ worktreePath, readFile, budget: makeBudget(options) }, configPath)
   const ancestor = await loadOwningAncestorConfig({
+    ...options,
     worktreePath,
     readFile,
     cacheScopeKey,
     rootConfig,
     importerRelativePath: options.importerRelativePath,
-    pathsExist: options.pathsExist,
-    probePathsExist: options.probePathsExist,
-    signal: options.signal,
-    passive: options.passive,
-    loadGraph: (configPath) =>
-      loadTsconfigGraphFromEntry(
-        { worktreePath, readFile, budget: makeBudget(options) },
-        configPath
-      )
+    loadGraph
   })
   if (options?.signal?.aborted) {
     return EMPTY_CONFIG

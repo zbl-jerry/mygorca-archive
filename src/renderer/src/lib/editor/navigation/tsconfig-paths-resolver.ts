@@ -45,6 +45,7 @@ export type ParsedTsconfig = {
   referencePaths: readonly string[]
   scope: TsconfigProjectScope
   invalid?: boolean
+  truncated?: boolean
 }
 
 const EMPTY_SCOPE: TsconfigProjectScope = {
@@ -59,6 +60,7 @@ const EMPTY_SCOPE: TsconfigProjectScope = {
 export const EMPTY_CONFIG: TsconfigPathsConfig = { baseUrl: '', rules: [] }
 export const MAX_TSCONFIG_BYTES = 256 * 1024
 const MAX_REFERENCE_CONFIGS = 32
+const MAX_EXTENDS_PER_CONFIG = 8
 const MAX_RULES = 128
 const MAX_ALIAS_CANDIDATES = 64
 
@@ -87,24 +89,29 @@ export function parseTsconfigPathsJson(
     : typeof rawExtends === 'string'
       ? [rawExtends]
       : []
-  const extendsPaths = extendsItems
+  const rawExtendsItems = extendsItems
     .filter((item): item is string => typeof item === 'string')
     .map((item) => item.replace(/\\/g, '/'))
     .filter((slashed) => slashed.startsWith('./') || slashed.startsWith('../'))
+  // Preserve last occurrence so TypeScript 5.0+ array `extends` precedence stays intact.
+  const dedupedExtends = [...new Set(rawExtendsItems.toReversed())].toReversed()
+  const extendsPaths = dedupedExtends.slice(-MAX_EXTENDS_PER_CONFIG)
   const rawRefs: unknown = Reflect.get(raw, 'references')
-  const referencePaths = Array.isArray(rawRefs)
+  const validRefs = Array.isArray(rawRefs)
     ? rawRefs
         .map((ref) => (typeof ref === 'object' && ref !== null ? Reflect.get(ref, 'path') : null))
         .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
-        .slice(0, MAX_REFERENCE_CONFIGS)
-        .map((rawPath) => {
-          const clean = rawPath.trim().replace(/\\/g, '/')
-          return clean.endsWith('.json') ? clean : `${clean.replace(/\/+$/, '')}/tsconfig.json`
-        })
     : []
+  const referencePaths = validRefs.slice(0, MAX_REFERENCE_CONFIGS).map((rawPath) => {
+    const clean = rawPath.trim().replace(/\\/g, '/')
+    return clean.endsWith('.json') ? clean : `${clean.replace(/\/+$/, '')}/tsconfig.json`
+  })
+  const truncated =
+    dedupedExtends.length > MAX_EXTENDS_PER_CONFIG || validRefs.length > MAX_REFERENCE_CONFIGS
+  const meta = truncated ? { truncated: true } : {}
   const compilerOptions: unknown = Reflect.get(raw, 'compilerOptions')
   if (typeof compilerOptions !== 'object' || compilerOptions === null) {
-    return { config: EMPTY_CONFIG, extendsPaths, referencePaths, scope }
+    return { config: EMPTY_CONFIG, extendsPaths, referencePaths, scope, ...meta }
   }
   const rawBaseUrl = Reflect.get(compilerOptions, 'baseUrl')
   const hasExplicitBaseUrl = typeof rawBaseUrl === 'string' && rawBaseUrl.trim().length > 0
@@ -112,7 +119,7 @@ export function parseTsconfigPathsJson(
   if (hasExplicitBaseUrl) {
     const normalized = resolveTsconfigBaseUrl(rawBaseUrl, configDirRel, templateConfigDirRel)
     if (normalized === null) {
-      return { config: EMPTY_CONFIG, extendsPaths, referencePaths, scope }
+      return { config: EMPTY_CONFIG, extendsPaths, referencePaths, scope, ...meta }
     }
     baseUrl = normalized
   }
@@ -150,7 +157,8 @@ export function parseTsconfigPathsJson(
     config: { baseUrl, hasExplicitBaseUrl, hasExplicitPaths, rules },
     extendsPaths,
     referencePaths,
-    scope
+    scope,
+    ...meta
   }
 }
 
@@ -213,7 +221,8 @@ export function mergeTsconfigConfigs(
 function collectAliasBases(
   specifier: string,
   rules: readonly TsconfigPathRule[],
-  baseUrl: string
+  baseUrl: string,
+  firstMatchOnly = false
 ): { matchedRule: boolean; bases: string[] } {
   const bases: string[] = []
   const seenBase = new Set<string>()
@@ -237,6 +246,9 @@ function collectAliasBases(
         for (const target of rule.targets) {
           addBase(resolveTsconfigRuleTarget(ruleBase, rule.configDir, target))
         }
+        if (firstMatchOnly) {
+          break
+        }
       }
       continue
     }
@@ -247,6 +259,9 @@ function collectAliasBases(
     )
     for (const target of rule.targets) {
       addBase(resolveTsconfigRuleTarget(ruleBase, rule.configDir, target, matched))
+    }
+    if (firstMatchOnly) {
+      break
     }
   }
   return { matchedRule, bases }
@@ -283,36 +298,20 @@ export function buildTsconfigAliasCandidates(
   ) {
     return []
   }
-  const owningProjects =
+  const owner =
     importerRelativePath && config.projects && config.projects.length > 0
-      ? selectOwningProjectsForFile(config.projects, importerRelativePath)
-      : []
-  for (const project of owningProjects) {
-    const match = collectAliasBases(specifier, project.rules, project.baseUrl)
-    if (match.matchedRule) {
-      return expandAliasBases(match.bases)
-    }
+      ? selectOwningProjectsForFile(config.projects, importerRelativePath)[0]
+      : undefined
+  if (!owner && config.incomplete && importerRelativePath) {
+    return []
   }
-  const allowMergedFallback = !config.incomplete || !importerRelativePath
-  if (allowMergedFallback) {
-    const mergedMatch = collectAliasBases(specifier, config.rules, config.baseUrl)
-    if (mergedMatch.matchedRule) {
-      return expandAliasBases(mergedMatch.bases)
-    }
+  const source = owner ?? config
+  const match = collectAliasBases(specifier, source.rules, source.baseUrl, Boolean(owner))
+  if (match.matchedRule) {
+    return expandAliasBases(match.bases)
   }
-  for (const project of owningProjects) {
-    if (project.hasExplicitBaseUrl) {
-      const base = normalizePosixUnderRoot(joinBaseAndTarget(project.baseUrl, specifier))
-      if (base) {
-        return expandAliasBases([base])
-      }
-    }
-  }
-  if (allowMergedFallback && config.hasExplicitBaseUrl) {
-    const base = normalizePosixUnderRoot(joinBaseAndTarget(config.baseUrl, specifier))
-    if (base) {
-      return expandAliasBases([base])
-    }
-  }
-  return []
+  const base = source.hasExplicitBaseUrl
+    ? normalizePosixUnderRoot(joinBaseAndTarget(source.baseUrl, specifier))
+    : null
+  return base ? expandAliasBases([base]) : []
 }

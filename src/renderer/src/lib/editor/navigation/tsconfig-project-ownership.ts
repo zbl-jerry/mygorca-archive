@@ -288,15 +288,28 @@ export function selectOwningProjectsForFile(
     return []
   }
   const pathSegs = normalized.split('/')
-  const matches: { project: TsconfigProject; tier: 1 | 2; depth: number; index: number }[] = []
+  const matches: {
+    project: TsconfigProject
+    tier: 1 | 2
+    depth: number
+    isJsConfig: 0 | 1
+    index: number
+  }[] = []
   for (let i = 0; i < projects.length; i += 1) {
     const project = projects[i]
     const tier = matchOwnershipTier(project, normalized, pathSegs)
     if (tier !== 0) {
       const depth = project.configDir ? project.configDir.split('/').length : 0
-      matches.push({ project, tier, depth, index: i })
+      const isJsConfig =
+        project.configPath === 'jsconfig.json' || project.configPath.endsWith('/jsconfig.json')
+          ? 1
+          : 0
+      matches.push({ project, tier, depth, isJsConfig, index: i })
     }
   }
-  matches.sort((a, b) => b.tier - a.tier || b.depth - a.depth || a.index - b.index)
+  matches.sort(
+    (a, b) =>
+      b.tier - a.tier || b.depth - a.depth || a.isJsConfig - b.isJsConfig || a.index - b.index
+  )
   return matches.map((m) => m.project)
 }

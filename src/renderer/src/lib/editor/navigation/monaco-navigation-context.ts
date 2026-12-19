@@ -139,6 +139,22 @@ function resolveWorktreeRoot(
   return null
 }
 
+/** True only for confirmed filesystem absence, never generic "not found", permission, or transport errors. */
+export function isConfirmedMissingFileError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = error.code
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
+      return true
+    }
+  }
+  const message = error instanceof Error ? error.message : String(error)
+  return (
+    message === 'Not a regular file' ||
+    /\b(?:ENOENT|EISDIR)\b/.test(message) ||
+    /ENOTDIR:\s*not a directory/i.test(message)
+  )
+}
+
 export function resolveModelNavContext(
   model: Monaco.editor.ITextModel
 ): ResolvedEditorNavContext | null {
@@ -163,7 +179,15 @@ export function resolveModelNavContext(
   const host: DefinitionSearchHost = {
     searchFiles: (options, signal) => searchRuntimeFiles(fileContext, options, signal),
     readFile: async (targetPath) => {
-      const result = await readWorktreeFileContent(fileContext, targetPath)
+      let result: Awaited<ReturnType<typeof readWorktreeFileContent>>
+      try {
+        result = await readWorktreeFileContent(fileContext, targetPath)
+      } catch (error) {
+        if (isConfirmedMissingFileError(error)) {
+          return null
+        }
+        throw error
+      }
       if (!result.isBinary && result.content.length <= MAX_PARSE_BYTES) {
         if (readCache.size >= MAX_READ_CACHE_ENTRIES) {
           const oldest = readCache.keys().next().value
