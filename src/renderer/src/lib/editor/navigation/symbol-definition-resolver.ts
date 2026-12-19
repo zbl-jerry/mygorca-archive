@@ -45,6 +45,7 @@ export type DefinitionSearchHost = {
   searchFiles: (options: SearchOptions, signal?: AbortSignal) => Promise<SearchResult>
   readFile: (filePath: string) => Promise<{ content: string; isBinary?: boolean } | null>
   pathsExist: (filePaths: string[]) => Promise<boolean[]>
+  probePathsExist?: (filePaths: string[]) => Promise<(boolean | null)[]>
   listDir?: (dirPath: string) => Promise<readonly { name: string; isDirectory: boolean }[]>
   findDefinitions?: (
     grammarId: TreeSitterGrammarId,
@@ -138,7 +139,9 @@ export async function resolveSymbolDefinitions(
       host.readFile,
       request.signal,
       cacheScopeKey,
-      importAtCursor.packageMode
+      importAtCursor.packageMode,
+      request.passive,
+      host.probePathsExist
     )
     if (request.signal?.aborted) {
       return []

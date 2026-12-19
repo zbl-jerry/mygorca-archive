@@ -15,7 +15,8 @@ import {
 export {
   clearTsconfigPathsCache,
   loadWorktreeTsconfigPaths,
-  type LoadWorktreeTsconfigOptions
+  type LoadWorktreeTsconfigOptions,
+  type TsconfigPathsProbe
 } from './tsconfig-project-loader'
 
 export type TsconfigPathRule = {
@@ -32,6 +33,7 @@ export type TsconfigPathRule = {
 export type TsconfigPathsConfig = {
   baseUrl: string
   hasExplicitBaseUrl?: boolean
+  hasExplicitPaths?: boolean
   rules: readonly TsconfigPathRule[]
   projects?: readonly TsconfigProject[]
 }
@@ -107,6 +109,8 @@ export function parseTsconfigPathsJson(
     baseUrl = normalized
   }
   const rawPaths: unknown = Reflect.get(compilerOptions, 'paths')
+  const hasExplicitPaths =
+    typeof rawPaths === 'object' && rawPaths !== null && !Array.isArray(rawPaths)
   const rules: TsconfigPathRule[] = []
   if (typeof rawPaths === 'object' && rawPaths !== null) {
     for (const [pattern, targetList] of Object.entries(rawPaths)) {
@@ -142,7 +146,12 @@ export function parseTsconfigPathsJson(
     }
   }
   sortTsconfigRules(rules)
-  return { config: { baseUrl, hasExplicitBaseUrl, rules }, extendsPaths, referencePaths, scope }
+  return {
+    config: { baseUrl, hasExplicitBaseUrl, hasExplicitPaths, rules },
+    extendsPaths,
+    referencePaths,
+    scope
+  }
 }
 
 function sortTsconfigRules(rules: TsconfigPathRule[]): void {
@@ -150,6 +159,26 @@ function sortTsconfigRules(rules: TsconfigPathRule[]): void {
   rules.sort((a, b) =>
     a.hasWildcard !== b.hasWildcard ? (a.hasWildcard ? 1 : -1) : b.prefix.length - a.prefix.length
   )
+}
+
+/** Applies TypeScript `extends` semantics: a child `paths` object replaces the parent's in full. */
+export function mergeExtendedTsconfig(
+  child: TsconfigPathsConfig,
+  parent: TsconfigPathsConfig
+): TsconfigPathsConfig {
+  const hasExplicitBaseUrl = Boolean(child.hasExplicitBaseUrl || parent.hasExplicitBaseUrl)
+  const baseUrl = child.hasExplicitBaseUrl
+    ? child.baseUrl
+    : parent.hasExplicitBaseUrl
+      ? parent.baseUrl
+      : child.baseUrl
+  const hasExplicitPaths = Boolean(child.hasExplicitPaths || parent.hasExplicitPaths)
+  const rules = child.hasExplicitPaths
+    ? !child.hasExplicitBaseUrl && parent.hasExplicitBaseUrl
+      ? child.rules.map((rule) => ({ ...rule, baseUrl: parent.baseUrl }))
+      : child.rules
+    : parent.rules
+  return { baseUrl, hasExplicitBaseUrl, hasExplicitPaths, rules }
 }
 
 export function mergeTsconfigConfigs(

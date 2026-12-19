@@ -52,7 +52,7 @@ export function resolveRelativeConfigPath(
   suffix: string
 ): string | null {
   const clean = rawPath.trim().replace(/\\/g, '/')
-  if (!clean || clean.includes('\0')) {
+  if (!clean || clean.includes('\0') || clean.startsWith('/') || /^[a-zA-Z]:/.test(clean)) {
     return null
   }
   const withExt = clean.endsWith('.json') ? clean : `${clean.replace(/\/+$/, '')}${suffix}`
@@ -71,4 +71,40 @@ export function ancestorDirsBelowRoot(importerRelativePath: string, maxDepth = 1
     dir = dirnameRel(dir)
   }
   return dirs
+}
+
+export async function mapBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) {
+    return []
+  }
+  const results: R[] = Array.from({ length: items.length })
+  let nextIndex = 0
+  const run = async (): Promise<void> => {
+    while (nextIndex < items.length) {
+      const current = nextIndex
+      nextIndex += 1
+      results[current] = await worker(items[current])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => run()))
+  return results
+}
+
+export function mergeUniqueByPath<T extends { configPath: string }>(
+  first: readonly T[] | undefined,
+  second: readonly T[] | undefined
+): T[] {
+  const seen = new Set<string>()
+  const merged: T[] = []
+  for (const item of [...(first ?? []), ...(second ?? [])]) {
+    if (!seen.has(item.configPath)) {
+      seen.add(item.configPath)
+      merged.push(item)
+    }
+  }
+  return merged
 }

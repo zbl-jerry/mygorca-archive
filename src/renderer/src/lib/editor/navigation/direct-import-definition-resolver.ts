@@ -80,7 +80,8 @@ export async function resolveDirectImportDefinitions(
       signal,
       cacheScopeKey,
       undefined,
-      params.passive
+      params.passive,
+      host.probePathsExist
     )
 
   // 1. ECMAScript / Python / C++ explicit local import (+ multi-hop barrel re-exports for JS/TS).

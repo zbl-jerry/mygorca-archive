@@ -24,11 +24,6 @@ export type TsconfigProject = {
   scope: TsconfigProjectScope
 }
 
-type NormalizedPattern = {
-  segments: readonly string[]
-  enforceExtensions: boolean
-}
-
 const CONFIG_DIR_TEMPLATE = '${configDir}'
 const IMPLICIT_EXCLUDED_SEGMENTS = new Set(['node_modules', 'bower_components', 'jspm_packages'])
 const TS_EXTENSIONS = ['.d.mts', '.d.cts', '.d.ts', '.ts', '.tsx', '.mts', '.cts'] as const
@@ -120,7 +115,7 @@ export function parseTsconfigOwnershipScope(
     }
     if (typeof rawOutDir === 'string' && rawOutDir.trim().length > 0) {
       const normalizedOutDir = resolveTsconfigBaseUrl(rawOutDir, configDirRel, templateConfigDirRel)
-      if (normalizedOutDir) {
+      if (normalizedOutDir !== null) {
         outDir = normalizedOutDir
       }
     }
@@ -157,23 +152,17 @@ export function mergeTsconfigOwnershipScope(
   }
 }
 
-function toNormalizedPattern(rawPattern: string): NormalizedPattern {
+function toNormalizedPattern(rawPattern: string): readonly string[] {
   const trailingSlash = rawPattern.endsWith('/')
   const cleaned = trailingSlash ? rawPattern.slice(0, -1) : rawPattern
   if (!cleaned) {
-    return { segments: ['**', '*'], enforceExtensions: true }
+    return ['**', '*']
   }
   const segments = cleaned.split('/')
   const last = segments.at(-1) ?? ''
   const isDirShorthand =
     trailingSlash || (!last.includes('*') && !last.includes('?') && !last.includes('.'))
-  if (isDirShorthand) {
-    return { segments: [...segments, '**', '*'], enforceExtensions: true }
-  }
-  const dotIdx = last.lastIndexOf('.')
-  const suffix = dotIdx === -1 ? '' : last.slice(dotIdx)
-  const enforceExtensions = !suffix || suffix.includes('*') || suffix.includes('?')
-  return { segments, enforceExtensions }
+  return isDirShorthand ? [...segments, '**', '*'] : segments
 }
 
 function matchSegment(pattern: string, text: string): boolean {
@@ -246,7 +235,10 @@ function isImplicitlyExcluded(
   if (pathSegs.some((seg) => IMPLICIT_EXCLUDED_SEGMENTS.has(seg))) {
     return true
   }
-  return Boolean(outDir && (filePath === outDir || filePath.startsWith(`${outDir}/`)))
+  if (outDir === undefined) {
+    return false
+  }
+  return outDir === '' || filePath === outDir || filePath.startsWith(`${outDir}/`)
 }
 
 function matchOwnershipTier(
@@ -270,22 +262,20 @@ function matchOwnershipTier(
   const jsEnabled =
     scope.allowJs === true ||
     (scope.allowJs !== false && (scope.checkJs === true || scope.isJsConfig))
+  if (!hasSupportedExtension(filePath, jsEnabled)) {
+    return 0
+  }
   const excluded = scope.hasExplicitExclude
-    ? scope.exclude.some((pat) => matchGlobSegments(toNormalizedPattern(pat).segments, pathSegs))
+    ? scope.exclude.some((pat) => matchGlobSegments(toNormalizedPattern(pat), pathSegs))
     : isImplicitlyExcluded(pathSegs, filePath, scope.outDir)
   if (excluded) {
     return 0
   }
-  for (const rawInclude of effectiveInclude) {
-    const pattern = toNormalizedPattern(rawInclude)
-    if (
-      (!pattern.enforceExtensions || hasSupportedExtension(filePath, jsEnabled)) &&
-      matchGlobSegments(pattern.segments, pathSegs)
-    ) {
-      return 1
-    }
-  }
-  return 0
+  return effectiveInclude.some((rawInclude) =>
+    matchGlobSegments(toNormalizedPattern(rawInclude), pathSegs)
+  )
+    ? 1
+    : 0
 }
 
 /** Returns matching projects ranked by `files` before `include`, deeper `configDir`, then order. */

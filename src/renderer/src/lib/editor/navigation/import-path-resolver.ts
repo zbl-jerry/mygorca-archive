@@ -214,11 +214,10 @@ export function findLocalSymbolImport(
           continue
         }
         const aliasMatch = /^(\w+)\s+as\s+(\w+)$/.exec(trimmed)
-        if (aliasMatch) {
-          if (aliasMatch[2] === symbolName) {
-            return { specifier, importedName: aliasMatch[1] }
-          }
-        } else if (trimmed === symbolName) {
+        if (aliasMatch && aliasMatch[2] === symbolName) {
+          return { specifier, importedName: aliasMatch[1] }
+        }
+        if (!aliasMatch && trimmed === symbolName) {
           return { specifier, importedName: symbolName }
         }
       }
@@ -247,11 +246,10 @@ function matchEsImportClause(
         continue
       }
       const aliasMatch = /^([$\w]+)\s+as\s+([$\w]+)$/.exec(item)
-      if (aliasMatch) {
-        if (aliasMatch[2] === symbolName) {
-          return { importedName: aliasMatch[1] }
-        }
-      } else if (item === symbolName) {
+      if (aliasMatch && aliasMatch[2] === symbolName) {
+        return { importedName: aliasMatch[1] }
+      }
+      if (!aliasMatch && item === symbolName) {
         return { importedName: symbolName }
       }
     }
@@ -273,7 +271,8 @@ export async function resolveImportTargetPath(
   signal?: AbortSignal,
   cacheScopeKey = 'local',
   packageMode: PackageSubpathMode = 'import',
-  passive = false
+  passive = false,
+  probePathsExist?: (filePaths: string[]) => Promise<(boolean | null)[]>
 ): Promise<{ filePath: string; relativePath: string } | null> {
   let relCandidates: string[] = []
   if (family === 'python' ? specifier.startsWith('.') : isRelativeSpecifier(specifier)) {
@@ -291,20 +290,21 @@ export async function resolveImportTargetPath(
       if (signal?.aborted) {
         return null
       }
-      if (pkgConfig) {
-        const pkgMatch = resolvePackageSubpathCandidates(specifier, pkgConfig)
-        if (pkgMatch.matched) {
-          relCandidates = pkgMatch.candidates
-          if (relCandidates.length === 0) {
-            return null
-          }
+      const pkgMatch = pkgConfig ? resolvePackageSubpathCandidates(specifier, pkgConfig) : null
+      if (pkgMatch?.matched) {
+        relCandidates = pkgMatch.candidates
+        if (relCandidates.length === 0) {
+          return null
         }
       }
     }
     if (relCandidates.length === 0) {
       const config = await loadWorktreeTsconfigPaths(worktreePath, readFile, cacheScopeKey, {
         importerRelativePath: currentRelativePath,
-        pathsExist
+        pathsExist,
+        probePathsExist,
+        signal,
+        passive
       })
       relCandidates = buildTsconfigAliasCandidates(specifier, config, currentRelativePath)
     }

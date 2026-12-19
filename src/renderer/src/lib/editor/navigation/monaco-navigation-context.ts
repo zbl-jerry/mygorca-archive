@@ -179,6 +179,10 @@ export function resolveModelNavContext(
       const rows = await runtimePathsExist(fileContext, paths)
       return rows.map((row) => 'exists' in row && row.exists === true)
     },
+    probePathsExist: async (paths) => {
+      const rows = await runtimePathsExist(fileContext, paths)
+      return rows.map((row) => ('exists' in row ? row.exists === true : null))
+    },
     listDir: async (dirPath) => {
       const entries = await readRuntimeDirectory(fileContext, dirPath)
       return entries.map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory }))
