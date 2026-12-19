@@ -176,7 +176,9 @@ export function createNotificationDeliveryService(
         !request.mobileDeliveredByHost &&
         !alreadyRead &&
         deps.dispatchMobileNotification &&
-        request.source !== 'test'
+        request.source !== 'test' &&
+        // Desktop-only: a phone push per finished build would be noise.
+        request.source !== 'long-running-command'
       ) {
         if (
           reserveNotificationCooldown(
