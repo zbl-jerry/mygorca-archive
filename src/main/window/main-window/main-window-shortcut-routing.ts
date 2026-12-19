@@ -59,7 +59,9 @@ export function installMainWindowShortcutRouting(args: {
     if (dispatch === 'pass') {
       return false
     }
-    event.preventDefault()
+    if (dispatch !== 'dispatch-pass') {
+      event.preventDefault()
+    }
     if (dispatch === 'consume') {
       return true
     }
@@ -96,7 +98,8 @@ export function installMainWindowShortcutRouting(args: {
         options.keybindings
       )
     sendResolvedWindowShortcutAction(mainWindow, action, opts?.onBeforeReload, {
-      preferBrowserAddressBar
+      preferBrowserAddressBar,
+      dictationHold: dispatch === 'dispatch-pass'
     })
     return true
   }
@@ -107,10 +110,12 @@ export function installMainWindowShortcutRouting(args: {
       return
     }
     if (focus.isShortcutRecorderFocused()) {
+      doubleTapDetector.reset()
       return
     }
 
     if (input.type === 'keyDown' && !app.isPackaged && input.code === 'F12') {
+      doubleTapDetector.reset()
       event.preventDefault()
       if (mainWindow.webContents.isDevToolsOpened()) {
         mainWindow.webContents.closeDevTools()
@@ -122,6 +127,7 @@ export function installMainWindowShortcutRouting(args: {
 
     if (isMacAppPasteInput(input)) {
       // Chat/terminal panes are not native editable controls; route Cmd+V through Orca paste ownership.
+      doubleTapDetector.reset()
       event.preventDefault()
       sendAppMenuPasteRequest(mainWindow.webContents)
       return
