@@ -397,6 +397,91 @@ describe('ClaudeSlashCommandCatalog MCP prompts', () => {
     expect(catalog.wireCommand('mcp__hc__check')).toBeUndefined()
     expect(catalog.mcpPromptAliases.size).toBe(0)
   })
+
+  it('keeps the ordinary command row when adoptInitialization follows a fallback-renamed init row', () => {
+    const catalog = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['mcp__hc__check'],
+      skills: []
+    })
+
+    expect(catalog.commands).toEqual([{ name: 'hc:check', kind: 'command' }])
+    expect(catalog.wireCommand('hc:check')).toBe('mcp__hc__check')
+
+    catalog.adoptInitialization({
+      commands: [
+        { name: 'hc:check (MCP)', description: 'MCP prompt' },
+        { name: 'mcp__hc__check', description: 'Ordinary command' }
+      ]
+    })
+
+    expect(catalog.commands).toEqual([
+      { name: 'hc:check', kind: 'command', description: 'MCP prompt' },
+      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
+    ])
+    expect(catalog.wireCommand('hc:check')).toBe('hc:check (MCP)')
+    expect(catalog.wireCommand('mcp__hc__check')).toBeUndefined()
+    expect(catalog.mcpPromptAliases.get('hc:check')).toBe('mcp__hc__check')
+    expect(catalog.mcpPromptAliases.has('mcp__hc__check')).toBe(false)
+
+    // Subsequent commands_changed with identical descriptors preserves command kind without churn.
+    expect(
+      catalog.observe({
+        type: 'system',
+        subtype: 'commands_changed',
+        commands: [
+          { name: 'hc:check (MCP)', description: 'MCP prompt' },
+          { name: 'mcp__hc__check', description: 'Ordinary command' }
+        ]
+      })
+    ).toBe(false)
+    expect(catalog.commands).toEqual([
+      { name: 'hc:check', kind: 'command', description: 'MCP prompt' },
+      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
+    ])
+
+    // When only the plain mcp__ command exists (no MCP prompt), adoption reverts the fallback rename.
+    const plainOnly = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['help', 'mcp__hc__check'],
+      skills: []
+    })
+    plainOnly.adoptInitialization({
+      commands: [
+        { name: 'help', builtin: true },
+        { name: 'mcp__hc__check', description: 'Ordinary command' }
+      ]
+    })
+    expect(plainOnly.commands).toEqual([
+      { name: 'help', kind: 'command', builtin: true },
+      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
+    ])
+    expect(plainOnly.wireCommand('hc:check')).toBeUndefined()
+    expect(plainOnly.wireCommand('mcp__hc__check')).toBeUndefined()
+    expect(plainOnly.mcpPromptAliases.size).toBe(0)
+
+    // When init carries an ambiguous mcp__ name alongside both descriptors, adoption keeps both rows.
+    const ambiguous = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['mcp__a__b__c'],
+      skills: []
+    })
+    ambiguous.adoptInitialization({
+      commands: [
+        { name: 'a__b:c (MCP)', description: 'MCP prompt' },
+        { name: 'mcp__a__b__c', description: 'Ordinary command' }
+      ]
+    })
+    expect(ambiguous.commands).toEqual([
+      { name: 'mcp__a__b__c', kind: 'command', description: 'Ordinary command' },
+      { name: 'a__b:c', kind: 'command', description: 'MCP prompt' }
+    ])
+    expect(ambiguous.wireCommand('a__b:c')).toBe('a__b:c (MCP)')
+    expect(ambiguous.wireCommand('mcp__a__b__c')).toBeUndefined()
+  })
 })
 
 describe('rewriteClaudeWireCommandText', () => {

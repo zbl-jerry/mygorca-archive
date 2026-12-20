@@ -153,16 +153,42 @@ export class ClaudeSlashCommandCatalog {
     return (this.cachedMcpPromptAliases ??= this.computeMcpPromptAliases(this.entries))
   }
 
-  /** Initialize can land after a streamed catalog; it respells those rows to descriptor names and
-   *  attaches description, hint and builtin copy unless a newer descriptor list already did. */
+  /** Initialize can land after a streamed catalog; it respells those rows to descriptor names,
+   *  adds descriptor-derived rows omitted by init, and attaches copy unless descriptors already ran. */
   adoptInitialization(initialization: unknown): void {
     const commands = initializationCommands(initialization)
     if (!commands || this.hasDescriptors || this.entries === undefined) {
       return
     }
-    this.applyDescriptors(commands, { preserveInitWireNames: true })
-    this.entries = this.describe(
-      applyClaudeDescriptorSpelling(this.entries, this.nonMcpDescriptorNames, this.mcpInitAliases)
+    const previousInitWireNames = new Map(this.initWireNames)
+    const descriptorNames = this.applyDescriptors(commands, { preserveInitWireNames: true })
+    const reconciled = this.entries.map((entry) => {
+      const rawInitName = previousInitWireNames.get(entry.name)
+      return rawInitName !== undefined &&
+        this.nonMcpDescriptorNames.has(rawInitName) &&
+        !this.descriptorNames.has(entry.name)
+        ? { ...entry, name: rawInitName }
+        : entry
+    })
+    const spelled = applyClaudeDescriptorSpelling(
+      reconciled,
+      this.nonMcpDescriptorNames,
+      this.mcpInitAliases
+    )
+    const present = new Set(spelled.map((entry) => entry.name))
+    const fallbackRawInitNames = new Set(previousInitWireNames.values())
+    const added = descriptorNames
+      .filter((name) => !present.has(name))
+      .map((name): AgentSessionSlashCommand =>
+        fallbackRawInitNames.has(name) || this.mcpNames.has(name)
+          ? { name, kind: 'command' }
+          : { name, kind: 'command', kindUnspecified: true }
+      )
+    this.entries = this.describe([...spelled, ...added])
+    this.commandNames = new Set(
+      this.entries
+        .filter((entry) => entry.kind === 'command' && !entry.kindUnspecified)
+        .map((entry) => entry.name)
     )
     this.cachedMcpPromptAliases = undefined
   }
@@ -178,11 +204,12 @@ export class ClaudeSlashCommandCatalog {
     this.descriptorMcpPromptAliases = catalog.mcpPromptAliases
     this.mcpNames = catalog.mcpNames
     if (preserveInitWireNames) {
-      for (const name of this.initWireNames.keys()) {
+      for (const [name, rawInitName] of this.initWireNames) {
         if (
           this.wireNames.has(name) ||
           this.nonMcpInitNames.has(name) ||
-          this.nonMcpDescriptorNames.has(name)
+          this.nonMcpDescriptorNames.has(name) ||
+          this.nonMcpDescriptorNames.has(rawInitName)
         ) {
           this.initWireNames.delete(name)
         }

@@ -219,7 +219,7 @@ function hasCommandPrefix(text: string, commandName: string): boolean {
 }
 
 /** True when `text` already starts with the descriptor-style `/<server>:<prompt> (MCP)` wire token. */
-export function hasClaudeMcpWireSuffix(text: string, token: string): boolean {
+function hasClaudeMcpWireSuffix(text: string, token: string): boolean {
   const suffixed = `${token}${CLAUDE_MCP_PROMPT_SUFFIX}`
   return parseClaudeMcpDescriptorName(suffixed) !== null && hasCommandPrefix(text, suffixed)
 }

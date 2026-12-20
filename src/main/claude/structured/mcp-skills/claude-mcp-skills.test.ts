@@ -303,7 +303,7 @@ describe('ClaudeMcpSkills policy, concurrency & namespacing', () => {
     expect(skillRun.clientComposed).toBe(true)
     expect(String(E.record(skillRun.content[0])?.text)).toContain('Verified skill body.')
 
-    // Explicit wire spellings still target the CLI MCP prompt rather than the skill.
+    // Relocated wire alias selects the CLI MCP prompt; bare skill token keeps `(MCP)` as argument text.
     const aliasRun = await M.withClaudeMcpSkill(
       chat,
       [{ type: 'text', text: `/mcp__${T}__code-review focus` }],
@@ -311,15 +311,18 @@ describe('ClaudeMcpSkills policy, concurrency & namespacing', () => {
       md
     )
     expect(aliasRun.clientComposed).toBe(false)
-    const suffixedRun = await M.withClaudeMcpSkill(
-      chat,
-      [{ type: 'text', text: `/${T}:code-review (MCP) focus` }],
-      undefined,
-      md
-    )
-    expect(suffixedRun.clientComposed).toBe(false)
+    for (const [text, expectedArg] of [
+      [`/${T}:code-review (MCP) focus`, '(MCP) focus'],
+      [`/${T}:code-review (MCP)`, '(MCP)']
+    ] as const) {
+      const argRun = await M.withClaudeMcpSkill(chat, [{ type: 'text', text }], undefined, md)
+      expect(argRun.clientComposed).toBe(true)
+      expect(String(E.record(argRun.content[0])?.text)).toContain(
+        `Verified skill body.\n</mcp-skill>\n\n${expectedArg}`
+      )
+    }
 
-    // If the skill stops being offered while the CLI prompt remains, a skill draft fails closed.
+    // If the skill stops being offered while the CLI prompt remains, bare skill drafts fail closed.
     await refreshed([http(T, 'pending')], { skills })
     expect(M.claudeSessionCommands(chat)?.map((row) => row.name)).toEqual([
       `mcp__${T}__code-review`,
@@ -329,6 +332,21 @@ describe('ClaudeMcpSkills policy, concurrency & namespacing', () => {
     await expect(
       M.withClaudeMcpSkill(chat, [{ type: 'text', text: `/${T}:code-review focus` }], undefined, md)
     ).rejects.toBeInstanceOf(ClaudeDispatchContentError)
+    await expect(
+      M.withClaudeMcpSkill(
+        chat,
+        [{ type: 'text', text: `/${T}:code-review (MCP) focus` }],
+        undefined,
+        md
+      )
+    ).rejects.toBeInstanceOf(ClaudeDispatchContentError)
+    const aliasAfterPending = await M.withClaudeMcpSkill(
+      chat,
+      [{ type: 'text', text: `/mcp__${T}__code-review focus` }],
+      undefined,
+      md
+    )
+    expect(aliasAfterPending.clientComposed).toBe(false)
   })
 
   it('keeps menu and dispatch ownership consistent when the wire alias is occupied', async () => {
@@ -375,6 +393,13 @@ describe('ClaudeMcpSkills policy, concurrency & namespacing', () => {
       md
     )
     expect(run.clientComposed).toBe(false)
+    const suffixedRun = await M.withClaudeMcpSkill(
+      chat,
+      [{ type: 'text', text: `/${T}:code-review (MCP) focus` }],
+      undefined,
+      md
+    )
+    expect(suffixedRun.clientComposed).toBe(false)
 
     // Even after the resource skill stops being offered, the CLI prompt row remains runnable.
     await refreshed([http(T, 'pending')], { skills })

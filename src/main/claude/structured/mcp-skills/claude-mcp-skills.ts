@@ -135,8 +135,10 @@ export class ClaudeMcpSkills {
   private relocatedFor = (base: Cmds, aliases?: Aliases) =>
     relocatedMcpAliases(base, aliases, this.isSkillOwned)
 
-  claudeOwns = (name: string, base: Cmds, aliases?: Aliases) =>
-    base?.some((c) => c.name === name) === true && !this.relocatedFor(base, aliases).has(name)
+  claudeOwns = (name: string, base: Cmds, aliases?: Aliases) => {
+    const relocated = this.relocatedFor(base, aliases)
+    return base?.some((c) => (relocated.get(c.name) ?? c.name) === name) === true
+  }
 
   withRows(base: AgentSessionSlashCommand[] | undefined, aliases?: Aliases) {
     const m = this.merged

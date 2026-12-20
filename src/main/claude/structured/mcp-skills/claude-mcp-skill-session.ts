@@ -13,7 +13,6 @@ import type { McpSkillsServer } from '../../../mcp-skills/mcp-skills-client'
 import * as L from '../../../mcp-skills/mcp-skills-listing'
 import { readClaudeOAuthCredentials } from '../../../rate-limits/providers/claude/claude-oauth-credentials'
 import { claudeVersionReaches } from '../../cli-capabilities/claude-hook-event-versions'
-import { hasClaudeMcpWireSuffix } from '../../command-catalog/claude-slash-command-descriptors'
 import { ClaudeDispatchContentError } from '../dispatch/claude-structured-dispatch-content'
 import { manageClaudeMcp } from '../lifecycle/claude-structured-mcp'
 import { claudeMcpToolIndex } from '../mcp-apps/claude-mcp-tool-index'
@@ -187,9 +186,6 @@ export async function withClaudeMcpSkill(
   }
   const base = () => session.commands.commands
   const aliases = () => session.commands.mcpPromptAliases
-  if (rawText && aliases()?.has(inv.name) && hasClaudeMcpWireSuffix(rawText, inv.name)) {
-    return pass()
-  }
   const claudeOwns = () =>
     session.mcpSkills
       ? session.mcpSkills.claudeOwns(inv.name, base(), aliases())
