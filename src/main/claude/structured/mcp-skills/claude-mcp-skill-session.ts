@@ -83,7 +83,8 @@ async function readClaudeInitMeta(session: ClaudeSession) {
 }
 
 export const claudeSessionCommands = (session: ClaudeSession | undefined) =>
-  session?.mcpSkills?.withRows(session.commands.commands) ?? session?.commands.commands
+  session?.mcpSkills?.withRows(session.commands.commands, session.commands.mcpPromptAliases) ??
+  session?.commands.commands
 
 export async function refreshClaudeMcpSkills(
   session: ClaudeSession | undefined,
@@ -172,10 +173,8 @@ export async function withClaudeMcpSkill(
 ): Promise<{ content: unknown[]; clientComposed: boolean }> {
   const pass = () => ({ content: [...content], clientComposed: false })
   const last = E.record(content.at(-1))
-  const inv =
-    last?.type === 'text' && typeof last.text === 'string'
-      ? S.claudeMcpSkillInvocation(last.text)
-      : null
+  const rawText = last?.type === 'text' && typeof last.text === 'string' ? last.text : null
+  const inv = rawText ? S.claudeMcpSkillInvocation(rawText) : null
   if (
     !inv ||
     !claudeVersionReaches(
@@ -185,11 +184,17 @@ export async function withClaudeMcpSkill(
   ) {
     return pass()
   }
-  const offerOf = () => session.mcpSkills?.offerFor(inv.name, session.commands.commands)
-  const formerOf = () => session.mcpSkills?.formerServerOf(inv.name, session.commands.commands)
+  const base = () => session.commands.commands
+  const aliases = () => session.commands.mcpPromptAliases
+  const claudeOwns = () =>
+    session.mcpSkills
+      ? session.mcpSkills.claudeOwns(inv.name, base(), aliases())
+      : base()?.some((c) => c.name === inv.name) === true
+  const offerOf = () => session.mcpSkills?.offerFor(inv.name, base(), aliases())
+  const formerOf = () => session.mcpSkills?.formerServerOf(inv.name, base(), aliases())
   if (
     session.connection?.mcp &&
-    !session.commands.commands?.some((c) => c.name === inv.name) &&
+    !claudeOwns() &&
     !offerOf() &&
     !session.mcpSkills?.hasCheckedServer(inv.server)
   ) {
