@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest'
-import { matchesGuestReboundWorktreeChord } from './browser-guest-tab-shortcut'
+import {
+  matchesGuestReboundWorktreeChord,
+  matchesGuestTabShortcut
+} from './browser-guest-tab-shortcut'
+
+describe('matchesGuestTabShortcut', () => {
+  it('leaves composition and dead-key chords with the page', () => {
+    const keybindings = { 'tabGroup.toggleMaximize': ['Alt+E'] }
+    expect(
+      matchesGuestTabShortcut({ key: 'Dead', code: 'KeyE', alt: true }, 'darwin', keybindings, true)
+    ).toBe(false)
+    expect(
+      matchesGuestTabShortcut(
+        { key: 'e', code: 'KeyE', alt: true, isComposing: true },
+        'darwin',
+        keybindings,
+        true
+      )
+    ).toBe(false)
+    expect(
+      matchesGuestTabShortcut(
+        { key: 'e', code: 'KeyE', alt: true, isComposing: false },
+        'darwin',
+        keybindings,
+        true
+      )
+    ).toBe(true)
+  })
+})
 
 describe('matchesGuestReboundWorktreeChord', () => {
   it('leaves a rebound chord that types a character with the page', () => {

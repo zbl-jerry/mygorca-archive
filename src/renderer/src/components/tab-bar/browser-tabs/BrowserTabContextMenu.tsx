@@ -7,6 +7,7 @@ import {
 import type { BrowserWorkspace } from '../../../../../shared/browser/workspaces/browser-workspace-types'
 import { useTranslate } from '@/i18n/use-translate'
 import { TabWorkspaceLayoutMenuSection } from '../pane-actions/TabWorkspaceLayoutMenuSection'
+import { ToggleTabGroupMaximizeMenuItem } from '../pane-actions/ToggleTabGroupMaximizeMenuItem'
 import { BrowserTabOpenExternallyItem } from './browser-tab-open-externally-item'
 
 export function BrowserTabContextMenu({
@@ -79,6 +80,11 @@ export function BrowserTabContextMenu({
         <CopyX className="size-3.5" />
         {t('components.tab.bar.BrowserTab.closeOthers', 'Close others')}
       </ContextMenuItem>
+      <ToggleTabGroupMaximizeMenuItem
+        menuKind="context"
+        worktreeId={tab.worktreeId}
+        groupId={groupId}
+      />
     </ContextMenuContent>
   )
 }
