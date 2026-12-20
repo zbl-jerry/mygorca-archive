@@ -13,6 +13,7 @@ import {
 import { applyClaudeLaunchPreparation } from '../../../claude-accounts/runtime-auth/environment'
 import type { ClaudeRuntimeAuthPreparation } from '../../../claude-accounts/runtime-auth/runtime-auth-types'
 import {
+  claudeAgentTeamsPrefixArgs,
   formatClaudeCommandOverrideError,
   pathWithManagedAgentFallbacks
 } from '../../../claude-accounts/sign-in/claude-command-login-env'
@@ -161,7 +162,11 @@ export async function prepareClaudeAgentTeamsSettingsAndCommand(args: {
     commandOverride: commandOverride
       ? {
           command: commandOverride.command,
-          prefixArgs: [...commandOverride.prefixArgs]
+          prefixArgs: claudeAgentTeamsPrefixArgs(
+            commandOverride.command,
+            commandOverride.prefixArgs,
+            platform
+          )
         }
       : null
   }

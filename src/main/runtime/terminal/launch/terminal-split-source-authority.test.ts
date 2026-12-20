@@ -63,7 +63,9 @@ describe('Claude Agent Teams leader auth', () => {
         getSettings: () => ({
           httpProxyUrl: 'http://127.0.0.1:8080',
           httpProxyBypassRules: 'corp.local',
-          agentCmdOverrides: { claude: `"${wrapper}" run claude` },
+          agentCmdOverrides: {
+            claude: `"${wrapper}" run claude --dangerously-skip-permissions --model sonnet`
+          },
           agentDefaultEnv: { claude: { HTTPS_PROXY: 'http://127.0.0.1:8787' } }
         })
       })
@@ -86,7 +88,7 @@ describe('Claude Agent Teams leader auth', () => {
       })
 
       expect(launch.command).toBe(wrapper)
-      expect(launch.prefixArgs).toEqual(['run', 'claude'])
+      expect(launch.prefixArgs).toEqual(['run', 'claude', '--model', 'sonnet'])
       expect(launch.env.HTTPS_PROXY).toBe('http://127.0.0.1:8787')
       expect(launch.env.ALL_PROXY).toBeUndefined()
       expect(launch.envToDelete).toEqual(
@@ -168,13 +170,15 @@ describe('Claude Agent Teams leader auth', () => {
       vi.unstubAllEnvs()
 
       // Agent Teams propagates merged agent env keys even when already present in the leader's terminal,
-      // keeps MCP relay loopback bypasses when agent settings define NO_PROXY, preserves configured Claude TUI flags,
-      // and withholds host launch settings when includeHostLaunchSettings is false (paired remote callers).
+      // keeps MCP relay loopback bypasses when agent settings define NO_PROXY, preserves ordinary Claude options
+      // while stripping permission/teammate-mode flags, and withholds host launch settings when includeHostLaunchSettings is false.
       const claudeBin = join(dir, process.platform === 'win32' ? 'claude.cmd' : 'claude')
       writeFileSync(claudeBin, '#!/bin/sh\n', { mode: 0o755 })
       const relayAndFlagsStore = partialRuntimeStore({
         getSettings: () => ({
-          agentCmdOverrides: { claude: `"${claudeBin}" --dangerously-skip-permissions` },
+          agentCmdOverrides: {
+            claude: `"${claudeBin}" --dangerously-skip-permissions --allow-dangerously-skip-permissions --permission-mode bypassPermissions --teammate-mode in-process --model opus --settings /tmp/claude.json`
+          },
           agentDefaultEnv: {
             'claude-agent-teams': {
               ANTHROPIC_AUTH_TOKEN: 'team-secret',
@@ -197,7 +201,7 @@ describe('Claude Agent Teams leader auth', () => {
         prepareAuth: true
       })
       expect(relayLaunch.command).toBe(claudeBin)
-      expect(relayLaunch.prefixArgs).toEqual(['--dangerously-skip-permissions'])
+      expect(relayLaunch.prefixArgs).toEqual(['--model', 'opus', '--settings', '/tmp/claude.json'])
       expect(relayLaunch.env.ANTHROPIC_AUTH_TOKEN).toBe('team-secret')
       expect(relayLaunch.env.NO_PROXY).toBe('corp.local,127.0.0.1,localhost,::1')
       expect(relayLaunch.env.no_proxy).toBe('corp.local,127.0.0.1,localhost,::1')

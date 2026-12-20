@@ -204,13 +204,15 @@ describe('runClaudeCommandProcess Windows interactive login', () => {
         60_000,
         {
           networkProxySettings: { httpProxyUrl: 'http://127.0.0.1:7890' },
-          agentCommandOverride: 'hicc run claude --add-dir ~/shared',
+          agentCommandOverride: 'hicc --config ~/.hicc/work.toml run claude --add-dir ~/shared',
           agentEnv: { HTTPS_PROXY: 'http://127.0.0.1:8787' }
         }
       )
       const wslCall = spawnProcess.mock.calls[3]?.[0]
       const wslCommand = (wslCall?.args.join(' ') ?? '').replaceAll("'\\''", "'")
-      expect(wslCommand).toContain("'hicc' 'run' 'claude' 'auth' 'login'")
+      expect(wslCommand).toContain(
+        "'hicc' '--config' \"$HOME\"/'.hicc/work.toml' 'run' 'claude' 'auth' 'login'"
+      )
       expect(wslCommand).toContain("HTTPS_PROXY='http://127.0.0.1:8787'")
       expect(wslCommand).not.toContain('127.0.0.1:7890')
 

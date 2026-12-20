@@ -28,6 +28,12 @@ import {
   scrubOverriddenProxyEnv
 } from '../../runtime/agent-session/environment/structured-agent-launch-env'
 
+import { claudeSubcommandPrefixArgs } from './claude-command-prefix-args'
+export {
+  claudeAgentTeamsPrefixArgs,
+  claudeSubcommandPrefixArgs
+} from './claude-command-prefix-args'
+
 export type ClaudeCommandConfig = {
   windowsPath: string
   linuxPath: string | null
@@ -66,34 +72,6 @@ const CLAUDE_LOGIN_ALLOWED_UPPER_ENV_KEYS = new Set([
 ])
 
 const WINDOWS_ABSOLUTE_OR_UNC_PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\)/
-
-function isClaudeBinaryToken(token: string, platform: NodeJS.Platform): boolean {
-  const parts = platform === 'win32' ? token.split(/[\\/]/) : token.split('/')
-  const base = parts.at(-1) ?? ''
-  if (platform === 'win32') {
-    return base.toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, '') === 'claude'
-  }
-  return base === 'claude'
-}
-
-/** Keep wrapper prefix tokens (e.g. `hicc run claude`) but drop Claude's own option flags so they never swallow `auth`. */
-export function claudeSubcommandPrefixArgs(
-  program: string,
-  prefixArgs: readonly string[],
-  platform: NodeJS.Platform = process.platform
-): string[] {
-  if (isClaudeBinaryToken(program, platform)) {
-    return prefixArgs[0]?.startsWith('-') ? [] : [...prefixArgs]
-  }
-  for (let index = prefixArgs.length - 1; index >= 0; index -= 1) {
-    if (isClaudeBinaryToken(prefixArgs[index]!, platform)) {
-      return prefixArgs[index + 1]?.startsWith('-')
-        ? prefixArgs.slice(0, index + 1)
-        : [...prefixArgs]
-    }
-  }
-  return [...prefixArgs]
-}
 
 export function pickClaudeLoginAgentEnv(
   agentEnv: Readonly<Record<string, string>> | undefined
@@ -231,6 +209,12 @@ export function claudeHostLoginEnv(
   return merged
 }
 
+function quoteWslPrefixArg(token: string): string {
+  return token.startsWith('~/')
+    ? `"$HOME"/${quotePosixShell(token.slice(2))}`
+    : quotePosixShell(token)
+}
+
 export function wslClaudeCommand(
   linuxPath: string,
   args: string[],
@@ -238,7 +222,8 @@ export function wslClaudeCommand(
   options?: Pick<ClaudeCommandOptions, 'agentCommandOverride' | 'agentEnv'>
 ): string {
   const override = options?.agentCommandOverride?.trim() ?? ''
-  let argv: string[] = ['claude', ...args]
+  let program = 'claude'
+  let prefixArgs: string[] = []
   if (override) {
     const plan = structuredAgentCommandPlan(override, 'linux')
     const invalidLinuxProgram =
@@ -251,8 +236,8 @@ export function wslClaudeCommand(
         'the claude Command setting is not a runnable WSL Linux program. Update Settings -> Agents -> Claude Code -> Command to a Linux executable name or absolute Linux path (shell syntax, Windows paths, and relative paths are not supported for WSL sign-in), or clear it to use stock claude.'
       )
     }
-    const prefixArgs = claudeSubcommandPrefixArgs(plan.program, plan.prefixArgs, 'linux')
-    argv = [plan.program, ...prefixArgs, ...args]
+    program = plan.program
+    prefixArgs = claudeSubcommandPrefixArgs(plan.program, plan.prefixArgs, 'linux')
   }
   // WSL keeps the guest's own proxy env (a Windows loopback proxy cannot be reached from NAT WSL2);
   // forward only explicit agentDefaultEnv.claude proxy overrides and unset their shadowed aliases.
@@ -265,13 +250,12 @@ export function wslClaudeCommand(
     `CLAUDE_CONFIG_DIR=${quotePosixShell(linuxPath)}`,
     ...(browser ? [`BROWSER=${quotePosixShell(browser)}`] : [])
   ]
-  const execLine = [
-    'exec',
-    'env',
-    ...unsetArgs,
-    ...envAssignments,
-    ...argv.map(quotePosixShell)
-  ].join(' ')
+  const quotedArgv = [
+    quotePosixShell(program),
+    ...prefixArgs.map(quoteWslPrefixArg),
+    ...args.map(quotePosixShell)
+  ]
+  const execLine = ['exec', 'env', ...unsetArgs, ...envAssignments, ...quotedArgv].join(' ')
   if (!browser) {
     return execLine
   }
