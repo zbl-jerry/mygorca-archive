@@ -53,11 +53,10 @@ function replacedProxyUpperKeys(
   return new Set([...presentUpper].filter((key) => ALL_PROXY_UPPER_KEYS.has(key)))
 }
 
-/** Global/inherited proxy keys shadowed by `override`, including mixed-case Windows keys in `inheritedEnv`. */
-export function overriddenGlobalProxyEnvKeys(
+function replacedProxyDeletionCandidates(
   override: Readonly<Record<string, string | undefined>> | undefined,
-  inheritedEnv?: Readonly<Record<string, string | undefined>>,
-  platform: NodeJS.Platform = process.platform
+  inheritedEnv: Readonly<Record<string, string | undefined>> | undefined,
+  platform: NodeJS.Platform
 ): string[] {
   if (!override) {
     return []
@@ -66,27 +65,58 @@ export function overriddenGlobalProxyEnvKeys(
   if (targetUpper.size === 0) {
     return []
   }
-  const caseInsensitive = platform === 'win32'
-  const normalize = (key: string): string => (caseInsensitive ? key.toUpperCase() : key)
-  const present = new Set(
-    Object.entries(override)
-      .filter(([, value]) => value !== undefined)
-      .map(([key]) => normalize(key))
-  )
   const keys = new Set<string>()
   for (const candidate of PROXY_ENVIRONMENT_KEYS) {
-    if (targetUpper.has(candidate.toUpperCase()) && !present.has(normalize(candidate))) {
+    if (targetUpper.has(candidate.toUpperCase())) {
       keys.add(candidate)
     }
   }
-  if (caseInsensitive && inheritedEnv) {
+  if (platform === 'win32' && inheritedEnv) {
     for (const existing of Object.keys(inheritedEnv)) {
-      if (targetUpper.has(existing.toUpperCase()) && !present.has(existing.toUpperCase())) {
+      if (targetUpper.has(existing.toUpperCase())) {
         keys.add(existing)
       }
     }
   }
   return [...keys]
+}
+
+/** Global/inherited proxy keys shadowed by `override`, including differently-cased Windows aliases in `inheritedEnv`. */
+export function overriddenGlobalProxyEnvKeys(
+  override: Readonly<Record<string, string | undefined>> | undefined,
+  inheritedEnv?: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  if (!override) {
+    return []
+  }
+  // Keep exact written keys only: daemon/PTY envToDelete deletes by exact property name, so
+  // differently-cased inherited Windows aliases (e.g. HTTPS_PROXY when override sets https_proxy) must stay listed.
+  const present = new Set(
+    Object.entries(override)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key)
+  )
+  return replacedProxyDeletionCandidates(override, inheritedEnv, platform).filter(
+    (key) => !present.has(key)
+  )
+}
+
+/** Shadowed inherited proxy keys absent by exact name from `finalEnv`, so retained/normalized keys survive `envToDelete`. */
+export function proxyDeletionsAbsentFrom(
+  override: Readonly<Record<string, string | undefined>> | undefined,
+  finalEnv: Readonly<Record<string, string | undefined>>,
+  inheritedEnv?: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  const present = new Set(
+    Object.entries(finalEnv)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key)
+  )
+  return replacedProxyDeletionCandidates(override, inheritedEnv, platform).filter(
+    (key) => !present.has(key)
+  )
 }
 
 /** Deletes conflicting inherited proxy aliases from `target` before overlaying `override`. */

@@ -1,7 +1,7 @@
 import type { AgentTeam, AgentTeamsTerminalApi, TeamPane } from './claude-agent-teams-types'
 import type { RuntimeTerminalSplit } from '../../../../shared/terminal/runtime/runtime-terminal-contracts'
 import { describeUnconfirmedAgentStop } from '../../../../shared/terminal/pty/lifecycle/pty-liveness-verdict'
-import { overriddenGlobalProxyEnvKeys } from '../../agent-session/environment/structured-agent-launch-env'
+import { proxyDeletionsAbsentFrom } from '../../agent-session/environment/structured-agent-launch-env'
 import {
   findFallbackTeammatePane,
   paneEnv,
@@ -34,17 +34,17 @@ export async function splitTeammate<T>(
   team.startingHandles.add(preAllocatedHandle)
   try {
     const env = paneEnv(team, opts.fakePaneId, opts.extraEnv)
-    const caseInsensitive = process.platform === 'win32'
-    const norm = (key: string): string => (caseInsensitive ? key.toUpperCase() : key)
-    const presentKeys = new Set(Object.keys(env).map(norm))
-    const extraProxyDeletions = overriddenGlobalProxyEnvKeys(
+    // Match exact final keys so Windows-normalized overrides survive while differently-cased inherited aliases drop.
+    const extraProxyDeletions = proxyDeletionsAbsentFrom(
       opts.extraEnv,
-      team.baseEnv,
+      env,
+      process.env,
       process.platform
     )
-    const filteredDeletions = [...(team.envToDelete ?? []), ...extraProxyDeletions].filter(
-      (key) => !presentKeys.has(norm(key))
-    )
+    const filteredDeletions = [
+      ...(team.envToDelete ?? []).filter((key) => !Object.hasOwn(env, key)),
+      ...extraProxyDeletions
+    ]
     const split = await api.splitTerminal(fromHandle, {
       direction: opts.direction,
       command: opts.command,

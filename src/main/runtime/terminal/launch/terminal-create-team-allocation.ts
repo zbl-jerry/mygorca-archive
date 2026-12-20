@@ -19,22 +19,33 @@ export function terminalCreateTeamAllocation(teams: ClaudeAgentTeamsService) {
   return {
     release,
     prepare: async (
-      args: Omit<Parameters<typeof buildRuntimeAgentTeamsLaunchPlan>[0], 'createTeamEnv'>,
+      args: Omit<
+        Parameters<typeof buildRuntimeAgentTeamsLaunchPlan>[0],
+        'createTeamEnv' | 'baseEnv'
+      > & {
+        /** Raw per-pane launch env excluding inherited process.env, so ambient proxies never shadow Settings. */
+        explicitEnv?: Record<string, string | undefined>
+        /** Optional pre-merged baseEnv override for tests; defaults to `{ ...process.env, ...explicitEnv }`. */
+        baseEnv?: Record<string, string | undefined>
+      },
       leaderHandle: string
     ) => {
       release()
-      const explicitProxyEnv = extractExplicitProxyEnv(args.baseEnv ?? args.launchConfig?.agentEnv)
+      const explicitProxyEnv = extractExplicitProxyEnv({
+        ...args.launchConfig?.agentEnv,
+        ...args.explicitEnv
+      })
       const explicitTeamEnv: Record<string, string> = {
         ...args.launchConfig?.agentEnv,
         ...explicitProxyEnv,
-        ...extractExplicitClaudeAccountEnv(args.baseEnv)
+        ...extractExplicitClaudeAccountEnv(args.explicitEnv)
       }
       const proxyEnvToDelete = overriddenGlobalProxyEnvKeys(
         explicitProxyEnv,
         process.env,
         process.platform
       )
-      const mergedBaseEnv = { ...process.env, ...args.baseEnv }
+      const mergedBaseEnv = args.baseEnv ?? { ...process.env, ...args.explicitEnv }
       const built = await buildRuntimeAgentTeamsLaunchPlan({
         ...args,
         baseEnv: mergedBaseEnv,

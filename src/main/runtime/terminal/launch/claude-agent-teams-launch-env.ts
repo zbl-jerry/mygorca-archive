@@ -22,6 +22,7 @@ import {
   extractExplicitProxyEnv,
   overriddenGlobalProxyEnvKeys,
   overlayWithScrubbedProxyEnv,
+  proxyDeletionsAbsentFrom,
   readExplicitAgentDefaultEnv
 } from '../../agent-session/environment/structured-agent-launch-env'
 
@@ -185,9 +186,15 @@ export async function prepareClaudeAgentTeamsLeaderLaunch(args: {
     hasRelay && touchedNoProxy
       ? { ...overlaidBase, ...withLoopbackNoProxy(readDefinedEnv(overlaidBase)) }
       : overlaidBase
+  const finalProxyDeletions = proxyDeletionsAbsentFrom(
+    preparedSettings && hasAgentProxy ? preparedSettings.mergedAgentEnv : terminalProxyEnv,
+    baseEnv,
+    process.env,
+    platform
+  )
   const proxyEnvToDelete = hasRelay
-    ? rawProxyDeletions.filter((key) => !isNoProxyKey(key, platform))
-    : rawProxyDeletions
+    ? finalProxyDeletions.filter((key) => !isNoProxyKey(key, platform))
+    : finalProxyDeletions
   const auth = args.prepareAuth ? await args.prepareAuth() : null
   const authEnvToDelete = auth ? applyClaudeLaunchPreparation(baseEnv, auth, platform) : []
   const envToDelete = [...new Set([...proxyEnvToDelete, ...authEnvToDelete])]
