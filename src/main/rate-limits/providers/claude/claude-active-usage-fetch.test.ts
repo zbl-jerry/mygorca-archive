@@ -361,6 +361,28 @@ it('keeps global HTTPS_PROXY on HTTP_PROXY-only override, enforces explicit dire
   expect(socksDirectFetch).toHaveBeenCalledTimes(1)
   expect(socksAppFetch).not.toHaveBeenCalled()
 
+  // An unparseable inherited proxy (socks5h:// or out-of-range port) with NO_PROXY in Claude env is NOT a direct opt-out; keep app-wide so headless fails closed.
+  for (const invalidProxy of ['socks5h://127.0.0.1:1080', 'http://proxy.corp:99999']) {
+    vi.stubEnv('HTTPS_PROXY', invalidProxy)
+    setMainHttpClient(null)
+    const headlessClient = getMainHttpClient()
+    const directSpy = vi.fn(headlessClient.fetchDirect!)
+    const appFetchSpy = vi.fn(headlessClient.fetch)
+    setMainHttpClient({
+      ...headlessClient,
+      fetch: appFetchSpy,
+      fetchDirect: directSpy
+    })
+    const blockedInvalid = await fetchActiveClaudeRateLimits({
+      includeResetGrants: false,
+      claudeAgentEnv: { NO_PROXY: 'localhost' },
+      authPreparation: { configDir, envPatch: {}, provenance: 'system' }
+    })
+    expect(blockedInvalid.status).toBe('error')
+    expect(directSpy).not.toHaveBeenCalled()
+    expect(appFetchSpy).toHaveBeenCalledTimes(1)
+  }
+
   // Desktop settings-source bare bypass rule ('anthropic.com') does not cover subdomains in Chromium, so NO_PROXY='anthropic.com' still routes via fetchThroughProxy with no-proxy style.
   writeSettings(join(configDir, 'settings.json'), {})
   expect(

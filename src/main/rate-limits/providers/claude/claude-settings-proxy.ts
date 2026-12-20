@@ -185,7 +185,11 @@ export function resolveClaudeSettingsProxyFromEnvs(
       ? ''
       : rawInherited.settings.httpProxyUrl
   if (!proxy.settings.httpProxyUrl) {
-    return rawInherited.key ? { httpProxyUrl: '', httpProxyBypassRules: '' } : null
+    // Only an explicit opt-out (no Claude proxy variable set) disables the app-wide proxy;
+    // an unparseable inherited proxy value keeps the app-wide route so headless fails closed.
+    return proxy.key === undefined && rawInherited.key
+      ? { httpProxyUrl: '', httpProxyBypassRules: '' }
+      : null
   }
   // Desktop settings-source proxy rules use Chromium exact-host syntax, while Claude/env use NO_PROXY subdomain syntax.
   const desktopSettingsBypass =
