@@ -29,9 +29,14 @@ export {
   type HttpConnectTunnelParams
 } from './http-connect-tunnel'
 
-const SECURE_PROXY_ENV_KEYS = ['https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY'] as const
-const PLAIN_PROXY_ENV_KEYS = ['http_proxy', 'HTTP_PROXY', 'all_proxy', 'ALL_PROXY'] as const
-const ALL_PROXY_ENV_KEYS = [...SECURE_PROXY_ENV_KEYS, 'http_proxy', 'HTTP_PROXY'] as const
+const SCHEME_SECURE_PROXY_ENV_KEYS = ['https_proxy', 'HTTPS_PROXY'] as const
+const SCHEME_PLAIN_PROXY_ENV_KEYS = ['http_proxy', 'HTTP_PROXY'] as const
+const ALL_PROXY_ONLY_ENV_KEYS = ['all_proxy', 'ALL_PROXY'] as const
+const ALL_PROXY_ENV_KEYS = [
+  ...SCHEME_SECURE_PROXY_ENV_KEYS,
+  ...SCHEME_PLAIN_PROXY_ENV_KEYS,
+  ...ALL_PROXY_ONLY_ENV_KEYS
+] as const
 const ALLOWED_TARGET_PROTOCOLS = new Set(['wss:', 'ws:', 'https:', 'http:'])
 
 type WebSocketClientOptions = ClientOptions & ClientRequestArgs
@@ -58,7 +63,11 @@ export function resolveEnvProxyDecisionForUrl(
     return { kind: 'direct' }
   }
   const isSecure = parsedTarget.protocol === 'wss:' || parsedTarget.protocol === 'https:'
-  const rawProxy = firstNonEmptyEnv(env, isSecure ? SECURE_PROXY_ENV_KEYS : PLAIN_PROXY_ENV_KEYS)
+  const schemeProxy = firstNonEmptyEnv(
+    env,
+    isSecure ? SCHEME_SECURE_PROXY_ENV_KEYS : SCHEME_PLAIN_PROXY_ENV_KEYS
+  )
+  const rawProxy = schemeProxy ?? firstNonEmptyEnv(env, ALL_PROXY_ONLY_ENV_KEYS)
   if (!rawProxy) {
     return { kind: 'direct' }
   }
@@ -71,18 +80,25 @@ export function resolveEnvProxyDecisionForUrl(
   }
   const normalized = normalizeProxyUrl(withDefaultHttpProxyScheme(rawProxy))
   if (!normalized.ok || !normalized.value) {
-    return { kind: 'unusable', reason: normalized.message || 'Proxy settings are invalid' }
+    // Only scheme-specific HTTPS_PROXY/HTTP_PROXY fail closed as Bun's fetch refuses them; unusable ALL_PROXY stays direct.
+    return schemeProxy
+      ? { kind: 'unusable', reason: normalized.message || 'Proxy settings are invalid' }
+      : { kind: 'direct' }
   }
   const proxyUrl = new URL(normalized.value)
   if (proxyUrl.protocol !== 'http:' && proxyUrl.protocol !== 'https:') {
-    return {
-      kind: 'unusable',
-      reason: `Unsupported proxy protocol for headless fetch: ${proxyUrl.protocol}`
-    }
+    return schemeProxy
+      ? {
+          kind: 'unusable',
+          reason: `Unsupported proxy protocol for headless fetch: ${proxyUrl.protocol}`
+        }
+      : { kind: 'direct' }
   }
   const proxyPort = parseExplicitPort(proxyUrl.port, proxyUrl.protocol === 'https:' ? 443 : 80)
   if (!isValidPort(proxyPort)) {
-    return { kind: 'unusable', reason: 'Proxy settings are invalid' }
+    return schemeProxy
+      ? { kind: 'unusable', reason: 'Proxy settings are invalid' }
+      : { kind: 'direct' }
   }
   return { kind: 'proxy', proxyUrl, targetUrl: parsedTarget }
 }

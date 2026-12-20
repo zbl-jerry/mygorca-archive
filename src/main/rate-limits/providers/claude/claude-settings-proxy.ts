@@ -177,14 +177,15 @@ export function resolveClaudeSettingsProxyFromEnvs(
     appWideEnv,
     input.appWideUsesSecureProxyKeysOnly ? HEADLESS_SECURE_PROXY_KEYS : CLAUDE_PROXY_KEYS
   )
-  // Headless Node fetch ignores non-HTTP(S) proxies and goes direct, so compare against direct to fail closed.
+  // Headless client.fetch cannot tunnel non-HTTP(S) proxies (scheme proxies fail closed; ALL_PROXY goes direct),
+  // so compare Claude proxy URLs against usable headless proxies while treating any named app-wide proxy as active for direct opt-out.
   const inheritedUrl =
     input.appWideUsesSecureProxyKeysOnly &&
     !isSupportedHeadlessProxyUrl(rawInherited.settings.httpProxyUrl)
       ? ''
       : rawInherited.settings.httpProxyUrl
   if (!proxy.settings.httpProxyUrl) {
-    return inheritedUrl ? { httpProxyUrl: '', httpProxyBypassRules: '' } : null
+    return rawInherited.key ? { httpProxyUrl: '', httpProxyBypassRules: '' } : null
   }
   // Desktop settings-source proxy rules use Chromium exact-host syntax, while Claude/env use NO_PROXY subdomain syntax.
   const desktopSettingsBypass =

@@ -340,6 +340,27 @@ it('keeps global HTTPS_PROXY on HTTP_PROXY-only override, enforces explicit dire
   expect(defaultProxySpy).toHaveBeenCalledTimes(1)
   expect(defaultFetchSpy).not.toHaveBeenCalled()
 
+  // Under an unusable headless HTTPS_PROXY=socks5://, explicitly blanking HTTPS_PROXY routes via fetchDirect instead of failing on client.fetch.
+  const socksDirectFetch = vi.fn(async () => Response.json({ five_hour: { utilization: 12 } }))
+  const socksAppFetch = vi.fn(async () => {
+    throw new Error('Unsupported proxy protocol for headless fetch: socks5:')
+  })
+  setMainHttpClient({
+    appliesConfiguredProxy: false,
+    fetch: socksAppFetch,
+    fetchThroughProxy: proxiedFetch,
+    fetchDirect: socksDirectFetch,
+    proxySession: () => null
+  })
+  const directOverSocks = await fetchActiveClaudeRateLimits({
+    includeResetGrants: false,
+    claudeAgentEnv: { HTTPS_PROXY: '' },
+    authPreparation: { configDir, envPatch: {}, provenance: 'system' }
+  })
+  expect(directOverSocks.status).toBe('ok')
+  expect(socksDirectFetch).toHaveBeenCalledTimes(1)
+  expect(socksAppFetch).not.toHaveBeenCalled()
+
   // Desktop settings-source bare bypass rule ('anthropic.com') does not cover subdomains in Chromium, so NO_PROXY='anthropic.com' still routes via fetchThroughProxy with no-proxy style.
   writeSettings(join(configDir, 'settings.json'), {})
   expect(

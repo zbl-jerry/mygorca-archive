@@ -10,6 +10,7 @@ import * as tls from 'node:tls'
 import { gzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cancelUnreadResponseBody } from '../lib/unread-response-body'
+import { resolveEnvProxyDecisionForUrl } from '../../shared/network/websocket/env-proxy-websocket-agent'
 import { getMainHttpClient, setMainHttpClient } from './http-client'
 import { fetchWithNodeEnvProxy as proxyFetch } from './node-env-proxy-fetch'
 import { createSelfSignedCertForHost } from './node-env-proxy-fetch.test-fixture'
@@ -507,6 +508,24 @@ describe('fetchWithNodeEnvProxy', () => {
         `https://127.0.0.1:${httpsOriginPort}/direct-socks`
       )
       expect(await directUnderSocks.json()).toEqual({ path: '/direct-socks', auth: undefined })
+      // Non-HTTP(S) ALL_PROXY stays direct for non-loopback targets too (matching main and Bun),
+      // while scheme-specific HTTPS_PROXY=socks5:// fails closed.
+      expect(
+        resolveEnvProxyDecisionForUrl('https://api.anthropic.invalid/', {
+          ALL_PROXY: 'socks5://127.0.0.1:9'
+        })
+      ).toEqual({ kind: 'direct' })
+      expect(
+        resolveEnvProxyDecisionForUrl('http://api.anthropic.invalid/', {
+          HTTPS_PROXY: 'http://127.0.0.1:8080',
+          ALL_PROXY: 'socks5://127.0.0.1:9'
+        })
+      ).toEqual({ kind: 'direct' })
+      expect(
+        resolveEnvProxyDecisionForUrl('https://api.anthropic.invalid/', {
+          HTTPS_PROXY: 'socks5://127.0.0.1:9'
+        }).kind
+      ).toBe('unusable')
       expect(fetchSpy).not.toHaveBeenCalled()
     } finally {
       fetchSpy.mockRestore()
