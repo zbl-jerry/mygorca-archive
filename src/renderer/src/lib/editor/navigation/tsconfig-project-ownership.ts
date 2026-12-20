@@ -72,7 +72,9 @@ function parsePatternList(
     if (normalized === null) {
       continue
     }
-    entries.push(rawTrimmed.endsWith('/') && normalized ? `${normalized}/` : normalized)
+    const isExplicitDir =
+      rawTrimmed === CONFIG_DIR_TEMPLATE || /(?:^|\/)\.\.?$|\/$/.test(rawTrimmed)
+    entries.push(isExplicitDir && normalized ? `${normalized}/` : normalized)
   }
   return { hasExplicit: true, entries }
 }

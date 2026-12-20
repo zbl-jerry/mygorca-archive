@@ -6,6 +6,7 @@ import {
   clearTsconfigPathsCache,
   loadWorktreeTsconfigPaths
 } from './tsconfig-paths-resolver'
+import { selectOwningProjectsForFile } from './tsconfig-project-ownership'
 
 describe('tsconfig project loader invariants', () => {
   beforeEach(() => {
@@ -598,5 +599,59 @@ describe('tsconfig project loader invariants', () => {
     )
     expect(buildTsconfigAliasCandidates('@shared/x', config, 'apps/admin/src/page.ts')).toEqual([])
     expect(buildTsconfigAliasCandidates('@shared/x', config, 'tools/script.ts')).toEqual([])
+  })
+
+  it('preserves directory intent for dot include and exclude patterns in dotted directories', async () => {
+    const files: Record<string, string> = {
+      '/dotted/tsconfig.json': `{
+        "files": [],
+        "references": [
+          { "path": "./apps/example.com" },
+          { "path": "./apps/excluded.com" },
+          { "path": "./apps/exact-file" }
+        ]
+      }`,
+      '/dotted/apps/example.com/tsconfig.json': `{
+        "include": ["."],
+        "compilerOptions": { "paths": { "@/*": ["./src/*"] } }
+      }`,
+      '/dotted/apps/excluded.com/tsconfig.json': `{
+        "include": ["**/*"],
+        "exclude": ["."],
+        "compilerOptions": { "paths": { "@/*": ["./src/*"] } }
+      }`,
+      '/dotted/apps/exact-file/tsconfig.json': `{
+        "include": ["src/index.ts"],
+        "compilerOptions": { "paths": { "@/*": ["./src/*"] } }
+      }`
+    }
+    const config = await loadWorktreeTsconfigPaths('/dotted', async (p) =>
+      p in files ? { content: files[p] } : null
+    )
+    const projects = config.projects ?? []
+
+    expect(
+      selectOwningProjectsForFile(projects, 'apps/example.com/index.ts').map((p) => p.configPath)
+    ).toEqual(['apps/example.com/tsconfig.json'])
+    expect(
+      selectOwningProjectsForFile(projects, 'apps/example.com/src/main.ts').map((p) => p.configPath)
+    ).toEqual(['apps/example.com/tsconfig.json'])
+    expect(selectOwningProjectsForFile(projects, 'apps/example.com.bak/src/main.ts')).toEqual([])
+    expect(buildTsconfigAliasCandidates('@/util', config, 'apps/example.com/src/main.ts')[0]).toBe(
+      'apps/example.com/src/util.ts'
+    )
+
+    // "exclude": ["."] in a dotted directory excludes files inside that directory.
+    expect(selectOwningProjectsForFile(projects, 'apps/excluded.com/index.ts')).toEqual([])
+    expect(selectOwningProjectsForFile(projects, 'apps/excluded.com/src/main.ts')).toEqual([])
+
+    // Explicit file patterns with extensions remain exact file matches, not directory shorthands.
+    expect(
+      selectOwningProjectsForFile(projects, 'apps/exact-file/src/index.ts').map((p) => p.configPath)
+    ).toEqual(['apps/exact-file/tsconfig.json'])
+    expect(selectOwningProjectsForFile(projects, 'apps/exact-file/src/other.ts')).toEqual([])
+    expect(selectOwningProjectsForFile(projects, 'apps/exact-file/src/index.ts/child.ts')).toEqual(
+      []
+    )
   })
 })
