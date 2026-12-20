@@ -420,8 +420,8 @@ describe('ClaudeSlashCommandCatalog MCP prompts', () => {
     })
 
     expect(catalog.commands).toEqual([
-      { name: 'hc:check', kind: 'command', description: 'MCP prompt' },
-      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
+      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' },
+      { name: 'hc:check', kind: 'command', description: 'MCP prompt' }
     ])
     expect(catalog.wireCommand('hc:check')).toBe('hc:check (MCP)')
     expect(catalog.wireCommand('mcp__hc__check')).toBeUndefined()
@@ -434,14 +434,14 @@ describe('ClaudeSlashCommandCatalog MCP prompts', () => {
         type: 'system',
         subtype: 'commands_changed',
         commands: [
-          { name: 'hc:check (MCP)', description: 'MCP prompt' },
-          { name: 'mcp__hc__check', description: 'Ordinary command' }
+          { name: 'mcp__hc__check', description: 'Ordinary command' },
+          { name: 'hc:check (MCP)', description: 'MCP prompt' }
         ]
       })
     ).toBe(false)
     expect(catalog.commands).toEqual([
-      { name: 'hc:check', kind: 'command', description: 'MCP prompt' },
-      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
+      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' },
+      { name: 'hc:check', kind: 'command', description: 'MCP prompt' }
     ])
 
     // When only the plain mcp__ command exists (no MCP prompt), adoption reverts the fallback rename.
@@ -539,48 +539,92 @@ describe('ClaudeSlashCommandCatalog MCP prompts', () => {
     expect(plainNamesake.wireCommand('mcp__hc__check')).toBeUndefined()
   })
 
-  it('enforces MAX_CLAUDE_COMMANDS after adoptInitialization reconciliation while keeping colliding pairs when capacity permits', () => {
+  it('preserves existing streamed rows at MAX_CLAUDE_COMMANDS during adoptInitialization and appends colliding partners only when capacity permits', () => {
     const filler = (count: number) => Array.from({ length: count }, (_, i) => `c${i}`)
 
-    // 1,024 init rows with a collision at the start: stays capped at 1,024 and keeps both colliding rows.
+    // 1,024 init rows with a collision at the start: stays capped at 1,024 without displacing the tail row.
     const full = new ClaudeSlashCommandCatalog({
       type: 'system',
       subtype: 'init',
-      slash_commands: ['mcp__hc__check', ...filler(MAX_CLAUDE_COMMANDS - 1)],
+      slash_commands: ['mcp__hc__check', ...filler(MAX_CLAUDE_COMMANDS - 2), 'tail-cmd'],
       skills: []
     })
     full.adoptInitialization({
       commands: [
         { name: 'hc:check (MCP)', description: 'MCP prompt' },
-        { name: 'mcp__hc__check', description: 'Ordinary command' }
+        { name: 'mcp__hc__check', description: 'Ordinary command' },
+        { name: 'tail-cmd', description: 'Tail command' }
       ]
     })
     expect(full.commands).toHaveLength(MAX_CLAUDE_COMMANDS)
-    expect(full.commands?.slice(0, 2)).toEqual([
-      { name: 'hc:check', kind: 'command', description: 'MCP prompt' },
-      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
-    ])
-    expect(full.wireCommand('hc:check')).toBe('hc:check (MCP)')
+    expect(full.commands?.[0]).toEqual({
+      name: 'mcp__hc__check',
+      kind: 'command',
+      description: 'Ordinary command'
+    })
+    expect(full.commands?.at(-1)).toEqual({
+      name: 'tail-cmd',
+      kind: 'command',
+      description: 'Tail command'
+    })
+    expect(full.wireCommand('hc:check')).toBeUndefined()
     expect(full.wireCommand('mcp__hc__check')).toBeUndefined()
+    expect(full.mcpPromptAliases.has('hc:check')).toBe(false)
 
-    // 1,023 init rows with a collision at the tail: expands to exactly 1,024 and keeps both rows.
+    // Ambiguous collision at the start of a full catalog also preserves the admitted tail row.
+    const fullAmbiguous = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['mcp__a__b__c', ...filler(MAX_CLAUDE_COMMANDS - 2), 'tail-cmd'],
+      skills: []
+    })
+    fullAmbiguous.adoptInitialization({
+      commands: [
+        { name: 'a__b:c (MCP)', description: 'MCP prompt' },
+        { name: 'mcp__a__b__c', description: 'Ordinary command' },
+        { name: 'tail-cmd', description: 'Tail command' }
+      ]
+    })
+    expect(fullAmbiguous.commands).toHaveLength(MAX_CLAUDE_COMMANDS)
+    expect(fullAmbiguous.commands?.[0]).toEqual({
+      name: 'mcp__a__b__c',
+      kind: 'command',
+      description: 'Ordinary command'
+    })
+    expect(fullAmbiguous.commands?.at(-1)).toEqual({
+      name: 'tail-cmd',
+      kind: 'command',
+      description: 'Tail command'
+    })
+    expect(fullAmbiguous.wireCommand('a__b:c')).toBeUndefined()
+
+    // 1,023 init rows with a collision at the start: expands to 1,024, keeping all existing rows ahead of the appended partner.
     const withRoom = new ClaudeSlashCommandCatalog({
       type: 'system',
       subtype: 'init',
-      slash_commands: [...filler(MAX_CLAUDE_COMMANDS - 2), 'mcp__hc__check'],
+      slash_commands: ['mcp__hc__check', ...filler(MAX_CLAUDE_COMMANDS - 3), 'tail-cmd'],
       skills: []
     })
     withRoom.adoptInitialization({
       commands: [
         { name: 'hc:check (MCP)', description: 'MCP prompt' },
-        { name: 'mcp__hc__check', description: 'Ordinary command' }
+        { name: 'mcp__hc__check', description: 'Ordinary command' },
+        { name: 'tail-cmd', description: 'Tail command' }
       ]
     })
     expect(withRoom.commands).toHaveLength(MAX_CLAUDE_COMMANDS)
+    expect(withRoom.commands?.[0]).toEqual({
+      name: 'mcp__hc__check',
+      kind: 'command',
+      description: 'Ordinary command'
+    })
     expect(withRoom.commands?.slice(-2)).toEqual([
-      { name: 'hc:check', kind: 'command', description: 'MCP prompt' },
-      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
+      { name: 'tail-cmd', kind: 'command', description: 'Tail command' },
+      { name: 'hc:check', kind: 'command', description: 'MCP prompt' }
     ])
+    expect(withRoom.wireCommand('hc:check')).toBe('hc:check (MCP)')
+    expect(withRoom.wireCommand('mcp__hc__check')).toBeUndefined()
+    expect(withRoom.mcpPromptAliases.get('hc:check')).toBe('mcp__hc__check')
   })
 })
 

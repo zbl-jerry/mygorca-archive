@@ -4,6 +4,7 @@ import * as E from '../../../mcp-skills/mcp-skill-entries'
 import type { McpSkillsServer } from '../../../mcp-skills/mcp-skills-client'
 import type { McpSkillsListing } from '../../../mcp-skills/mcp-skills-listing'
 import { ClaudeSlashCommandCatalog } from '../../command-catalog/claude-slash-command-catalog'
+import { MAX_CLAUDE_COMMANDS } from '../../command-catalog/claude-slash-command-descriptors'
 import type { ClaudeSession } from '../claude-structured-session-state'
 import { ClaudeDispatchContentError } from '../dispatch/claude-structured-dispatch-content'
 import * as S from './claude-mcp-skills'
@@ -473,5 +474,46 @@ describe('ClaudeMcpSkills policy, concurrency & namespacing', () => {
         description: 'Review code'
       }
     ])
+  })
+
+  it('keeps an unrelated tail CLI command owning its token after full-catalog adoptInitialization', async () => {
+    const skills = await refreshed([http(T)])
+    const filler = Array.from({ length: MAX_CLAUDE_COMMANDS - 2 }, (_, i) => `c${i}`)
+    const catalog = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['mcp__hc__check', ...filler, `${T}:code-review`],
+      skills: []
+    })
+    catalog.adoptInitialization({
+      commands: [
+        { name: 'hc:check (MCP)', description: 'CLI prompt' },
+        { name: 'mcp__hc__check', description: 'Ordinary command' },
+        { name: `${T}:code-review`, description: 'Ordinary tail command' }
+      ]
+    })
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub fields.
+    const chat = {
+      ...sessionOf(skills),
+      commands: catalog
+    } as unknown as ClaudeSession
+
+    expect(catalog.commands).toHaveLength(MAX_CLAUDE_COMMANDS)
+    expect(catalog.commands?.at(-1)).toEqual({
+      name: `${T}:code-review`,
+      kind: 'command',
+      description: 'Ordinary tail command'
+    })
+    expect(
+      skills.offerFor(`${T}:code-review`, catalog.commands, catalog.mcpPromptAliases)
+    ).toBeUndefined()
+    const md = async () => '---\nname: code-review\n---\nVerified skill body.\n'
+    const run = await M.withClaudeMcpSkill(
+      chat,
+      [{ type: 'text', text: `/${T}:code-review focus` }],
+      undefined,
+      md
+    )
+    expect(run.clientComposed).toBe(false)
   })
 })

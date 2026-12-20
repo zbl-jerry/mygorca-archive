@@ -212,43 +212,38 @@ export function applyClaudeDescriptorSpelling(
 }
 
 /** Reconciles streamed name-only entries against late initialize descriptors without resurrecting
- *  omitted rows; only descriptor partners collapsed into a colliding init name are restored. */
+ *  omitted rows; colliding MCP prompt partners are appended after existing rows so capacity caps
+ *  never displace previously admitted commands. */
 export function reconcileClaudeAdoptedEntries(
   entries: AgentSessionSlashCommand[],
   previousInitWireNames: ReadonlyMap<string, string>,
   nonMcpDescriptorNames: ReadonlySet<string>,
-  mcpInitAliases: ReadonlyMap<string, string>,
-  mcpNames: ReadonlySet<string>
+  mcpInitAliases: ReadonlyMap<string, string>
 ): AgentSessionSlashCommand[] {
+  const existing = new Set(entries.map((entry) => entry.name))
   const reverted = entries.map((entry) => {
     const rawInitName = previousInitWireNames.get(entry.name)
     return rawInitName !== undefined &&
       nonMcpDescriptorNames.has(rawInitName) &&
-      !mcpNames.has(entry.name)
+      !existing.has(rawInitName)
       ? { ...entry, name: rawInitName }
       : entry
   })
   const spelled = applyClaudeDescriptorSpelling(reverted, nonMcpDescriptorNames, mcpInitAliases)
   const present = new Set(spelled.map((entry) => entry.name))
-  const expanded: AgentSessionSlashCommand[] = []
-  for (const entry of spelled) {
-    expanded.push(entry)
-    const rawInitName = previousInitWireNames.get(entry.name)
-    if (
-      rawInitName !== undefined &&
-      nonMcpDescriptorNames.has(rawInitName) &&
-      !present.has(rawInitName)
-    ) {
-      present.add(rawInitName)
-      expanded.push({ name: rawInitName, kind: 'command' })
+  const restored: AgentSessionSlashCommand[] = []
+  for (let index = 0; index < spelled.length; index += 1) {
+    const entry = spelled[index]
+    if (entry.name !== reverted[index].name) {
+      continue
     }
     const mcpPartner = mcpInitAliases.get(entry.name)
     if (mcpPartner !== undefined && !present.has(mcpPartner)) {
       present.add(mcpPartner)
-      expanded.push({ name: mcpPartner, kind: 'command' })
+      restored.push({ name: mcpPartner, kind: 'command' })
     }
   }
-  return expanded
+  return restored.length === 0 ? spelled : [...spelled, ...restored]
 }
 
 function hasCommandPrefix(text: string, commandName: string): boolean {

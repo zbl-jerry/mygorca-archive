@@ -169,8 +169,7 @@ export class ClaudeSlashCommandCatalog {
         this.entries,
         previousInitWireNames,
         this.nonMcpDescriptorNames,
-        this.mcpInitAliases,
-        this.mcpNames
+        this.mcpInitAliases
       )
     )
     this.commandNames = new Set(
