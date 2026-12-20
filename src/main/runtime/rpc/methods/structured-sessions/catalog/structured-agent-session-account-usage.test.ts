@@ -9,15 +9,53 @@ import { AGY_HOST_SELECTION } from '../../../../../antigravity/agy-account-selec
 import { readAntigravityAccountUsage } from './antigravity-session-account-usage'
 import { readSessionAccountUsage } from './structured-agent-session-account-usage'
 
-const route = vi.hoisted(() => ({
-  guest: false,
-  cachedAt: 0,
-  home: '/old',
-  system: false,
-  change: false,
-  email: 'system@example.test',
-  inherited: ''
-}))
+const route = vi.hoisted(
+  (): {
+    guest: boolean
+    cachedAt: number
+    cachedAccountId: string | null
+    cachedUtilization: number
+    home: string
+    system: boolean
+    change: boolean
+    email: string
+    inherited: string
+    onBaseEnv: (() => Promise<void>) | null
+    onClaudeFetch:
+      | ((signal?: AbortSignal) => Promise<{
+          provider: 'claude'
+          status: 'ok'
+          session?: {
+            usedPercent: number
+            windowMinutes: number
+            resetsAt: null
+            resetDescription: null
+          }
+        }>)
+      | null
+    claudeFetchCount: number
+    settingsListeners: Set<
+      (
+        updates: { claudeOAuthUsageEnabled?: boolean },
+        next: { claudeOAuthUsageEnabled?: boolean }
+      ) => void
+    >
+  } => ({
+    guest: false,
+    cachedAt: 0,
+    cachedAccountId: null,
+    cachedUtilization: 25,
+    home: '/old',
+    system: false,
+    change: false,
+    email: 'system@example.test',
+    inherited: '',
+    onBaseEnv: null,
+    onClaudeFetch: null,
+    claudeFetchCount: 0,
+    settingsListeners: new Set()
+  })
+)
 const login = vi.hoisted((): { email: string | null } => ({ email: 'old@example.test' }))
 const vaultStat = vi.hoisted(() =>
   vi.fn(async (): Promise<void> => {
@@ -98,7 +136,11 @@ vi.mock('../../../../../rate-limits/providers/claude/claude-non-subscription-aut
     env?.CLAUDE_CODE_USE_VERTEX === '1'
 }))
 vi.mock('../../../../../rate-limits/providers/claude/claude-active-usage-fetch', () => ({
-  fetchActiveClaudeRateLimits: async () => {
+  fetchActiveClaudeRateLimits: async (options?: { signal?: AbortSignal }) => {
+    route.claudeFetchCount += 1
+    if (route.onClaudeFetch) {
+      return route.onClaudeFetch(options?.signal)
+    }
     route.email = 'changed@example.test'
     return { provider: 'claude', status: 'ok' }
   }
@@ -106,8 +148,12 @@ vi.mock('../../../../../rate-limits/providers/claude/claude-active-usage-fetch',
 vi.mock('../../../../agent-session/environment/structured-agent-shell-environment', () => ({
   hostShellEnvironment: discovery.shell,
   createStructuredAgentEnvironmentResolvers: () => ({
-    resolveBaseEnvironment: async () =>
-      route.inherited ? { CLAUDE_CONFIG_DIR: route.inherited } : {}
+    resolveBaseEnvironment: async () => {
+      if (route.onBaseEnv) {
+        await route.onBaseEnv()
+      }
+      return route.inherited ? { CLAUDE_CONFIG_DIR: route.inherited } : {}
+    }
   })
 }))
 
@@ -117,12 +163,18 @@ beforeEach(() => {
 })
 afterEach(() => {
   route.cachedAt = 0
+  route.cachedAccountId = null
+  route.cachedUtilization = 25
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   route.guest = false
   route.change = false
   route.email = 'system@example.test'
   route.inherited = ''
+  route.onBaseEnv = null
+  route.onClaudeFetch = null
+  route.claudeFetchCount = 0
+  route.settingsListeners.clear()
 
   route.system = false
   route.home = '/old'
@@ -170,7 +222,18 @@ function read(
               ? { claude: { CLAUDE_CONFIG_DIR: `${route.home}/` } }
               : {},
           claudeManagedAccounts: [{ id: 'next', email: 'next@example.test' }]
-        })
+        }),
+        onSettingsChanged: (
+          listener: (
+            updates: { claudeOAuthUsageEnabled?: boolean },
+            next: { claudeOAuthUsageEnabled?: boolean }
+          ) => void
+        ) => {
+          route.settingsListeners.add(listener)
+          return () => {
+            route.settingsListeners.delete(listener)
+          }
+        }
       }),
       getUsageRateLimits: () => ({
         getState: async () => ({ antigravity: limits }),
@@ -179,9 +242,14 @@ function read(
             route.cachedAt
               ? {
                   ...limits,
+                  session: { utilization: route.cachedUtilization },
                   updatedAt: route.cachedAt,
                   usageMetadata: {
-                    readingAccount: { accountId: null, runtime: 'host', wslDistro: null }
+                    readingAccount: {
+                      accountId: route.cachedAccountId,
+                      runtime: 'host',
+                      wslDistro: null
+                    }
                   }
                 }
               : null,
@@ -365,4 +433,62 @@ it('only reuses system quota newer than the login file revision', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+it('skips Claude OAuth fetch when disabled during async login checks', async () => {
+  route.change = true
+  route.cachedAccountId = 'next'
+  route.cachedAt = 1_700_000_000_000
+  route.cachedUtilization = 42
+  route.onBaseEnv = async () => {
+    route.change = false
+  }
+
+  expect(await read('claude')).toMatchObject({
+    status: 'ok',
+    account: { kind: 'managed', email: 'next@example.test' },
+    rateLimits: { status: 'ok', session: { utilization: 42 } }
+  })
+  expect(route.claudeFetchCount).toBe(0)
+})
+
+it('aborts a delayed Claude OAuth read on disable and returns live-only fallback', async () => {
+  route.change = true
+  route.cachedAccountId = 'next'
+  route.cachedAt = 1_700_000_000_000
+  route.cachedUtilization = 17
+  const fetchStarted = Promise.withResolvers<AbortSignal | undefined>()
+  const fetchGate = Promise.withResolvers<{
+    provider: 'claude'
+    status: 'ok'
+    session: { usedPercent: number; windowMinutes: number; resetsAt: null; resetDescription: null }
+  }>()
+  route.onClaudeFetch = (signal) => {
+    fetchStarted.resolve(signal)
+    return fetchGate.promise
+  }
+
+  const pending = read('claude')
+  const signal = await fetchStarted.promise
+  expect(signal?.aborted).toBe(false)
+
+  route.change = false
+  // Simulate discardClaudeOAuthUsage retaining only a live reading for the selected account.
+  route.cachedUtilization = 31
+  for (const listener of route.settingsListeners) {
+    listener({ claudeOAuthUsageEnabled: false }, { claudeOAuthUsageEnabled: false })
+  }
+  expect(signal?.aborted).toBe(true)
+
+  fetchGate.resolve({
+    provider: 'claude',
+    status: 'ok',
+    session: { usedPercent: 99, windowMinutes: 300, resetsAt: null, resetDescription: null }
+  })
+  expect(await pending).toMatchObject({
+    status: 'ok',
+    account: { kind: 'managed', email: 'next@example.test' },
+    rateLimits: { status: 'ok', session: { utilization: 31 } }
+  })
+  expect(route.settingsListeners.size).toBe(0)
 })

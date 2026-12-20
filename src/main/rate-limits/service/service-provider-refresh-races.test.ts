@@ -23,6 +23,7 @@ import { fetchOpenCodeGoUsage } from '../providers/opencode-go/opencode-go-usage
 import { fetchZcodeRateLimits } from '../providers/zcode/zcode-usage-fetcher'
 import { isZcodeUsageCredentialCurrent } from '../providers/zcode/zcode-usage-credentials'
 import { refreshDesktopUsage } from '../../ipc/rate-limits'
+import { CredentialChangeWatcher } from './credential-change-fingerprint'
 import { RateLimitService } from './rate-limit-service'
 import { CLAUDE_NON_SUBSCRIPTION_USAGE_MESSAGE } from '../providers/claude/claude-usage-result'
 
@@ -707,5 +708,70 @@ describe('RateLimitService provider refresh races', () => {
       session: null,
       usageMetadata: { failureKind: 'usage-unavailable' }
     })
+  })
+
+  it('skips Claude OAuth fetch when disabled while watchFullCycleHost is pending', async () => {
+    const service = new RateLimitService()
+    let oauthEnabled = true
+    service.setClaudeOAuthUsageEnabledResolver(() => oauthEnabled)
+    wirePolicy(service, { disabledTuiAgents: [], statusBarItems: ['claude'] })
+    const watchEntered = Promise.withResolvers<AbortSignal>()
+    const watchGate = Promise.withResolvers<boolean>()
+    vi.spyOn(CredentialChangeWatcher.prototype, 'watchFullCycleHost').mockImplementationOnce(
+      async (claudeWatch) => {
+        watchEntered.resolve(claudeWatch.signal)
+        return watchGate.promise
+      }
+    )
+
+    try {
+      const pending = service.refresh()
+      const watchSignal = await watchEntered.promise
+      expect(watchSignal.aborted).toBe(false)
+
+      oauthEnabled = false
+      service.discardClaudeOAuthUsage()
+      expect(watchSignal.aborted).toBe(true)
+
+      watchGate.resolve(false)
+      await pending
+      expect(fetchActiveClaudeRateLimits).not.toHaveBeenCalled()
+    } finally {
+      service.stop()
+    }
+  })
+
+  it('lets only the new cycle fetch Claude OAuth after off-to-on while watchFullCycleHost is pending', async () => {
+    const service = new RateLimitService()
+    let oauthEnabled = true
+    service.setClaudeOAuthUsageEnabledResolver(() => oauthEnabled)
+    wirePolicy(service, { disabledTuiAgents: [], statusBarItems: ['claude'] })
+    const watchEntered = Promise.withResolvers<AbortSignal>()
+    const watchGate = Promise.withResolvers<boolean>()
+    vi.spyOn(CredentialChangeWatcher.prototype, 'watchFullCycleHost').mockImplementationOnce(
+      async (claudeWatch) => {
+        watchEntered.resolve(claudeWatch.signal)
+        return watchGate.promise
+      }
+    )
+
+    try {
+      const staleCycle = service.refresh()
+      const staleWatchSignal = await watchEntered.promise
+
+      oauthEnabled = false
+      service.discardClaudeOAuthUsage()
+      expect(staleWatchSignal.aborted).toBe(true)
+
+      oauthEnabled = true
+      const state = await service.getState()
+      const freshCycle = service.refreshClaudeForTarget(state.claudeTarget)
+      watchGate.resolve(false)
+      await Promise.all([staleCycle, freshCycle])
+
+      expect(fetchActiveClaudeRateLimits).toHaveBeenCalledTimes(1)
+    } finally {
+      service.stop()
+    }
   })
 })
