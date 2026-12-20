@@ -3,6 +3,7 @@ export type AgentSessionTurnRetryKind =
   | 'server_error'
   | 'connection_error'
   | 'temporary_error'
+  | 'agent_busy'
 
 export type AgentSessionTurnRetryActivity = {
   kind: AgentSessionTurnRetryKind
