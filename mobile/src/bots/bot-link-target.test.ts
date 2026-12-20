@@ -4,9 +4,10 @@ import {
   formatBotDeepLink
 } from '../../../src/shared/bot-deep-link'
 import { redirectSystemPath } from '../../app/+native-intent'
-import { parseBotLinkTarget, withLinkedItem } from './bot-link-target'
+import { parseBotLinkTarget, withBotLinkDestination, withLinkedItem } from './bot-link-target'
 
 const ITEM_LINK = 'orca://bot/pilot?conversation=slack%3AT1%3AC1%3A1.0&botItem=737'
+const NEW_SIDE_LINK = 'orca://bot/pilot?new=side'
 
 it('keeps the linked item on whichever computer opens it, the picked one too', () => {
   const target = parseBotLinkTarget(ITEM_LINK)
@@ -16,13 +17,29 @@ it('keeps the linked item on whichever computer opens it, the picked one too', (
   expect(withLinkedItem({ kind: 'bot', botId: 'pilot' }, picked)).toBe(picked)
 })
 
+it('parses ?new=side and preserves destination modifiers on resolved or picked host openings', () => {
+  const sideTarget = parseBotLinkTarget(NEW_SIDE_LINK)
+  expect(sideTarget).toEqual({ kind: 'bot', botId: 'pilot', newSideChat: true })
+  const itemTarget = parseBotLinkTarget(ITEM_LINK)
+  const picked = { computer: 'laptop' }
+  expect(withBotLinkDestination(sideTarget!, picked)).toEqual({
+    computer: 'laptop',
+    newSideChat: true
+  })
+  expect(withBotLinkDestination(itemTarget!, picked)).toEqual({
+    computer: 'laptop',
+    botItem: 737
+  })
+  expect(withBotLinkDestination({ kind: 'bot', botId: 'pilot' }, picked)).toBe(picked)
+})
+
 it('keeps orca://bot links out of the route table, which has no /bot route, for usePairingLinks to open', () => {
   const thread = formatBotDeepLink({
     botId: 'pilot',
     conversation: { source: 'slack', externalId: 'T1:C1:1.0:U1' }
   })
   const access = formatBotAccessRequestDeepLink({ token: 'a'.repeat(43) })
-  for (const link of [thread, 'orca://bot/pilot', ITEM_LINK, access]) {
+  for (const link of [thread, 'orca://bot/pilot', ITEM_LINK, NEW_SIDE_LINK, access]) {
     expect(redirectSystemPath({ path: link })).toBeNull()
   }
   expect(redirectSystemPath({ path: 'orca://slack/link?t=fixture-token' })).toBeNull()

@@ -66,7 +66,7 @@ export { sayBotItemNotOpened }
 
 type LinkConversation = NonNullable<BotDeepLink['conversation']>
 
-async function resolveBotLinkCachedOrRefresh(
+export async function resolveBotLinkCachedOrRefresh(
   botId: string,
   signal?: AbortSignal
 ): Promise<BotLinkResolution<Bot, ExecutionHostId> | null> {

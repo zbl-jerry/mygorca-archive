@@ -22,6 +22,7 @@ export type BotLinkTarget =
       botId: string
       conversation?: BotSessionLinkTarget['conversation']
       botItem?: number
+      newSideChat?: true
     }
   | { kind: 'access-request'; token: string }
 
@@ -29,6 +30,9 @@ export function parseBotLinkTarget(url: string): BotLinkTarget | null {
   const bot = parseBotDeepLink(url)
   if (bot?.botItem !== undefined) {
     return { kind: 'bot', botId: bot.botId, botItem: bot.botItem }
+  }
+  if (bot?.newSideChat) {
+    return { kind: 'bot', botId: bot.botId, newSideChat: true }
   }
   if (bot) {
     return bot.conversation
@@ -48,4 +52,18 @@ export function withLinkedItem<O extends object>(
   return target.kind === 'bot' && target.botItem !== undefined
     ? { ...opening, botItem: target.botItem }
     : opening
+}
+
+/** Keeps the link's destination modifier (tracked item or new side chat) on the resolved/picked opening. */
+export function withBotLinkDestination<O extends object>(
+  target: BotLinkTarget,
+  opening: O
+): O & { botItem?: number; newSideChat?: true } {
+  if (target.kind === 'bot' && target.botItem !== undefined) {
+    return { ...opening, botItem: target.botItem }
+  }
+  if (target.kind === 'bot' && target.newSideChat) {
+    return { ...opening, newSideChat: true }
+  }
+  return opening
 }

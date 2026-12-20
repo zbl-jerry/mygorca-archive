@@ -24,11 +24,12 @@ import {
   type BotLinkMatch,
   type BotLinkResolution
 } from '../../../src/shared/bots/bot-link-resolution'
-import { withLinkedItem, type BotLinkTarget } from './bot-link-target'
+import { withBotLinkDestination, type BotLinkTarget } from './bot-link-target'
 import { botPlaceClient, useOpenBotHome } from './use-open-bot-home'
 import type { BotLinkComputerAnswer } from './bot-link-host-reads'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../src/shared/execution-host/execution-host'
 import {
+  botLinkPublishGeneration,
   clearBotLink,
   continueBotLink,
   isPendingBotLink,
@@ -42,6 +43,7 @@ type BotLinkOpen = {
   computer: BotLinkComputerAnswer
   bot: BotLinkMatch['bot']
   botItem?: number
+  newSideChat?: true
   /** The bots that computer lists, for an item another of them owns. */
   hostBots?: readonly BotLinkMatch['bot'][]
 }
@@ -56,13 +58,19 @@ export function BotLinkRouter() {
   // Each open supersedes the last, so a slower host's late answer never navigates back.
   const opens = useRef(0)
   const open = useCallback(
-    ({ computer, bot, botItem, hostBots }: BotLinkOpen) => {
+    ({ computer, bot, botItem, newSideChat, hostBots }: BotLinkOpen) => {
+      const published = botLinkPublishGeneration()
       const generation = ++opens.current
-      const current = (): boolean => opens.current === generation
+      const current = (): boolean =>
+        opens.current === generation && botLinkPublishGeneration() === published
       openBotHome(
         computer,
         bot,
-        botItem === undefined ? { current } : { item: botItem, hostBots, current }
+        botItem !== undefined
+          ? { item: botItem, hostBots, current }
+          : newSideChat
+            ? { newSideChat: true, current }
+            : { current }
       )
     },
     [openBotHome]
@@ -221,7 +229,7 @@ function BotLinkResolver({
         bot: match.bot,
         ...(listed?.kind === 'bots' ? { hostBots: listed.bots } : {})
       }
-      return opening ? withLinkedItem(target, opening) : null
+      return opening ? withBotLinkDestination(target, opening) : null
     },
     [computers, answers, target]
   )
