@@ -1,24 +1,19 @@
 import type { AgentSessionSlashCommand } from '../../../shared/agent-session/agent-session-wire'
+import {
+  applyClaudeDescriptorSpelling,
+  claudeCommandName,
+  logClaudeCatalogCut,
+  MAX_CLAUDE_COMMANDS,
+  parseClaudeDescriptorCatalog,
+  type ClaudeCommandDetail
+} from './claude-slash-command-descriptors'
 
 // Stream init carries name arrays; control initialization and reloads carry descriptors.
-// Plugins can export hundreds of skills each; the count bounds parsing and per-keystroke picker work.
-const MAX_COMMANDS = 1024
 // The old count bound; these rows are always kept so no catalog shows fewer rows than before.
 const ALWAYS_KEPT_COMMANDS = 512
 // Subscribe snapshots and frames carry the list beside a history page and queue, so rows past
 // ALWAYS_KEPT_COMMANDS stop once serialized rows pass the room a desktop or phone frame leaves.
 const MAX_COMMANDS_JSON_BYTES = 512 * 1024
-const MAX_NAME_LENGTH = 200
-const MAX_DESCRIPTION_LENGTH = 200
-const MAX_ARGUMENT_HINT_LENGTH = 100
-const ACCOUNT_SKILL_NAMESPACE = 'anthropic-skills:'
-
-type CommandDetail = Pick<AgentSessionSlashCommand, 'description' | 'argumentHint' | 'builtin'>
-
-function commandName(value: unknown): string | undefined {
-  const name = typeof value === 'string' ? value.trim() : ''
-  return name.length > 0 && name.length <= MAX_NAME_LENGTH && !/\s/u.test(name) ? name : undefined
-}
 
 function names(value: unknown): string[] {
   if (!Array.isArray(value)) {
@@ -26,79 +21,16 @@ function names(value: unknown): string[] {
   }
   const seen = new Set<string>()
   for (const entry of value) {
-    if (seen.size >= MAX_COMMANDS) {
-      logCatalogCut('names', seen.size, value.length)
+    if (seen.size >= MAX_CLAUDE_COMMANDS) {
+      logClaudeCatalogCut('names', seen.size, value.length)
       break
     }
-    const name = commandName(entry)
+    const name = claudeCommandName(entry)
     if (name !== undefined) {
       seen.add(name)
     }
   }
   return [...seen]
-}
-
-function logCatalogCut(path: string, kept: number, reported: number): void {
-  console.debug('[claude-commands] command catalog cut short', { path, kept, reported })
-}
-
-function rowText(value: unknown, maxLength: number): string | undefined {
-  if (typeof value !== 'string' || value.length > maxLength) {
-    return undefined
-  }
-  const collapsed = value.replace(/\s+/gu, ' ').trim()
-  return collapsed.length > 0 && collapsed.length <= maxLength ? collapsed : undefined
-}
-
-function descriptorCatalog(value: unknown): {
-  names: string[]
-  details: Map<string, CommandDetail>
-} {
-  const names: string[] = []
-  const seen = new Set<string>()
-  const details = new Map<string, CommandDetail>()
-  const unmarked = new Set<string>()
-  if (!Array.isArray(value)) {
-    return { names, details }
-  }
-  for (const entry of value) {
-    if (seen.size >= MAX_COMMANDS) {
-      logCatalogCut('descriptors', seen.size, value.length)
-      break
-    }
-    if (entry === null || typeof entry !== 'object') {
-      continue
-    }
-    const name = commandName(entry.name)
-    if (name === undefined) {
-      continue
-    }
-    if (!seen.has(name)) {
-      seen.add(name)
-      names.push(name)
-    }
-    if (entry.builtin !== true) {
-      unmarked.add(name)
-    }
-    const previous = details.get(name)
-    const description = previous?.description ?? rowText(entry.description, MAX_DESCRIPTION_LENGTH)
-    const argumentHint =
-      previous?.argumentHint ?? rowText(entry.argumentHint, MAX_ARGUMENT_HINT_LENGTH)
-    if (description === undefined && argumentHint === undefined) {
-      continue
-    }
-    details.set(name, {
-      ...(description === undefined ? {} : { description }),
-      ...(argumentHint === undefined ? {} : { argumentHint })
-    })
-  }
-  // A user skill named like a built-in arrives unmarked, so any unmarked namesake withholds the flag.
-  for (const name of names) {
-    if (!unmarked.has(name)) {
-      details.set(name, { ...details.get(name), builtin: true })
-    }
-  }
-  return { names, details }
 }
 
 function carriesCommandCatalog(message: Record<string, unknown>): boolean {
@@ -129,33 +61,17 @@ function initializationCommands(initialization: unknown): unknown[] | undefined 
     : undefined
 }
 
-// Stream init spells a claude.ai account skill `anthropic-skills:<name>` where descriptors list the
-// bare `<name>`, which the CLI also accepts; keep that spelling so the row keeps its description and hint.
-function descriptorSpelling(
-  entries: AgentSessionSlashCommand[],
-  descriptorNames: ReadonlySet<string>
-): AgentSessionSlashCommand[] {
-  let reported: Set<string> | undefined
-  return entries.map((entry) => {
-    if (!entry.name.startsWith(ACCOUNT_SKILL_NAMESPACE) || descriptorNames.has(entry.name)) {
-      return entry
-    }
-    const bare = entry.name.slice(ACCOUNT_SKILL_NAMESPACE.length)
-    if (!descriptorNames.has(bare)) {
-      return entry
-    }
-    reported ??= new Set(entries.map(({ name }) => name))
-    return reported.has(bare) ? entry : { ...entry, name: bare }
-  })
-}
-
 export class ClaudeSlashCommandCatalog {
   private entries: AgentSessionSlashCommand[] | undefined
   private hasSkillClassification = false
   private launchCwd: string | undefined
   private commandNames = new Set<string>()
   private descriptorNames = new Set<string>()
-  private details = new Map<string, CommandDetail>()
+  private details = new Map<string, ClaudeCommandDetail>()
+  private wireNames = new Map<string, string>()
+  private initWireNames = new Map<string, string>()
+  private mcpInitAliases = new Map<string, string>()
+  private mcpNames = new Set<string>()
   private hasDescriptors = false
 
   constructor(initMessage?: Record<string, unknown>, initialization?: unknown) {
@@ -188,6 +104,14 @@ export class ClaudeSlashCommandCatalog {
     )
   }
 
+  /** Wire spelling Claude Code expects for a normalized slash command (e.g. MCP prompts). */
+  wireCommand(name: string): string | undefined {
+    const wire = this.wireNames.get(name) ?? this.initWireNames.get(name)
+    return wire !== undefined && this.entries?.some((entry) => entry.name === name)
+      ? wire
+      : undefined
+  }
+
   /** Initialize can land after a streamed catalog; it respells those rows to descriptor names and
    *  attaches description, hint and builtin copy unless a newer descriptor list already did. */
   adoptInitialization(initialization: unknown): void {
@@ -196,14 +120,20 @@ export class ClaudeSlashCommandCatalog {
       return
     }
     this.applyDescriptors(commands)
-    this.entries = this.describe(descriptorSpelling(this.entries, this.descriptorNames))
+    this.entries = this.describe(
+      applyClaudeDescriptorSpelling(this.entries, this.descriptorNames, this.mcpInitAliases)
+    )
   }
 
   private applyDescriptors(commands: unknown): string[] {
-    const catalog = descriptorCatalog(commands)
+    const catalog = parseClaudeDescriptorCatalog(commands)
     this.hasDescriptors = true
     this.details = catalog.details
     this.descriptorNames = new Set(catalog.names)
+    this.wireNames = catalog.wireNames
+    this.mcpInitAliases = catalog.mcpInitAliases
+    this.mcpNames = catalog.mcpNames
+    this.initWireNames.clear()
     return catalog.names
   }
 
@@ -212,7 +142,14 @@ export class ClaudeSlashCommandCatalog {
     const reported = readClaudeSlashCommands(message)
     const cwd = typeof message.cwd === 'string' ? message.cwd : undefined
     this.launchCwd ??= cwd
-    const spelled = descriptorSpelling(reported, this.descriptorNames)
+    const initWireNames = new Map<string, string>()
+    const spelled = applyClaudeDescriptorSpelling(
+      reported,
+      this.descriptorNames,
+      this.mcpInitAliases,
+      initWireNames
+    )
+    this.initWireNames = initWireNames
     return cwd === undefined || cwd === this.launchCwd ? spelled : this.withLaunchKinds(spelled)
   }
 
@@ -230,7 +167,7 @@ export class ClaudeSlashCommandCatalog {
     const described: AgentSessionSlashCommand[] = []
     let bytes = 2
     for (const entry of entries) {
-      const { builtin, ...detail }: CommandDetail = this.details.get(entry.name) ?? {}
+      const { builtin, ...detail }: ClaudeCommandDetail = this.details.get(entry.name) ?? {}
       const row = {
         ...entry,
         ...detail,
@@ -238,7 +175,7 @@ export class ClaudeSlashCommandCatalog {
       }
       bytes += Buffer.byteLength(JSON.stringify(row), 'utf8') + 1
       if (described.length >= ALWAYS_KEPT_COMMANDS && bytes > MAX_COMMANDS_JSON_BYTES) {
-        logCatalogCut('bytes', described.length, entries.length)
+        logClaudeCatalogCut('bytes', described.length, entries.length)
         break
       }
       described.push(row)
@@ -262,7 +199,10 @@ export class ClaudeSlashCommandCatalog {
       next = this.describe(
         this.applyDescriptors(message.commands).map((name) =>
           this.hasSkillClassification
-            ? { name, kind: this.commandNames.has(name) ? 'command' : 'skill' }
+            ? {
+                name,
+                kind: this.commandNames.has(name) || this.mcpNames.has(name) ? 'command' : 'skill'
+              }
             : { name, kind: 'command', kindUnspecified: true }
         )
       )

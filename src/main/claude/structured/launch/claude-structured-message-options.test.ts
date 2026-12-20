@@ -345,6 +345,31 @@ describe('dispatchClaudeMessage session-resetting slash commands', () => {
     expect((await dispatchText(h, 'builtin-reset', '/reset')).state).toBe('rejected')
     expect(h.sent).toHaveLength(1)
   })
+
+  it('rewrites normalized MCP prompt commands to Claude wire spelling on dispatch', async () => {
+    const h = openHarness()
+    await h.startSession()
+
+    h.emit(10_010, {
+      type: 'system',
+      subtype: 'commands_changed',
+      commands: [
+        { name: 'help', builtin: true },
+        { name: 'hc:check (MCP)', description: 'Run health check' }
+      ]
+    })
+
+    expect((await dispatchText(h, 'mcp-bare', '/hc:check')).state).toBe('admitted')
+    expect((await dispatchText(h, 'mcp-args', '/hc:check prod')).state).toBe('admitted')
+    expect((await dispatchText(h, 'mcp-already-wire', '/hc:check (MCP) prod')).state).toBe(
+      'admitted'
+    )
+    expect(h.sent.map((frame) => frame.message)).toEqual([
+      { role: 'user', content: [{ type: 'text', text: '/hc:check (MCP)' }] },
+      { role: 'user', content: [{ type: 'text', text: '/hc:check (MCP) prod' }] },
+      { role: 'user', content: [{ type: 'text', text: '/hc:check (MCP) prod' }] }
+    ])
+  })
 })
 
 it('keeps the new Claude turn in front when a stale live batch arrives', async () => {
