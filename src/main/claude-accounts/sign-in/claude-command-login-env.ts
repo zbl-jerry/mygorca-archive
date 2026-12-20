@@ -16,6 +16,8 @@ import {
 } from '../../../shared/network/network-proxy'
 import { structuredAgentCommandPlan } from '../../../shared/agent-launch/startup/tui-agent-launch-command-override'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
+import { resolvePathEnvKey } from '../../pty/environment/windows-path-segment-merge'
+import { appendAgentFallbackDirsToChildPath } from '../../managed-agent-cli/managed-agent-cli-registry'
 import { isAgentSessionPreSpawnError } from '../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
 import { resolveStructuredAgentCommandAsync } from '../../native-chat/agent-launch/structured-agent-command-resolution'
 import {
@@ -130,6 +132,29 @@ export function formatClaudeCommandOverrideError(error: unknown): unknown {
   return error
 }
 
+function applyManagedFallbackPathToEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): void {
+  const pathKey = resolvePathEnvKey(env, platform)
+  const carrier: Record<string, string> =
+    typeof env[pathKey] === 'string' ? { [pathKey]: env[pathKey] } : {}
+  appendAgentFallbackDirsToChildPath(carrier, platform, { includeCodexAppFallback: false })
+  if (carrier[pathKey] !== undefined) {
+    env[pathKey] = carrier[pathKey]
+  }
+  if (carrier.ORCA_MANAGED_AGENT_PATH !== undefined) {
+    env.ORCA_MANAGED_AGENT_PATH = carrier.ORCA_MANAGED_AGENT_PATH
+  }
+}
+
+/** Returns PATH with Orca's managed agent fallback dirs appended last (matching terminal spawns). */
+export function pathWithManagedAgentFallbacks(
+  configuredPath: string | undefined,
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
+  const env: NodeJS.ProcessEnv = configuredPath !== undefined ? { PATH: configuredPath } : {}
+  applyManagedFallbackPathToEnv(env, platform)
+  return readEnvironmentVariable(env, 'PATH', platform) ?? configuredPath
+}
+
 export async function resolveClaudeCommandOverrideAsync(
   override: string,
   agentEnv: Readonly<Record<string, string>> | undefined,
@@ -143,6 +168,7 @@ export async function resolveClaudeCommandOverrideAsync(
   const normalizedEnv =
     platform === 'win32' ? overlayEnvironmentVariables({}, rawSafeEnv, platform) : rawSafeEnv
   const configuredPath = readEnvironmentVariable(normalizedEnv, 'PATH', platform)
+  const lookupPath = pathWithManagedAgentFallbacks(configuredPath, platform)
   // Fail closed: any non-empty Command override must resolve as a runnable program instead of silently running stock claude.
   const resolved = await waitForPromiseWithSignal(
     resolveStructuredAgentCommandAsync(
@@ -155,7 +181,7 @@ export async function resolveClaudeCommandOverrideAsync(
       },
       {
         platform,
-        ...(configuredPath !== undefined ? { pathEnv: configuredPath } : {}),
+        ...(lookupPath !== undefined ? { pathEnv: lookupPath } : {}),
         ...(signal ? { signal } : {})
       }
     ),
@@ -199,18 +225,17 @@ export function claudeHostLoginEnv(
     },
     process.platform
   )
-  return overlayEnvironmentVariables(base, overrides, process.platform)
+  const merged = overlayEnvironmentVariables(base, overrides, process.platform)
+  // Append Orca's managed agent folders last on PATH so wrappers like `hicc run claude` find managed Claude.
+  applyManagedFallbackPathToEnv(merged, process.platform)
+  return merged
 }
 
 export function wslClaudeCommand(
   linuxPath: string,
   args: string[],
   browser: string | undefined,
-  options?: {
-    agentCommandOverride?: string
-    networkProxySettings?: NetworkProxySettings
-    agentEnv?: Readonly<Record<string, string>>
-  }
+  options?: Pick<ClaudeCommandOptions, 'agentCommandOverride' | 'agentEnv'>
 ): string {
   const override = options?.agentCommandOverride?.trim() ?? ''
   let argv: string[] = ['claude', ...args]
@@ -229,18 +254,14 @@ export function wslClaudeCommand(
     const prefixArgs = claudeSubcommandPrefixArgs(plan.program, plan.prefixArgs, 'linux')
     argv = [plan.program, ...prefixArgs, ...args]
   }
+  // WSL keeps the guest's own proxy env (a Windows loopback proxy cannot be reached from NAT WSL2);
+  // forward only explicit agentDefaultEnv.claude proxy overrides and unset their shadowed aliases.
   const agentProxyEnv = extractExplicitProxyEnv(pickClaudeLoginAgentEnv(options?.agentEnv))
   const unsetArgs = overriddenGlobalProxyEnvKeys(agentProxyEnv, undefined, 'linux').flatMap(
     (key) => ['-u', key]
   )
-  const proxyEnv = {
-    ...configuredProxyEnvForScrubbedOverride(options?.networkProxySettings, [
-      Object.keys(agentProxyEnv).length > 0 ? agentProxyEnv : undefined
-    ]),
-    ...agentProxyEnv
-  }
   const envAssignments = [
-    ...Object.entries(proxyEnv).map(([key, value]) => `${key}=${quotePosixShell(value)}`),
+    ...Object.entries(agentProxyEnv).map(([key, value]) => `${key}=${quotePosixShell(value)}`),
     `CLAUDE_CONFIG_DIR=${quotePosixShell(linuxPath)}`,
     ...(browser ? [`BROWSER=${quotePosixShell(browser)}`] : [])
   ]
@@ -270,11 +291,7 @@ export function buildWslClaudeSpawnArgs(
   linuxPath: string,
   args: string[],
   browser: string | undefined,
-  options: {
-    agentCommandOverride?: string
-    networkProxySettings?: NetworkProxySettings
-    agentEnv?: Readonly<Record<string, string>>
-  }
+  options?: Pick<ClaudeCommandOptions, 'agentCommandOverride' | 'agentEnv'>
 ): string[] {
   return buildWslExecArgs(wslDistro, [
     '/bin/sh',

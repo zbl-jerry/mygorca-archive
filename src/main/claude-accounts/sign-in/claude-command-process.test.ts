@@ -25,6 +25,7 @@ vi.mock('../../providers/shell-launch/windows/windows-interactive-login-spawn', 
   })
 }))
 
+import { rememberManagedAgentRelease } from '../../managed-agent-cli/managed-agent-cli-registry'
 import { runClaudeCommandProcess } from './claude-command-process'
 
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
@@ -187,7 +188,7 @@ describe('runClaudeCommandProcess Windows interactive login', () => {
       ).rejects.toThrow('Claude sign-in was cancelled.')
       expect(spawnProcess).toHaveBeenCalledTimes(3)
 
-      // WSL sign-in honors runnable Linux overrides + proxy env and rejects Windows/shell-syntax overrides.
+      // WSL sign-in honors runnable Linux overrides + explicit agentEnv proxy, keeps Windows networkProxySettings out of WSL, and rejects Windows overrides.
       spawnProcess.mockImplementationOnce(() => {
         const nextChild = Object.assign(new EventEmitter(), {
           stdout: new EventEmitter(),
@@ -202,6 +203,7 @@ describe('runClaudeCommandProcess Windows interactive login', () => {
         { windowsPath: 'C:\\config', linuxPath: '/home/u/.claude-b', wslDistro: 'Ubuntu' },
         60_000,
         {
+          networkProxySettings: { httpProxyUrl: 'http://127.0.0.1:7890' },
           agentCommandOverride: 'hicc run claude --add-dir ~/shared',
           agentEnv: { HTTPS_PROXY: 'http://127.0.0.1:8787' }
         }
@@ -210,6 +212,28 @@ describe('runClaudeCommandProcess Windows interactive login', () => {
       const wslCommand = (wslCall?.args.join(' ') ?? '').replaceAll("'\\''", "'")
       expect(wslCommand).toContain("'hicc' 'run' 'claude' 'auth' 'login'")
       expect(wslCommand).toContain("HTTPS_PROXY='http://127.0.0.1:8787'")
+      expect(wslCommand).not.toContain('127.0.0.1:7890')
+
+      spawnProcess.mockImplementationOnce(() => {
+        const nextChild = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+          stderr: new EventEmitter(),
+          kill: vi.fn()
+        })
+        queueMicrotask(() => nextChild.emit('close', 0))
+        return nextChild
+      })
+      await runClaudeCommandProcess(
+        ['auth', 'login'],
+        { windowsPath: 'C:\\config', linuxPath: '/home/u/.claude-b', wslDistro: 'Ubuntu' },
+        60_000,
+        { networkProxySettings: { httpProxyUrl: 'http://127.0.0.1:7890' } }
+      )
+      const wslNoAgentEnvCommand = (
+        spawnProcess.mock.calls[4]?.[0]?.args.join(' ') ?? ''
+      ).replaceAll("'\\''", "'")
+      expect(wslNoAgentEnvCommand).not.toContain('127.0.0.1:7890')
+      expect(wslNoAgentEnvCommand).not.toContain('HTTPS_PROXY=')
       await expect(
         runClaudeCommandProcess(
           ['auth', 'login'],
@@ -218,6 +242,43 @@ describe('runClaudeCommandProcess Windows interactive login', () => {
           { agentCommandOverride: 'C:\\Tools\\hicc.exe run claude' }
         )
       ).rejects.toThrow(/Settings -> Agents -> Claude Code -> Command/)
+
+      // Managed Claude fallback dir lets `claude ...` overrides resolve and lets wrappers find managed Claude on PATH.
+      const managedDir = mkdtempSync(join(tmpdir(), 'orca-managed-claude-'))
+      const emptyPathDir = mkdtempSync(join(tmpdir(), 'orca-empty-path-'))
+      const managedClaude = join(managedDir, process.platform === 'win32' ? 'claude.exe' : 'claude')
+      writeFileSync(managedClaude, '#!/bin/sh\n', { mode: 0o755 })
+      rememberManagedAgentRelease('claude', managedDir)
+      try {
+        spawnProcess.mockImplementationOnce(() => {
+          const nextChild = Object.assign(new EventEmitter(), {
+            stdout: new EventEmitter(),
+            stderr: new EventEmitter(),
+            kill: vi.fn()
+          })
+          queueMicrotask(() => nextChild.emit('close', 0))
+          return nextChild
+        })
+        await runClaudeCommandProcess(
+          ['auth', 'status'],
+          { windowsPath: '/managed/claude-home', linuxPath: null, wslDistro: null },
+          60_000,
+          {
+            agentCommandOverride: 'claude --dangerously-skip-permissions',
+            agentEnv: { PATH: emptyPathDir }
+          }
+        )
+        const managedCall = spawnProcess.mock.calls[5]?.[0]
+        if (process.platform !== 'win32') {
+          expect(managedCall?.program).toBe(managedClaude)
+          expect(managedCall?.args).toEqual(['auth', 'status'])
+        }
+        expect(managedCall?.env.PATH ?? managedCall?.env.Path).toContain(managedDir)
+      } finally {
+        rememberManagedAgentRelease('claude', null)
+        rmSync(managedDir, { recursive: true, force: true })
+        rmSync(emptyPathDir, { recursive: true, force: true })
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

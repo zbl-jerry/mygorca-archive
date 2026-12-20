@@ -284,7 +284,6 @@ function resolveClaudeInvocation(
         options?.browser,
         {
           agentCommandOverride: options?.agentCommandOverride,
-          networkProxySettings: options?.networkProxySettings,
           agentEnv: options?.agentEnv
         }
       ),

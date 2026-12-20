@@ -1,11 +1,18 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  CLAUDE_INJECTED_CONFIG_DIR_ENV,
+  CLAUDE_PROFILE_POINTER_ENV
+} from '../../../../shared/agent-accounts/claude/claude-profile-routing'
 import { MCP_TOKEN_ENV } from '../../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { partialRuntimeStore } from '../../construction/test-context/runtime-store-partial-fixture'
 import { OrcaRuntimeService } from '../../orca-runtime'
+import { ClaudeAgentTeamsService } from '../agent-teams/claude-agent-teams-service'
+import type { AgentTeamsTerminalApi } from '../agent-teams/claude-agent-teams-types'
 import type * as ShimEnv from './claude-agent-teams-shim-env'
+import { terminalCreateTeamAllocation } from './terminal-create-team-allocation'
 
 vi.mock('./claude-agent-teams-shim-env', async (importOriginal) => ({
   ...(await importOriginal<typeof ShimEnv>()),
@@ -17,9 +24,16 @@ class InspectableRuntimeService extends OrcaRuntimeService {
   holdsAgentTeamsHandle(handle: string): boolean {
     return this.claudeAgentTeams.holdsHandle(handle)
   }
+
+  getTeamService(): ClaudeAgentTeamsService {
+    return this.claudeAgentTeams
+  }
 }
 
 describe('Claude Agent Teams leader auth', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
   it('tells the CLI to drop the inherited OAuth token for a saved account', async () => {
     const runtime = new OrcaRuntimeService(null, undefined, {
       prepareClaudeAuth: async () => ({
@@ -100,7 +114,9 @@ describe('Claude Agent Teams leader auth', () => {
       expect(teamsLaunch.env.HTTPS_PROXY).toBeUndefined()
       expect(teamsLaunch.envToDelete).toContain('HTTPS_PROXY')
 
-      // Without per-agent proxy settings, carry explicit terminal proxy state (e.g. custom NO_PROXY / HTTPS_PROXY) to teammates.
+      // Without per-agent proxy settings, carry explicit terminal proxy state and propagate terminal unsets
+      // (so teammates do not inherit Orca's process.env.HTTPS_PROXY when the leader unset it).
+      vi.stubEnv('HTTPS_PROXY', 'http://127.0.0.1:9999')
       const noAgentProxyStore = partialRuntimeStore({
         getSettings: () => ({
           httpProxyUrl: 'http://127.0.0.1:8080',
@@ -115,7 +131,11 @@ describe('Claude Agent Teams leader auth', () => {
       })
       expect(untouchedLaunch.env.HTTPS_PROXY).toBeUndefined()
       expect(untouchedLaunch.env.NO_PROXY).toBe('localhost,127.0.0.1')
-      expect(untouchedLaunch.envToDelete).toEqual(['no_proxy'])
+      expect(untouchedLaunch.envToDelete).toEqual(
+        expect.arrayContaining(['HTTPS_PROXY', 'https_proxy', 'no_proxy'])
+      )
+      expect(untouchedLaunch.envToDelete).not.toContain('NO_PROXY')
+      vi.unstubAllEnvs()
 
       // Agent Teams propagates merged agent env keys even when already present in the leader's terminal,
       // keeps MCP relay loopback bypasses when agent settings define NO_PROXY, strips Claude CLI option flags,
@@ -154,14 +174,154 @@ describe('Claude Agent Teams leader auth', () => {
       expect(relayLaunch.envToDelete).not.toContain('NO_PROXY')
       expect(relayLaunch.envToDelete).not.toContain('no_proxy')
 
-      const remoteLaunch = await relayRuntime.prepareClaudeAgentTeamsLeaderForHandle({
-        handle: 'term-remote',
+      // Paired/remote callers fail closed when host sets a Claude Command override (never silently fall back to stock claude).
+      await expect(
+        relayRuntime.prepareClaudeAgentTeamsLeaderForHandle({
+          handle: 'term-remote',
+          baseEnv: {},
+          prepareAuth: true,
+          includeHostLaunchSettings: false
+        })
+      ).rejects.toThrow(/Settings -> Agents -> Claude Code -> Command/)
+
+      // Without a Command override, paired/remote callers succeed while withholding host agentDefaultEnv secrets.
+      const secretOnlyRuntime = new OrcaRuntimeService(
+        partialRuntimeStore({
+          getSettings: () => ({
+            agentDefaultEnv: { 'claude-agent-teams': { ANTHROPIC_AUTH_TOKEN: 'team-secret' } }
+          })
+        })
+      )
+      const remoteLaunch = await secretOnlyRuntime.prepareClaudeAgentTeamsLeaderForHandle({
+        handle: 'term-remote-ok',
         baseEnv: {},
         prepareAuth: true,
         includeHostLaunchSettings: false
       })
       expect(remoteLaunch.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
       expect(remoteLaunch.command).toBeUndefined()
+
+      // Sleep -> switch account (Account B -> System default) -> wake: account-routing vars stay in team.baseEnv
+      // and never enter launch.env / saved launchConfig.agentEnv.
+      const sleepRuntime = new InspectableRuntimeService(null)
+      const savedRecipeEnv: Record<string, string> = { FOO: '1' }
+      const beforeSleep = await sleepRuntime.prepareClaudeAgentTeamsLeaderForHandle({
+        handle: 'term-sleep',
+        baseEnv: {
+          ...savedRecipeEnv,
+          CLAUDE_CONFIG_DIR: '/homes/account-b',
+          [CLAUDE_INJECTED_CONFIG_DIR_ENV]: '/homes/account-b',
+          [CLAUDE_PROFILE_POINTER_ENV]: 'profile:b'
+        }
+      })
+      expect(beforeSleep.env.CLAUDE_CONFIG_DIR).toBeUndefined()
+      expect(beforeSleep.env[CLAUDE_INJECTED_CONFIG_DIR_ENV]).toBeUndefined()
+      expect(beforeSleep.env[CLAUDE_PROFILE_POINTER_ENV]).toBeUndefined()
+      const captureSplit = (
+        handle: string
+      ): { splits: { env?: Record<string, string> }[]; api: AgentTeamsTerminalApi } => {
+        const splits: { env?: Record<string, string> }[] = []
+        const unexpected = (): never => {
+          throw new Error('unexpected terminal operation')
+        }
+        return {
+          splits,
+          api: {
+            allocateTerminalHandle: () => handle,
+            splitTerminal: async (_from, opts) => {
+              splits.push({ env: opts.env })
+              return { handle, tabId: 'tab', paneRuntimeId: 1, leafId: 'leaf' }
+            },
+            readTerminal: unexpected,
+            sendTerminal: unexpected,
+            focusTerminal: unexpected,
+            closeTerminal: unexpected,
+            showTerminal: unexpected
+          }
+        }
+      }
+      const beforeCapture = captureSplit('teammate-b')
+      await sleepRuntime.getTeamService().handleTmuxCompat(
+        {
+          teamId: beforeSleep.env.ORCA_AGENT_TEAMS_TEAM_ID!,
+          token: beforeSleep.env.ORCA_AGENT_TEAMS_TOKEN!,
+          envPane: '%1',
+          argv: ['split-window', '-h', '-P', '-F', '#{pane_id}']
+        },
+        beforeCapture.api
+      )
+      expect(beforeCapture.splits[0]?.env?.CLAUDE_CONFIG_DIR).toBe('/homes/account-b')
+      const persistedAfterSleep = { ...savedRecipeEnv, ...beforeSleep.env }
+      expect(persistedAfterSleep.CLAUDE_CONFIG_DIR).toBeUndefined()
+      // Verify teammate split after switching to System default gets no stale Account B config dir.
+      const wakeCapture = captureSplit('teammate-wake')
+      const afterWake = await sleepRuntime.prepareClaudeAgentTeamsLeaderForHandle({
+        handle: 'term-wake',
+        baseEnv: {
+          ...persistedAfterSleep,
+          [CLAUDE_PROFILE_POINTER_ENV]: 'system'
+        }
+      })
+      await sleepRuntime.getTeamService().handleTmuxCompat(
+        {
+          teamId: afterWake.env.ORCA_AGENT_TEAMS_TEAM_ID!,
+          token: afterWake.env.ORCA_AGENT_TEAMS_TOKEN!,
+          envPane: '%1',
+          argv: ['split-window', '-h', '-P', '-F', '#{pane_id}']
+        },
+        wakeCapture.api
+      )
+      expect(wakeCapture.splits[0]?.env?.CLAUDE_CONFIG_DIR).toBeUndefined()
+      expect(wakeCapture.splits[0]?.env?.[CLAUDE_PROFILE_POINTER_ENV]).toBe('system')
+
+      // Native team allocation scrubs conflicting launchConfig.agentEnv proxy aliases and keeps account vars out of plan.env.
+      vi.stubEnv('HOME', dir)
+      const allocPlatformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+      const allocService = new ClaudeAgentTeamsService()
+      const alloc = terminalCreateTeamAllocation(allocService)
+      try {
+        const allocated = await alloc.prepare(
+          {
+            launchConfig: {
+              agentArgs: '',
+              agentEnv: { https_proxy: 'http://127.0.0.1:9999', CUSTOM_FLAG: '1' }
+            },
+            command: 'claude',
+            claudeAgentTeamsMode: 'native-panes-shim',
+            baseEnv: { PATH: '/usr/bin', ORCA_AGENT_TEAMS_SHIM_BIN: '/usr/local/bin/orca' },
+            explicitEnv: {
+              HTTPS_PROXY: 'http://127.0.0.1:8787',
+              CLAUDE_CONFIG_DIR: '/homes/account-b',
+              [CLAUDE_INJECTED_CONFIG_DIR_ENV]: '/homes/account-b',
+              [CLAUDE_PROFILE_POINTER_ENV]: 'profile:b'
+            },
+            adoptedBeforeLaunch: null
+          },
+          'leader-alloc'
+        )
+        expect(allocated.plan?.env.ORCA_AGENT_TEAMS_TEAM_ID).toBeTruthy()
+        expect(allocated.plan?.env.HTTPS_PROXY).toBe('http://127.0.0.1:8787')
+        expect(allocated.plan?.env.https_proxy).toBeUndefined()
+        expect(allocated.plan?.env.CLAUDE_CONFIG_DIR).toBeUndefined()
+        expect(allocated.effectiveLaunchConfig?.agentEnv.CLAUDE_CONFIG_DIR).toBeUndefined()
+        expect(allocated.plan?.envToDelete).toContain('https_proxy')
+        const allocSplit = captureSplit('teammate-alloc')
+        await allocService.handleTmuxCompat(
+          {
+            teamId: allocated.plan!.env.ORCA_AGENT_TEAMS_TEAM_ID!,
+            token: allocated.plan!.env.ORCA_AGENT_TEAMS_TOKEN!,
+            envPane: '%1',
+            argv: ['split-window', '-h', '-P', '-F', '#{pane_id}']
+          },
+          allocSplit.api
+        )
+        expect(allocSplit.splits[0]?.env?.CLAUDE_CONFIG_DIR).toBe('/homes/account-b')
+        expect(allocSplit.splits[0]?.env?.HTTPS_PROXY).toBe('http://127.0.0.1:8787')
+        expect(allocSplit.splits[0]?.env?.https_proxy).toBeUndefined()
+      } finally {
+        alloc.release()
+        allocPlatformSpy.mockRestore()
+      }
 
       // Both shell-syntax and unrunnable Command overrides fail closed before registering the leader handle.
       for (const invalidOverride of [

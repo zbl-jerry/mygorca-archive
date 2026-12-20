@@ -65,6 +65,8 @@ export class ClaudeAgentTeamsService {
     shimBin: string | null
     /** Leader-resolved settings/auth env propagated to both the leader and spawned teammate panes. */
     extraEnv?: Record<string, string>
+    /** Teammate-only env stored in team.baseEnv without polluting the leader's launch.env or saved launchConfig.agentEnv. */
+    teamOnlyEnv?: Record<string, string>
     /** Inherited env keys teammates must drop (e.g. scrubbed global proxy aliases and OAuth token). */
     envToDelete?: string[]
   }): AgentTeamsLaunchEnv {
@@ -77,14 +79,17 @@ export class ClaudeAgentTeamsService {
       .filter(Boolean)
       .join(process.platform === 'win32' ? ';' : ':')
     const tmuxValue = `${CLAUDE_AGENT_TEAMS_TMUX_DIR}${teamId},0,1`
-    // Drop any PATH spelling from extraEnv because `pathValue` already incorporates `args.baseEnv[pathKey]`.
-    const extraEnv = args.extraEnv
-      ? Object.fromEntries(
-          Object.entries(args.extraEnv).filter(([key]) =>
-            process.platform === 'win32' ? key.toLowerCase() !== 'path' : key !== pathKey
+    const withoutPath = (record: Record<string, string> | undefined): Record<string, string> =>
+      record
+        ? Object.fromEntries(
+            Object.entries(record).filter(([key]) =>
+              process.platform === 'win32' ? key.toLowerCase() !== 'path' : key !== pathKey
+            )
           )
-        )
-      : undefined
+        : {}
+    // Drop any PATH spelling from extraEnv/teamOnlyEnv because `pathValue` already incorporates `args.baseEnv[pathKey]`.
+    const extraEnv = withoutPath(args.extraEnv)
+    const teamOnlyEnv = withoutPath(args.teamOnlyEnv)
     const env: Record<string, string> = {
       ...extraEnv,
       CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
@@ -109,6 +114,7 @@ export class ClaudeAgentTeamsService {
     }
     const relayEnv = teammateMcpRelayEnv(args.baseEnv)
     Object.assign(env, relayEnv)
+    const teamBaseEnv: Record<string, string> = { ...env, ...teamOnlyEnv, ...relayEnv }
     const relayKeys = new Set(Object.keys(relayEnv))
     const filteredEnvToDelete = args.envToDelete?.filter((key) => !relayKeys.has(key))
 
@@ -126,7 +132,7 @@ export class ClaudeAgentTeamsService {
         (process.platform === 'win32'
           ? args.baseEnv.ComSpec?.trim() || 'cmd.exe'
           : process.env.SHELL?.trim() || '/bin/sh'),
-      baseEnv: env,
+      baseEnv: teamBaseEnv,
       ...(filteredEnvToDelete && filteredEnvToDelete.length > 0
         ? { envToDelete: [...filteredEnvToDelete] }
         : {}),

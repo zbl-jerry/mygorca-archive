@@ -14,7 +14,8 @@ import { applyClaudeLaunchPreparation } from '../../../claude-accounts/runtime-a
 import type { ClaudeRuntimeAuthPreparation } from '../../../claude-accounts/runtime-auth/runtime-auth-types'
 import {
   claudeSubcommandPrefixArgs,
-  formatClaudeCommandOverrideError
+  formatClaudeCommandOverrideError,
+  pathWithManagedAgentFallbacks
 } from '../../../claude-accounts/sign-in/claude-command-login-env'
 import { withLoopbackNoProxy } from '../../../mcp-servers/session-mcp-tools'
 import { resolveStructuredAgentCommandAsync } from '../../../native-chat/agent-launch/structured-agent-command-resolution'
@@ -27,12 +28,39 @@ import {
 } from '../../agent-session/environment/structured-agent-launch-env'
 
 const ALL_PROXY_UPPER_KEYS = new Set(PROXY_ENVIRONMENT_KEYS.map((key) => key.toUpperCase()))
-const CLAUDE_ACCOUNT_PROPAGATED_KEYS = new Set([
+export const CLAUDE_ACCOUNT_PROPAGATED_UPPER_KEYS = new Set([
   'CLAUDE_CONFIG_DIR',
   CLAUDE_INJECTED_CONFIG_DIR_ENV,
   CLAUDE_USER_CONFIG_DIR_ENV,
   CLAUDE_PROFILE_POINTER_ENV
 ])
+
+/** Proxy keys absent from a full leader terminal snapshot so teammates do not inherit host/daemon proxies the leader unset. */
+function absentTerminalProxyEnvKeys(
+  terminalEnv: Readonly<Record<string, string | undefined>>,
+  inheritedEnv: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform
+): string[] {
+  const present = new Set(
+    Object.entries(terminalEnv)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key)
+  )
+  const keys = new Set<string>()
+  for (const key of PROXY_ENVIRONMENT_KEYS) {
+    if (!present.has(key)) {
+      keys.add(key)
+    }
+  }
+  if (platform === 'win32') {
+    for (const existing of Object.keys(inheritedEnv)) {
+      if (ALL_PROXY_UPPER_KEYS.has(existing.toUpperCase()) && !present.has(existing)) {
+        keys.add(existing)
+      }
+    }
+  }
+  return [...keys]
+}
 
 export type ClaudeAgentTeamsLaunchSettings = Partial<
   Pick<
@@ -73,7 +101,8 @@ export function extractExplicitClaudeAccountEnv(
   return Object.fromEntries(
     Object.entries(env).filter(
       (entry): entry is [string, string] =>
-        typeof entry[1] === 'string' && CLAUDE_ACCOUNT_PROPAGATED_KEYS.has(entry[0].toUpperCase())
+        typeof entry[1] === 'string' &&
+        CLAUDE_ACCOUNT_PROPAGATED_UPPER_KEYS.has(entry[0].toUpperCase())
     )
   )
 }
@@ -103,10 +132,11 @@ export async function prepareClaudeAgentTeamsSettingsAndCommand(args: {
     })
   )
   const override = args.settings.agentCmdOverrides?.claude?.trim() ?? ''
-  const lookupPath =
+  const configuredPath =
     readEnvironmentVariable(settingsEnv, 'PATH', platform) ??
     readEnvironmentVariable(mergedAgentEnv, 'PATH', platform) ??
     args.pathEnv
+  const lookupPath = pathWithManagedAgentFallbacks(configuredPath, platform)
   // Fail closed: any non-empty Command override must resolve as a runnable program instead of silently running stock claude.
   const commandOverride = override
     ? await resolveStructuredAgentCommandAsync('claude', args.settings, {
@@ -147,6 +177,8 @@ export async function prepareClaudeAgentTeamsLeaderLaunch(args: {
 }): Promise<{
   baseEnv: Record<string, string | undefined>
   extraEnv: Record<string, string>
+  /** Account-routing env propagated only into team.baseEnv (never saved into launchConfig.agentEnv). */
+  teamOnlyEnv: Record<string, string>
   envToDelete: string[]
   commandOverride: { command: string; prefixArgs: string[] } | null
 }> {
@@ -166,12 +198,21 @@ export async function prepareClaudeAgentTeamsLeaderLaunch(args: {
       ALL_PROXY_UPPER_KEYS.has(key.toUpperCase())
     )
   )
-  // When neither agent config sets a proxy, carry the leader's explicit terminal proxy to teammates.
+  // When neither agent config sets a proxy, carry the leader's explicit terminal proxy (and unsets) to teammates.
   const terminalProxyEnv = !hasAgentProxy ? extractExplicitProxyEnv(args.baseEnv) : {}
+  const unsetTerminalProxyKeys =
+    preparedSettings && !hasAgentProxy && args.baseEnv
+      ? absentTerminalProxyEnvKeys(args.baseEnv, process.env, platform)
+      : []
   const rawProxyDeletions =
     preparedSettings && hasAgentProxy
       ? preparedSettings.proxyEnvToDelete
-      : overriddenGlobalProxyEnvKeys(terminalProxyEnv, process.env, platform)
+      : [
+          ...new Set([
+            ...overriddenGlobalProxyEnvKeys(terminalProxyEnv, process.env, platform),
+            ...unsetTerminalProxyKeys
+          ])
+        ]
   for (const key of rawProxyDeletions) {
     delete rawBaseEnv[key]
   }
@@ -186,12 +227,17 @@ export async function prepareClaudeAgentTeamsLeaderLaunch(args: {
     hasRelay && touchedNoProxy
       ? { ...overlaidBase, ...withLoopbackNoProxy(readDefinedEnv(overlaidBase)) }
       : overlaidBase
-  const finalProxyDeletions = proxyDeletionsAbsentFrom(
-    preparedSettings && hasAgentProxy ? preparedSettings.mergedAgentEnv : terminalProxyEnv,
-    baseEnv,
-    process.env,
-    platform
-  )
+  const finalProxyDeletions = [
+    ...new Set([
+      ...proxyDeletionsAbsentFrom(
+        preparedSettings && hasAgentProxy ? preparedSettings.mergedAgentEnv : terminalProxyEnv,
+        baseEnv,
+        process.env,
+        platform
+      ),
+      ...unsetTerminalProxyKeys.filter((key) => !Object.hasOwn(baseEnv, key))
+    ])
+  ]
   const proxyEnvToDelete = hasRelay
     ? finalProxyDeletions.filter((key) => !isNoProxyKey(key, platform))
     : finalProxyDeletions
@@ -199,10 +245,7 @@ export async function prepareClaudeAgentTeamsLeaderLaunch(args: {
   const authEnvToDelete = auth ? applyClaudeLaunchPreparation(baseEnv, auth, platform) : []
   const envToDelete = [...new Set([...proxyEnvToDelete, ...authEnvToDelete])]
   // Propagate every merged agent setting the leader ended up with (even keys already in the leader tab).
-  const teammateEnv: Record<string, string> = {
-    ...terminalProxyEnv,
-    ...(preparedSettings ? {} : extractExplicitClaudeAccountEnv(args.baseEnv))
-  }
+  const teammateEnv: Record<string, string> = { ...terminalProxyEnv }
   for (const key of Object.keys(preparedSettings?.mergedAgentEnv ?? {})) {
     const resolvedValue = readEnvironmentVariable(baseEnv, key, platform)
     if (resolvedValue !== undefined) {
@@ -212,9 +255,12 @@ export async function prepareClaudeAgentTeamsLeaderLaunch(args: {
   for (const key of authEnvToDelete) {
     delete teammateEnv[key]
   }
+  // Keep refreshed native leader account-routing vars out of launch.env so saved launchConfig.agentEnv never captures them.
+  const teamOnlyEnv = preparedSettings ? {} : extractExplicitClaudeAccountEnv(args.baseEnv)
   return {
     baseEnv,
     extraEnv: { ...teammateEnv, ...(auth ? auth.envPatch : {}) },
+    teamOnlyEnv,
     envToDelete,
     commandOverride: preparedSettings?.commandOverride ?? null
   }

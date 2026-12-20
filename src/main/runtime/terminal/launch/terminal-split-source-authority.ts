@@ -206,13 +206,20 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
     command?: string
     prefixArgs?: string[]
   }> {
+    const hostSettings = args.prepareAuth ? this.store?.getSettings() : undefined
+    // Paired/remote callers never receive host agentDefaultEnv secrets, and fail closed if the host sets a Claude Command override.
+    if (
+      args.includeHostLaunchSettings === false &&
+      hostSettings?.agentCmdOverrides?.claude?.trim()
+    ) {
+      throw new Error(
+        'the claude Command setting cannot be resolved for a paired/remote agentTeams.prepareLaunch caller. Update Settings -> Agents -> Claude Code -> Command or run `orca claude-teams` locally on the host.'
+      )
+    }
     // Resolve command before registering the team so an unrunnable override never leaks a held handle.
     const prepared = await prepareClaudeAgentTeamsLeaderLaunch({
       baseEnv: args.baseEnv,
-      settings:
-        args.prepareAuth && args.includeHostLaunchSettings !== false
-          ? this.store?.getSettings()
-          : undefined,
+      settings: args.includeHostLaunchSettings !== false ? hostSettings : undefined,
       prepareAuth:
         args.prepareAuth && this.prepareClaudeAuth ? () => this.prepareClaudeAuth!() : undefined
     })
@@ -224,6 +231,9 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
       shimDir,
       shimBin,
       extraEnv: prepared.extraEnv,
+      ...(Object.keys(prepared.teamOnlyEnv).length > 0
+        ? { teamOnlyEnv: prepared.teamOnlyEnv }
+        : {}),
       envToDelete: prepared.envToDelete
     })
     return {
