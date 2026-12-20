@@ -4,7 +4,6 @@ import {
   geometryOf,
   isNearBottom,
   NATIVE_CHAT_FOLLOW_REARM_PX,
-  type ReaderGesture,
   type ScrollGeometry
 } from '../native-chat/viewport/scroll/native-chat-autoscroll'
 import { useNativeChatReaderScrollInput } from '../native-chat/viewport/scroll/native-chat-reader-scroll-input'
@@ -42,11 +41,6 @@ export function useBotTranscriptFollow({
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const pendingApplicationGeometryRef = useRef<ScrollGeometry | null>(null)
-  const readerAnchorSuspendedRef = useRef(false)
-  const onUserNavigationRef = useRef<(() => void) | null>(null)
-  const notifyUserNavigation = useCallback(() => {
-    onUserNavigationRef.current?.()
-  }, [])
   const [marks] = useState(createProgrammaticScrollMarks)
   const scrollTo = useCallback(
     (offset: number) => {
@@ -133,17 +127,12 @@ export function useBotTranscriptFollow({
     { markProgrammaticScroll: marks.mark },
     scroll
   )
-  const {
-    onScroll: recordAnchor,
-    resetAnchor: resetReaderAnchor,
-    shiftAnchor: shiftReaderAnchor
-  } = useBotTranscriptReaderAnchor({
+  const recordAnchor = useBotTranscriptReaderAnchor({
     scrollRef,
     contentRef,
     followingEnd: scroll.isFollowingEnd,
     scrollTo,
-    enabled: !disableReaderAnchor,
-    suspendedRef: readerAnchorSuspendedRef
+    enabled: !disableReaderAnchor
   })
   const followScroll = scroll.onScroll
   const onScroll = useCallback(
@@ -153,47 +142,13 @@ export function useBotTranscriptFollow({
     },
     [followScroll, recordAnchor]
   )
-  const {
-    forwardedGesture: scrollForwardedGesture,
-    scrollMessageToTop: baseScrollMessageToTop,
-    scrollToBottom: baseScrollToBottom
-  } = scroll
-  const onScrollGesture = useCallback(
-    (gesture: ReaderGesture) => {
-      scrollForwardedGesture(gesture)
-      notifyUserNavigation()
-    },
-    [notifyUserNavigation, scrollForwardedGesture]
-  )
   const reader = useNativeChatReaderScrollInput(scrollRef, {
     onReaderScroll: noop,
     onLeaveEnd: scroll.readerLeavesEnd,
-    onScrollGesture
+    onScrollGesture: scroll.forwardedGesture
   })
-  const { revealFindMatch: baseRevealFindMatch } = reader
-  const revealFindMatch = useCallback(
-    (...args: Parameters<typeof baseRevealFindMatch>) => {
-      const result = baseRevealFindMatch(...args)
-      notifyUserNavigation()
-      return result
-    },
-    [baseRevealFindMatch, notifyUserNavigation]
-  )
-  const jumpToLatest = useCallback(
-    (reason?: 'send') => {
-      baseScrollToBottom(reason)
-      notifyUserNavigation()
-    },
-    [baseScrollToBottom, notifyUserNavigation]
-  )
-  const scrollMessageToTop = useCallback(
-    (row: HTMLElement, edge?: 'start' | 'end', inset?: number) => {
-      baseScrollMessageToTop(row, edge, inset)
-      notifyUserNavigation()
-    },
-    [baseScrollMessageToTop, notifyUserNavigation]
-  )
   // Group transcripts render every loaded row, so a reply can jump directly to its original.
+  const { scrollMessageToTop } = scroll
   const revealMessage = useCallback(
     ({ messageId }: NativeChatRevealMessage, probe: boolean) => {
       const row = contentRef.current?.querySelector<HTMLElement>(
@@ -215,12 +170,12 @@ export function useBotTranscriptFollow({
   const transcriptRef = useMemo(
     () => ({
       current: {
-        revealFindMatch,
+        revealFindMatch: reader.revealFindMatch,
         messageCopyText: rows?.messageCopyText ?? noCopyText,
         messageReplyBot: rows?.messageReplyBot
       }
     }),
-    [revealFindMatch, rows]
+    [reader.revealFindMatch, rows]
   )
   return {
     scrollRef,
@@ -228,16 +183,12 @@ export function useBotTranscriptFollow({
     scrollerProps: { ...reader.scrollerProps, onScroll },
     toolRunScroll,
     showJump: scroll.showJump,
-    jumpToLatest,
+    jumpToLatest: scroll.scrollToBottom,
     readerAtEnd: scroll.readerAtEnd,
     isFollowingEnd: scroll.isFollowingEnd,
     leaveEnd: scroll.readerLeavesEnd,
     scrollToEnd,
     recordApplicationGeometry,
-    resetReaderAnchor,
-    shiftReaderAnchor,
-    readerAnchorSuspendedRef,
-    onUserNavigationRef,
     forwardedGesture: reader.forwardedGesture,
     transcriptRef,
     scrollMessageToTop,

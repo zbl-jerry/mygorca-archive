@@ -152,7 +152,8 @@ export function BotGroupChat({
       0
     ),
     isWorking: working,
-    isVisible
+    isVisible,
+    disableReaderAnchor: true
   })
   const roomLinkContext = roomContext?.fileLinkContext ?? null
   const linkContextFor = useBotGroupLinkContextFor(fileContexts, roomLinkContext)
@@ -305,17 +306,12 @@ export function BotGroupChat({
                         surface.find.isOpen && nativeChatFindQuery(surface.find.query).length > 0
                       }
                       scrollRef={follow.scrollRef}
-                      contentRef={follow.contentRef}
                       programmaticScrollMarks={follow.programmaticScrollMarks}
                       readerAtEnd={follow.readerAtEnd}
                       isFollowingEnd={follow.isFollowingEnd}
                       leaveEnd={follow.leaveEnd}
                       scrollToEnd={follow.scrollToEnd}
                       recordApplicationGeometry={follow.recordApplicationGeometry}
-                      resetReaderAnchor={follow.resetReaderAnchor}
-                      shiftReaderAnchor={follow.shiftReaderAnchor}
-                      readerAnchorSuspendedRef={follow.readerAnchorSuspendedRef}
-                      onUserNavigationRef={follow.onUserNavigationRef}
                       ownerRows={ownerRows}
                       roomContext={roomContext}
                       fileContexts={fileContexts}
