@@ -89,9 +89,11 @@ export function parseClaudeMcpInitName(name: string): { name: string; wireName: 
 
 export type ParsedClaudeDescriptorCatalog = {
   names: string[]
+  nonMcpNames: Set<string>
   details: Map<string, ClaudeCommandDetail>
   wireNames: Map<string, string>
   mcpInitAliases: Map<string, string>
+  mcpPromptAliases: Map<string, string>
   mcpNames: Set<string>
 }
 
@@ -103,9 +105,10 @@ export function parseClaudeDescriptorCatalog(value: unknown): ParsedClaudeDescri
   const nonMcpNames = new Set<string>()
   const wireNames = new Map<string, string>()
   const mcpInitAliases = new Map<string, string>()
+  const mcpPromptAliases = new Map<string, string>()
   const mcpNames = new Set<string>()
   if (!Array.isArray(value)) {
-    return { names, details, wireNames, mcpInitAliases, mcpNames }
+    return { names, nonMcpNames, details, wireNames, mcpInitAliases, mcpPromptAliases, mcpNames }
   }
   for (const entry of value) {
     if (seen.size >= MAX_CLAUDE_COMMANDS) {
@@ -126,16 +129,19 @@ export function parseClaudeDescriptorCatalog(value: unknown): ParsedClaudeDescri
       names.push(name)
     }
     if (mcp) {
-      unmarked.add(name)
-      if (!nonMcpNames.has(name)) {
-        wireNames.set(name, mcp.wireName)
-        mcpInitAliases.set(mcp.initName, name)
-        mcpNames.add(name)
+      if (nonMcpNames.has(name)) {
+        continue
       }
+      wireNames.set(name, mcp.wireName)
+      mcpInitAliases.set(mcp.initName, name)
+      mcpPromptAliases.set(name, mcp.initName)
+      mcpNames.add(name)
     } else {
       nonMcpNames.add(name)
       if (mcpNames.delete(name)) {
         wireNames.delete(name)
+        mcpPromptAliases.delete(name)
+        details.delete(name)
         for (const [initName, mapped] of mcpInitAliases) {
           if (mapped === name) {
             mcpInitAliases.delete(initName)
@@ -160,27 +166,30 @@ export function parseClaudeDescriptorCatalog(value: unknown): ParsedClaudeDescri
   }
   // A user skill named like a built-in arrives unmarked, so any unmarked namesake withholds the flag.
   for (const name of names) {
-    if (!unmarked.has(name)) {
+    if (!unmarked.has(name) && !mcpNames.has(name)) {
       details.set(name, { ...details.get(name), builtin: true })
     }
   }
-  return { names, details, wireNames, mcpInitAliases, mcpNames }
+  return { names, nonMcpNames, details, wireNames, mcpInitAliases, mcpPromptAliases, mcpNames }
 }
 
 // Stream init spells a claude.ai account skill `anthropic-skills:<name>` where descriptors list the
 // bare `<name>`, and MCP prompts `mcp__<server>__<prompt>` where descriptors list `<server>:<prompt> (MCP)`.
 export function applyClaudeDescriptorSpelling(
   entries: AgentSessionSlashCommand[],
-  descriptorNames: ReadonlySet<string>,
+  nonMcpDescriptorNames: ReadonlySet<string>,
   mcpInitAliases: ReadonlyMap<string, string>,
-  initWireNames?: Map<string, string>
+  initWireNames?: Map<string, string>,
+  nonMcpInitNames?: Set<string>
 ): AgentSessionSlashCommand[] {
   let reported: Set<string> | undefined
   const taken = () => (reported ??= new Set(entries.map(({ name }) => name)))
   return entries.map((entry) => {
-    if (entry.name.startsWith(ACCOUNT_SKILL_NAMESPACE) && !descriptorNames.has(entry.name)) {
+    if (entry.name.startsWith(ACCOUNT_SKILL_NAMESPACE) && !nonMcpDescriptorNames.has(entry.name)) {
       const bare = entry.name.slice(ACCOUNT_SKILL_NAMESPACE.length)
-      if (descriptorNames.has(bare) && !taken().has(bare)) {
+      if (nonMcpDescriptorNames.has(bare) && !taken().has(bare)) {
+        taken().add(bare)
+        nonMcpInitNames?.add(bare)
         return { ...entry, name: bare }
       }
     }
@@ -191,14 +200,28 @@ export function applyClaudeDescriptorSpelling(
     }
     if (entry.kind === 'command') {
       const fallback = parseClaudeMcpInitName(entry.name)
-      if (fallback && !taken().has(fallback.name)) {
+      if (fallback && !taken().has(fallback.name) && !nonMcpDescriptorNames.has(fallback.name)) {
         taken().add(fallback.name)
         initWireNames?.set(fallback.name, fallback.wireName)
         return { ...entry, name: fallback.name }
       }
     }
+    nonMcpInitNames?.add(entry.name)
     return entry
   })
+}
+
+function hasCommandPrefix(text: string, commandName: string): boolean {
+  const prefixed = `/${commandName}`
+  return (
+    text === prefixed || (text.startsWith(prefixed) && /^\s/u.test(text.slice(prefixed.length)))
+  )
+}
+
+/** True when `text` already starts with the descriptor-style `/<server>:<prompt> (MCP)` wire token. */
+export function hasClaudeMcpWireSuffix(text: string, token: string): boolean {
+  const suffixed = `${token}${CLAUDE_MCP_PROMPT_SUFFIX}`
+  return parseClaudeMcpDescriptorName(suffixed) !== null && hasCommandPrefix(text, suffixed)
 }
 
 /** Rewrites `/<server>:<prompt>` to Claude's wire spelling when dispatching a slash command. */
@@ -214,17 +237,13 @@ export function rewriteClaudeWireCommandText(
     return text
   }
   const [, token, rest] = match
+  // Preserve either valid MCP wire spelling regardless of which form the catalog currently stores.
+  if (hasClaudeMcpWireSuffix(text, token) || parseClaudeMcpInitName(token) !== null) {
+    return text
+  }
   const wireName = resolveWireName(token)
-  if (!wireName || wireName === token) {
+  if (!wireName || wireName === token || hasCommandPrefix(text, wireName)) {
     return text
   }
-  // Never double-apply when the user already typed the full wire spelling (e.g. `/hc:check (MCP)`).
-  const prefixed = `/${wireName}`
-  if (
-    text === prefixed ||
-    (text.startsWith(prefixed) && /^\s/u.test(text.slice(prefixed.length)))
-  ) {
-    return text
-  }
-  return `${prefixed}${rest}`
+  return `/${wireName}${rest}`
 }

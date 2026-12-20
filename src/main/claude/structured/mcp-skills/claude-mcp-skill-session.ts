@@ -13,6 +13,7 @@ import type { McpSkillsServer } from '../../../mcp-skills/mcp-skills-client'
 import * as L from '../../../mcp-skills/mcp-skills-listing'
 import { readClaudeOAuthCredentials } from '../../../rate-limits/providers/claude/claude-oauth-credentials'
 import { claudeVersionReaches } from '../../cli-capabilities/claude-hook-event-versions'
+import { hasClaudeMcpWireSuffix } from '../../command-catalog/claude-slash-command-descriptors'
 import { ClaudeDispatchContentError } from '../dispatch/claude-structured-dispatch-content'
 import { manageClaudeMcp } from '../lifecycle/claude-structured-mcp'
 import { claudeMcpToolIndex } from '../mcp-apps/claude-mcp-tool-index'
@@ -83,7 +84,8 @@ async function readClaudeInitMeta(session: ClaudeSession) {
 }
 
 export const claudeSessionCommands = (session: ClaudeSession | undefined) =>
-  session?.mcpSkills?.withRows(session.commands.commands) ?? session?.commands.commands
+  session?.mcpSkills?.withRows(session.commands.commands, session.commands.mcpPromptAliases) ??
+  session?.commands.commands
 
 export async function refreshClaudeMcpSkills(
   session: ClaudeSession | undefined,
@@ -172,10 +174,8 @@ export async function withClaudeMcpSkill(
 ): Promise<{ content: unknown[]; clientComposed: boolean }> {
   const pass = () => ({ content: [...content], clientComposed: false })
   const last = E.record(content.at(-1))
-  const inv =
-    last?.type === 'text' && typeof last.text === 'string'
-      ? S.claudeMcpSkillInvocation(last.text)
-      : null
+  const rawText = last?.type === 'text' && typeof last.text === 'string' ? last.text : null
+  const inv = rawText ? S.claudeMcpSkillInvocation(rawText) : null
   if (
     !inv ||
     !claudeVersionReaches(
@@ -185,11 +185,16 @@ export async function withClaudeMcpSkill(
   ) {
     return pass()
   }
-  const offerOf = () => session.mcpSkills?.offerFor(inv.name, session.commands.commands)
-  const formerOf = () => session.mcpSkills?.formerServerOf(inv.name, session.commands.commands)
+  const aliases = () => session.commands.mcpPromptAliases
+  if (rawText && aliases()?.has(inv.name) && hasClaudeMcpWireSuffix(rawText, inv.name)) {
+    return pass()
+  }
+  const offerOf = () => session.mcpSkills?.offerFor(inv.name, session.commands.commands, aliases())
+  const formerOf = () =>
+    session.mcpSkills?.formerServerOf(inv.name, session.commands.commands, aliases())
   if (
     session.connection?.mcp &&
-    !session.commands.commands?.some((c) => c.name === inv.name) &&
+    !(session.commands.commands?.some((c) => c.name === inv.name) && !aliases()?.has(inv.name)) &&
     !offerOf() &&
     !session.mcpSkills?.hasCheckedServer(inv.server)
   ) {

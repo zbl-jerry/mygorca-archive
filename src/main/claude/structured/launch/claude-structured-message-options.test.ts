@@ -370,6 +370,25 @@ describe('dispatchClaudeMessage session-resetting slash commands', () => {
       { role: 'user', content: [{ type: 'text', text: '/hc:check (MCP) prod' }] }
     ])
   })
+
+  it('preserves descriptor-style wire spelling even while the catalog holds an init fallback', async () => {
+    const h = openHarness()
+    await h.startSession()
+
+    h.emit(10_010, {
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['help', 'mcp__hc__check'],
+      skills: []
+    })
+
+    expect((await dispatchText(h, 'mcp-init-bare', '/hc:check prod')).state).toBe('admitted')
+    expect((await dispatchText(h, 'mcp-init-wire', '/hc:check (MCP) prod')).state).toBe('admitted')
+    expect(h.sent.map((frame) => frame.message)).toEqual([
+      { role: 'user', content: [{ type: 'text', text: '/mcp__hc__check prod' }] },
+      { role: 'user', content: [{ type: 'text', text: '/hc:check (MCP) prod' }] }
+    ])
+  })
 })
 
 it('keeps the new Claude turn in front when a stale live batch arrives', async () => {

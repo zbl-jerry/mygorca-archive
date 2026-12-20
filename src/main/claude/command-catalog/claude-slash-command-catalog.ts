@@ -67,11 +67,15 @@ export class ClaudeSlashCommandCatalog {
   private launchCwd: string | undefined
   private commandNames = new Set<string>()
   private descriptorNames = new Set<string>()
+  private nonMcpDescriptorNames = new Set<string>()
   private details = new Map<string, ClaudeCommandDetail>()
   private wireNames = new Map<string, string>()
   private initWireNames = new Map<string, string>()
   private mcpInitAliases = new Map<string, string>()
+  private descriptorMcpPromptAliases = new Map<string, string>()
   private mcpNames = new Set<string>()
+  private nonMcpInitNames = new Set<string>()
+  private cachedMcpPromptAliases: ReadonlyMap<string, string> | undefined
   private hasDescriptors = false
 
   constructor(initMessage?: Record<string, unknown>, initialization?: unknown) {
@@ -106,10 +110,33 @@ export class ClaudeSlashCommandCatalog {
 
   /** Wire spelling Claude Code expects for a normalized slash command (e.g. MCP prompts). */
   wireCommand(name: string): string | undefined {
+    if (this.nonMcpInitNames.has(name)) {
+      return undefined
+    }
     const wire = this.wireNames.get(name) ?? this.initWireNames.get(name)
     return wire !== undefined && this.entries?.some((entry) => entry.name === name)
       ? wire
       : undefined
+  }
+
+  /** Normalized CLI MCP prompt names mapped to their whitespace-free `mcp__<server>__<prompt>` wire alias. */
+  get mcpPromptAliases(): ReadonlyMap<string, string> {
+    if (this.cachedMcpPromptAliases) {
+      return this.cachedMcpPromptAliases
+    }
+    const aliases = new Map<string, string>()
+    for (const entry of this.entries ?? []) {
+      if (this.nonMcpInitNames.has(entry.name)) {
+        continue
+      }
+      const alias =
+        this.descriptorMcpPromptAliases.get(entry.name) ?? this.initWireNames.get(entry.name)
+      if (alias !== undefined) {
+        aliases.set(entry.name, alias)
+      }
+    }
+    this.cachedMcpPromptAliases = aliases
+    return aliases
   }
 
   /** Initialize can land after a streamed catalog; it respells those rows to descriptor names and
@@ -119,21 +146,34 @@ export class ClaudeSlashCommandCatalog {
     if (!commands || this.hasDescriptors || this.entries === undefined) {
       return
     }
-    this.applyDescriptors(commands)
+    this.applyDescriptors(commands, { preserveInitWireNames: true })
     this.entries = this.describe(
-      applyClaudeDescriptorSpelling(this.entries, this.descriptorNames, this.mcpInitAliases)
+      applyClaudeDescriptorSpelling(this.entries, this.nonMcpDescriptorNames, this.mcpInitAliases)
     )
+    this.cachedMcpPromptAliases = undefined
   }
 
-  private applyDescriptors(commands: unknown): string[] {
+  private applyDescriptors(commands: unknown, { preserveInitWireNames = false } = {}): string[] {
     const catalog = parseClaudeDescriptorCatalog(commands)
     this.hasDescriptors = true
     this.details = catalog.details
     this.descriptorNames = new Set(catalog.names)
+    this.nonMcpDescriptorNames = catalog.nonMcpNames
     this.wireNames = catalog.wireNames
     this.mcpInitAliases = catalog.mcpInitAliases
+    this.descriptorMcpPromptAliases = catalog.mcpPromptAliases
     this.mcpNames = catalog.mcpNames
-    this.initWireNames.clear()
+    if (preserveInitWireNames) {
+      for (const name of this.initWireNames.keys()) {
+        if (this.wireNames.has(name) || this.nonMcpInitNames.has(name)) {
+          this.initWireNames.delete(name)
+        }
+      }
+    } else {
+      this.initWireNames.clear()
+      this.nonMcpInitNames.clear()
+    }
+    this.cachedMcpPromptAliases = undefined
     return catalog.names
   }
 
@@ -143,13 +183,17 @@ export class ClaudeSlashCommandCatalog {
     const cwd = typeof message.cwd === 'string' ? message.cwd : undefined
     this.launchCwd ??= cwd
     const initWireNames = new Map<string, string>()
+    const nonMcpInitNames = new Set<string>()
     const spelled = applyClaudeDescriptorSpelling(
       reported,
-      this.descriptorNames,
+      this.nonMcpDescriptorNames,
       this.mcpInitAliases,
-      initWireNames
+      initWireNames,
+      nonMcpInitNames
     )
     this.initWireNames = initWireNames
+    this.nonMcpInitNames = nonMcpInitNames
+    this.cachedMcpPromptAliases = undefined
     return cwd === undefined || cwd === this.launchCwd ? spelled : this.withLaunchKinds(spelled)
   }
 
@@ -167,7 +211,10 @@ export class ClaudeSlashCommandCatalog {
     const described: AgentSessionSlashCommand[] = []
     let bytes = 2
     for (const entry of entries) {
-      const { builtin, ...detail }: ClaudeCommandDetail = this.details.get(entry.name) ?? {}
+      const { builtin, ...detail }: ClaudeCommandDetail =
+        this.nonMcpInitNames.has(entry.name) && this.mcpNames.has(entry.name)
+          ? {}
+          : (this.details.get(entry.name) ?? {})
       const row = {
         ...entry,
         ...detail,
@@ -225,6 +272,7 @@ export class ClaudeSlashCommandCatalog {
       return false
     }
     this.entries = next
+    this.cachedMcpPromptAliases = undefined
     return true
   }
 }

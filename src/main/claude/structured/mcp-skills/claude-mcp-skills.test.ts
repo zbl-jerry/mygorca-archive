@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import * as E from '../../../mcp-skills/mcp-skill-entries'
 import type { McpSkillsServer } from '../../../mcp-skills/mcp-skills-client'
 import type { McpSkillsListing } from '../../../mcp-skills/mcp-skills-listing'
+import { ClaudeSlashCommandCatalog } from '../../command-catalog/claude-slash-command-catalog'
 import type { ClaudeSession } from '../claude-structured-session-state'
 import { ClaudeDispatchContentError } from '../dispatch/claude-structured-dispatch-content'
 import * as S from './claude-mcp-skills'
@@ -258,5 +259,75 @@ describe('ClaudeMcpSkills policy, concurrency & namespacing', () => {
     await step('pending')
     await step('connected')
     expect((await invoke()).clientComposed).toBe(true)
+  })
+
+  it('keeps resource-backed MCP skills distinct from colliding CLI MCP prompts', async () => {
+    const skills = await refreshed([http(T)])
+    expect(skills.withRows(undefined)?.map((row) => row.name)).toEqual([`${T}:code-review`])
+    const catalog = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [
+        { name: `${T}:code-review (MCP)`, description: 'CLI prompt' },
+        { name: 'hc:only-prompt (MCP)', description: 'Uncontested prompt' }
+      ]
+    })
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub fields.
+    const chat = {
+      ...sessionOf(skills),
+      commands: catalog
+    } as unknown as ClaudeSession
+
+    const menu = M.claudeSessionCommands(chat)
+    expect(menu).toEqual([
+      {
+        name: `mcp__${T}__code-review`,
+        kind: 'command',
+        kindUnspecified: true,
+        description: 'CLI prompt'
+      },
+      {
+        name: 'hc:only-prompt',
+        kind: 'command',
+        kindUnspecified: true,
+        description: 'Uncontested prompt'
+      },
+      { name: `${T}:code-review`, kind: 'skill', description: 'D.', mcp: true }
+    ])
+
+    const md = async () => '---\nname: code-review\n---\nVerified skill body.\n'
+    const skillRun = await M.withClaudeMcpSkill(
+      chat,
+      [{ type: 'text', text: `/${T}:code-review focus` }],
+      undefined,
+      md
+    )
+    expect(skillRun.clientComposed).toBe(true)
+    expect(String(E.record(skillRun.content[0])?.text)).toContain('Verified skill body.')
+
+    // Explicit wire spellings still target the CLI MCP prompt rather than the skill.
+    const aliasRun = await M.withClaudeMcpSkill(
+      chat,
+      [{ type: 'text', text: `/mcp__${T}__code-review focus` }],
+      undefined,
+      md
+    )
+    expect(aliasRun.clientComposed).toBe(false)
+    const suffixedRun = await M.withClaudeMcpSkill(
+      chat,
+      [{ type: 'text', text: `/${T}:code-review (MCP) focus` }],
+      undefined,
+      md
+    )
+    expect(suffixedRun.clientComposed).toBe(false)
+
+    // If the skill stops being offered while the CLI prompt remains, a skill draft fails closed.
+    await refreshed([http(T, 'pending')], { skills })
+    expect(M.claudeSessionCommands(chat)?.map((row) => row.name)).toEqual([
+      `mcp__${T}__code-review`,
+      'hc:only-prompt',
+      `${T}:`
+    ])
+    await expect(
+      M.withClaudeMcpSkill(chat, [{ type: 'text', text: `/${T}:code-review focus` }], undefined, md)
+    ).rejects.toBeInstanceOf(ClaudeDispatchContentError)
   })
 })

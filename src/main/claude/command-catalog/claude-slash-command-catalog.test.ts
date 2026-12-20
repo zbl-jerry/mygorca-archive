@@ -158,22 +158,188 @@ describe('ClaudeSlashCommandCatalog MCP prompts', () => {
     })
     expect(catalog.wireCommand('hc:only-mcp')).toBeUndefined()
   })
+
+  it('keeps metadata from the winning non-MCP descriptor regardless of arrival order', () => {
+    const mcpFirst = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [
+        { name: 'hc:check (MCP)', description: 'MCP prompt', argumentHint: '<mcp-target>' },
+        { name: 'hc:check', description: 'Plugin skill' },
+        { name: 'hc:bare (MCP)', description: 'MCP bare', argumentHint: '<mcp-bare>' },
+        { name: 'hc:bare' }
+      ]
+    })
+
+    expect(mcpFirst.commands).toEqual([
+      { name: 'hc:check', kind: 'command', kindUnspecified: true, description: 'Plugin skill' },
+      { name: 'hc:bare', kind: 'command', kindUnspecified: true }
+    ])
+    expect(mcpFirst.wireCommand('hc:check')).toBeUndefined()
+    expect(mcpFirst.wireCommand('hc:bare')).toBeUndefined()
+
+    const plainFirst = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [
+        { name: 'hc:check', description: 'Plugin skill' },
+        { name: 'hc:check (MCP)', description: 'MCP prompt', argumentHint: '<mcp-target>' }
+      ]
+    })
+
+    expect(plainFirst.commands).toEqual([
+      { name: 'hc:check', kind: 'command', kindUnspecified: true, description: 'Plugin skill' }
+    ])
+    expect(plainFirst.wireCommand('hc:check')).toBeUndefined()
+  })
+
+  it('keeps account-skill names distinct from MCP-only descriptors and reserves renamed bare names', () => {
+    // Descriptors contain only the MCP prompt: account skill must not steal its bare name or wire mapping.
+    const mcpOnly = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [{ name: 'hc:check (MCP)', description: 'MCP prompt' }]
+    })
+    mcpOnly.observe({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['anthropic-skills:hc:check', 'mcp__hc__check'],
+      skills: ['anthropic-skills:hc:check']
+    })
+
+    expect(mcpOnly.commands).toEqual([
+      { name: 'anthropic-skills:hc:check', kind: 'skill' },
+      { name: 'hc:check', kind: 'command', description: 'MCP prompt' }
+    ])
+    expect(mcpOnly.wireCommand('anthropic-skills:hc:check')).toBeUndefined()
+    expect(mcpOnly.wireCommand('hc:check')).toBe('hc:check (MCP)')
+
+    // Descriptors list non-MCP `hc:check`: account skill reserves `hc:check` regardless of init order.
+    for (const slash_commands of [
+      ['anthropic-skills:hc:check', 'mcp__hc__check'],
+      ['mcp__hc__check', 'anthropic-skills:hc:check']
+    ]) {
+      const nonMcp = new ClaudeSlashCommandCatalog(undefined, {
+        commands: [{ name: 'hc:check', description: 'Account skill' }]
+      })
+      nonMcp.observe({
+        type: 'system',
+        subtype: 'init',
+        slash_commands,
+        skills: ['anthropic-skills:hc:check']
+      })
+
+      expect(nonMcp.commands?.filter((entry) => entry.name === 'hc:check')).toEqual([
+        { name: 'hc:check', kind: 'skill', description: 'Account skill' }
+      ])
+      expect(nonMcp.commands?.map((entry) => entry.name).sort()).toEqual([
+        'hc:check',
+        'mcp__hc__check'
+      ])
+      expect(nonMcp.wireCommand('hc:check')).toBeUndefined()
+      expect(nonMcp.wireCommand('mcp__hc__check')).toBeUndefined()
+    }
+  })
+
+  it('preserves fallback wire mappings across adoptInitialization for retained rows omitted from the snapshot', () => {
+    const catalog = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['help', 'mcp__hc__check', 'mcp__a__b__c'],
+      skills: []
+    })
+
+    catalog.adoptInitialization({
+      commands: [
+        { name: 'help', builtin: true },
+        { name: 'a__b:c (MCP)', description: 'Double underscore server' }
+      ]
+    })
+
+    expect(catalog.commands).toEqual([
+      { name: 'help', kind: 'command', builtin: true },
+      { name: 'hc:check', kind: 'command' },
+      { name: 'a__b:c', kind: 'command', description: 'Double underscore server' }
+    ])
+    expect(catalog.wireCommand('hc:check')).toBe('mcp__hc__check')
+    expect(catalog.mcpPromptAliases.get('hc:check')).toBe('mcp__hc__check')
+    expect(catalog.wireCommand('a__b:c')).toBe('a__b:c (MCP)')
+
+    // Authoritative commands_changed removing hc:check clears the retained fallback mapping.
+    catalog.observe({
+      type: 'system',
+      subtype: 'commands_changed',
+      commands: [{ name: 'help', builtin: true }]
+    })
+    expect(catalog.wireCommand('hc:check')).toBeUndefined()
+    expect(catalog.mcpPromptAliases.has('hc:check')).toBe(false)
+  })
+
+  it('does not let a stale MCP descriptor override a non-MCP skill while keeping init-classified MCP prompt skills', () => {
+    const staleForSkill = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [{ name: 'hc:check (MCP)', description: 'MCP prompt', argumentHint: '<target>' }]
+    })
+    staleForSkill.observe({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['hc:check'],
+      skills: ['hc:check']
+    })
+
+    expect(staleForSkill.commands).toEqual([{ name: 'hc:check', kind: 'skill' }])
+    expect(staleForSkill.wireCommand('hc:check')).toBeUndefined()
+    expect(staleForSkill.mcpPromptAliases.has('hc:check')).toBe(false)
+
+    // When init itself classifies the MCP prompt alias as a skill, keep its MCP wire mapping.
+    const initSkillMcp = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [{ name: 'hc:check (MCP)', description: 'MCP prompt', argumentHint: '<target>' }]
+    })
+    initSkillMcp.observe({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['mcp__hc__check'],
+      skills: ['mcp__hc__check']
+    })
+
+    expect(initSkillMcp.commands).toEqual([
+      { name: 'hc:check', kind: 'skill', description: 'MCP prompt', argumentHint: '<target>' }
+    ])
+    expect(initSkillMcp.wireCommand('hc:check')).toBe('hc:check (MCP)')
+    expect(initSkillMcp.mcpPromptAliases.get('hc:check')).toBe('mcp__hc__check')
+  })
 })
 
 describe('rewriteClaudeWireCommandText', () => {
-  const resolve = (name: string) => (name === 'hc:check' ? 'hc:check (MCP)' : undefined)
+  const resolveDescriptor = (name: string) => (name === 'hc:check' ? 'hc:check (MCP)' : undefined)
+  const resolveInitFallback = (name: string) => (name === 'hc:check' ? 'mcp__hc__check' : undefined)
 
-  it('rewrites normalized MCP prompt invocations while staying idempotent and ignoring non-leading text', () => {
-    expect(rewriteClaudeWireCommandText('/hc:check', resolve)).toBe('/hc:check (MCP)')
-    expect(rewriteClaudeWireCommandText('/hc:check prod', resolve)).toBe('/hc:check (MCP) prod')
-    expect(rewriteClaudeWireCommandText('/hc:check\nmore context', resolve)).toBe(
-      '/hc:check (MCP)\nmore context'
-    )
-    expect(rewriteClaudeWireCommandText('/hc:check (MCP)', resolve)).toBe('/hc:check (MCP)')
-    expect(rewriteClaudeWireCommandText('/hc:check (MCP) prod', resolve)).toBe(
+  it('rewrites normalized MCP prompt invocations while preserving both valid wire spellings', () => {
+    expect(rewriteClaudeWireCommandText('/hc:check', resolveDescriptor)).toBe('/hc:check (MCP)')
+    expect(rewriteClaudeWireCommandText('/hc:check prod', resolveDescriptor)).toBe(
       '/hc:check (MCP) prod'
     )
-    expect(rewriteClaudeWireCommandText(' /hc:check', resolve)).toBe(' /hc:check')
-    expect(rewriteClaudeWireCommandText('/help', resolve)).toBe('/help')
+    expect(rewriteClaudeWireCommandText('/hc:check\nmore context', resolveDescriptor)).toBe(
+      '/hc:check (MCP)\nmore context'
+    )
+    expect(rewriteClaudeWireCommandText('/hc:check (MCP)', resolveDescriptor)).toBe(
+      '/hc:check (MCP)'
+    )
+    expect(rewriteClaudeWireCommandText('/hc:check (MCP) prod', resolveDescriptor)).toBe(
+      '/hc:check (MCP) prod'
+    )
+    expect(rewriteClaudeWireCommandText('/mcp__hc__check prod', resolveDescriptor)).toBe(
+      '/mcp__hc__check prod'
+    )
+    expect(rewriteClaudeWireCommandText('/hc:check prod', resolveInitFallback)).toBe(
+      '/mcp__hc__check prod'
+    )
+    expect(rewriteClaudeWireCommandText('/hc:check (MCP)', resolveInitFallback)).toBe(
+      '/hc:check (MCP)'
+    )
+    expect(rewriteClaudeWireCommandText('/hc:check (MCP) prod', resolveInitFallback)).toBe(
+      '/hc:check (MCP) prod'
+    )
+    expect(rewriteClaudeWireCommandText('/hc:check (MCP)\nmore', resolveInitFallback)).toBe(
+      '/hc:check (MCP)\nmore'
+    )
+    expect(rewriteClaudeWireCommandText('/mcp__hc__check prod', resolveInitFallback)).toBe(
+      '/mcp__hc__check prod'
+    )
+    expect(rewriteClaudeWireCommandText(' /hc:check', resolveDescriptor)).toBe(' /hc:check')
+    expect(rewriteClaudeWireCommandText('/help', resolveDescriptor)).toBe('/help')
   })
 })
