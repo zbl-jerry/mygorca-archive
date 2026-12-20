@@ -824,3 +824,40 @@ it('walks GCP prediction denials and quota failures across saved order past 3 ho
   expect(pick('gemini', new Set(['a']))).toMatchObject({ candidate: { accountId: 'b' } })
   expect(pick('gemini', new Set(['a', 'b']))).toMatchObject({ candidate: { accountId: 'c' } })
 })
+
+it('only switches on quota cuts matching antigravityAutoSwitchStrategy while still rotating signed-out logins', async () => {
+  const h = await createAgyHarness()
+  const opusCut = await h.makeCut('chat-opus', 'a', 'claude-opus-5-5', RESET)
+  const geminiCut = await h.makeCut('chat-gemini', 'a', 'gemini-4-neon-high', RESET)
+  h.setStrategy('gemini')
+  expect(await h.runSwitch([opusCut])).toBeUndefined()
+  expect(h.vault().selectedAccountId).toBe('a')
+  expect((await h.runSwitch([geminiCut])) && h.vault().selectedAccountId).toBe('b')
+
+  const hSignedOutRoot = await mkdtemp(join(tmpdir(), 'orca-agy-strategy-signedout-'))
+  const h3pRoot = await mkdtemp(join(tmpdir(), 'orca-agy-strategy-3p-'))
+  try {
+    const hSignedOut = await createHarness(hSignedOutRoot)
+    const cut = await hSignedOut.makeCut('chat-opus-so', 'a', 'claude-opus-5-5', RESET)
+    hSignedOut.setStrategy('either')
+    expect((await hSignedOut.runSwitch([cut])) && hSignedOut.vault().selectedAccountId).toBe('b')
+    hSignedOut.setStrategy('gemini')
+    const onward = { accountId: 'b', signedOutAt: NOW + 1_000, cause: 'signed-out' as const }
+    const moved = await hSignedOut.runSwitch(
+      [{ ...cut, launchedAccountId: 'b', onward }],
+      NOW + 1_000
+    )
+    expect(moved && !('reasons' in moved) && hSignedOut.vault().selectedAccountId).toBe('c')
+
+    const h3p = await createHarness(h3pRoot)
+    h3p.setStrategy('3p')
+    const g = await h3p.makeCut('chat-g-3p', 'a', 'gemini-4-neon-high', RESET)
+    const o = await h3p.makeCut('chat-o-3p', 'a', 'claude-opus-5-5', RESET)
+    expect(await h3p.runSwitch([g])).toBeUndefined()
+    expect(h3p.vault().selectedAccountId).toBe('a')
+    expect((await h3p.runSwitch([o])) && h3p.vault().selectedAccountId).toBe('b')
+  } finally {
+    await rm(hSignedOutRoot, { recursive: true, force: true })
+    await rm(h3pRoot, { recursive: true, force: true })
+  }
+})

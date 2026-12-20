@@ -29,4 +29,24 @@ describe('host-owned settings schema and projection', () => {
     })
     expect(() => SettingsUpdate.parse({ experimentalSlackQuestionCards: 'yes' })).toThrow()
   })
+
+  it('declares antigravityAutoSwitchStrategy as host-owned with either default', () => {
+    expect(settingScope('antigravityAutoSwitchStrategy')).toBe('host')
+    expect(resolveHostOwnedSetting({}, 'antigravityAutoSwitchStrategy')).toBe('either')
+    expect(
+      resolveHostOwnedSetting(
+        { antigravityAutoSwitchStrategy: 'gemini' },
+        'antigravityAutoSwitchStrategy'
+      )
+    ).toBe('gemini')
+
+    const projectedDefault = projectHostOwnedSettings({})
+    expect(projectedDefault.antigravityAutoSwitchStrategy).toBe('either')
+    expect(projectedDefault.hostSettingWrites).toContain('antigravityAutoSwitchStrategy')
+
+    expect(SettingsUpdate.parse({ antigravityAutoSwitchStrategy: '3p' })).toEqual({
+      antigravityAutoSwitchStrategy: '3p'
+    })
+    expect(() => SettingsUpdate.parse({ antigravityAutoSwitchStrategy: 'opus' })).toThrow()
+  })
 })
