@@ -330,4 +330,123 @@ describe('ClaudeMcpSkills policy, concurrency & namespacing', () => {
       M.withClaudeMcpSkill(chat, [{ type: 'text', text: `/${T}:code-review focus` }], undefined, md)
     ).rejects.toBeInstanceOf(ClaudeDispatchContentError)
   })
+
+  it('keeps menu and dispatch ownership consistent when the wire alias is occupied', async () => {
+    const skills = await refreshed([http(T)])
+    const catalog = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [
+        { name: `${T}:code-review (MCP)`, description: 'CLI prompt' },
+        { name: `mcp__${T}__code-review`, description: 'Ordinary command' }
+      ]
+    })
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub fields.
+    const chat = {
+      ...sessionOf(skills),
+      commands: catalog
+    } as unknown as ClaudeSession
+
+    // Alias is occupied by the ordinary command, so both Claude rows stay as-is and the resource skill yields.
+    expect(M.claudeSessionCommands(chat)).toEqual([
+      {
+        name: `${T}:code-review`,
+        kind: 'command',
+        kindUnspecified: true,
+        description: 'CLI prompt'
+      },
+      {
+        name: `mcp__${T}__code-review`,
+        kind: 'command',
+        kindUnspecified: true,
+        description: 'Ordinary command'
+      }
+    ])
+    expect(
+      skills.offerFor(`${T}:code-review`, catalog.commands, catalog.mcpPromptAliases)
+    ).toBeUndefined()
+    expect(
+      skills.formerServerOf(`${T}:code-review`, catalog.commands, catalog.mcpPromptAliases)
+    ).toBeUndefined()
+
+    const md = async () => '---\nname: code-review\n---\nVerified skill body.\n'
+    const run = await M.withClaudeMcpSkill(
+      chat,
+      [{ type: 'text', text: `/${T}:code-review focus` }],
+      undefined,
+      md
+    )
+    expect(run.clientComposed).toBe(false)
+
+    // Even after the resource skill stops being offered, the CLI prompt row remains runnable.
+    await refreshed([http(T, 'pending')], { skills })
+    const afterPending = await M.withClaudeMcpSkill(
+      chat,
+      [{ type: 'text', text: `/${T}:code-review focus` }],
+      undefined,
+      md
+    )
+    expect(afterPending.clientComposed).toBe(false)
+  })
+
+  it('does not probe and hijack a bare CLI MCP prompt on send before a colliding skill is discovered', async () => {
+    const probed: string[] = []
+    const conn = connOf(async () => [stdio(T, 'dynamic', 'connected')])
+    const catalog = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [{ name: `${T}:code-review (MCP)`, description: 'CLI prompt' }]
+    })
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub fields.
+    const chat = {
+      ...sessionOf(undefined, '2.1.248', conn),
+      commands: catalog
+    } as unknown as ClaudeSession
+    const list = async (s: McpSkillsServer) => (probed.push(s.name), listOf(s))
+    const sync = (s = chat, o?: { probeStdioServer?: string }) =>
+      M.refreshClaudeMcpSkills(s, { ...o, list })
+    const md = async () => '---\nname: code-review\n---\nVerified skill body.\n'
+
+    // The menu shows the CLI prompt at the bare token, so sending it runs the CLI prompt instead of probing stdio.
+    expect(M.claudeSessionCommands(chat)?.map((row) => row.name)).toEqual([`${T}:code-review`])
+    const run = await M.withClaudeMcpSkill(
+      chat,
+      [{ type: 'text', text: `/${T}:code-review focus` }],
+      undefined,
+      md,
+      sync
+    )
+    expect(run.clientComposed).toBe(false)
+    expect(probed).toEqual([])
+  })
+
+  it('recomputes the merged menu when an MCP prompt becomes a plain descriptor with identical row fields', async () => {
+    const skills = await refreshed([http(T)])
+    const catalog = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [{ name: `${T}:code-review (MCP)`, description: 'Review code' }]
+    })
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub fields.
+    const chat = {
+      ...sessionOf(skills),
+      commands: catalog
+    } as unknown as ClaudeSession
+
+    expect(M.claudeSessionCommands(chat)?.map((row) => row.name)).toEqual([
+      `mcp__${T}__code-review`,
+      `${T}:code-review`
+    ])
+
+    expect(
+      catalog.observe({
+        type: 'system',
+        subtype: 'commands_changed',
+        commands: [{ name: `${T}:code-review`, description: 'Review code' }]
+      })
+    ).toBe(true)
+
+    expect(M.claudeSessionCommands(chat)).toEqual([
+      {
+        name: `${T}:code-review`,
+        kind: 'command',
+        kindUnspecified: true,
+        description: 'Review code'
+      }
+    ])
+  })
 })

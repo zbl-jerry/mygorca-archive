@@ -185,16 +185,20 @@ export async function withClaudeMcpSkill(
   ) {
     return pass()
   }
+  const base = () => session.commands.commands
   const aliases = () => session.commands.mcpPromptAliases
   if (rawText && aliases()?.has(inv.name) && hasClaudeMcpWireSuffix(rawText, inv.name)) {
     return pass()
   }
-  const offerOf = () => session.mcpSkills?.offerFor(inv.name, session.commands.commands, aliases())
-  const formerOf = () =>
-    session.mcpSkills?.formerServerOf(inv.name, session.commands.commands, aliases())
+  const claudeOwns = () =>
+    session.mcpSkills
+      ? session.mcpSkills.claudeOwns(inv.name, base(), aliases())
+      : base()?.some((c) => c.name === inv.name) === true
+  const offerOf = () => session.mcpSkills?.offerFor(inv.name, base(), aliases())
+  const formerOf = () => session.mcpSkills?.formerServerOf(inv.name, base(), aliases())
   if (
     session.connection?.mcp &&
-    !(session.commands.commands?.some((c) => c.name === inv.name) && !aliases()?.has(inv.name)) &&
+    !claudeOwns() &&
     !offerOf() &&
     !session.mcpSkills?.hasCheckedServer(inv.server)
   ) {

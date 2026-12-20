@@ -89,6 +89,28 @@ function disambiguatedSkillTokens(serverName: string, skills: readonly McpSkillE
   })
 }
 
+function relocatedMcpAliases(
+  base: Cmds,
+  aliases: Aliases,
+  shouldRelocate: (name: string) => boolean
+): Map<string, string> {
+  const relocated = new Map<string, string>()
+  if (!base?.length || !aliases?.size) {
+    return relocated
+  }
+  const taken = new Set(base.map((c) => c.name))
+  for (const row of base) {
+    const alias = aliases.get(row.name)
+    if (!alias || !shouldRelocate(row.name) || taken.has(alias)) {
+      continue
+    }
+    taken.delete(row.name)
+    taken.add(alias)
+    relocated.set(row.name, alias)
+  }
+  return relocated
+}
+
 export class ClaudeMcpSkills {
   private rows: readonly AgentSessionSlashCommand[] = []
   private offers = new Map<string, McpSkillOffer>()
@@ -108,31 +130,29 @@ export class ClaudeMcpSkills {
     this.checkedServers.delete(server)
   }
 
-  private claudeOwns = (name: string, base: Cmds, aliases?: Aliases) =>
-    base?.some((c) => c.name === name) === true && !aliases?.has(name)
+  private isSkillOwned = (name: string) => this.offers.has(name) || this.offeredServers.has(name)
+
+  private relocatedFor = (base: Cmds, aliases?: Aliases) =>
+    relocatedMcpAliases(base, aliases, this.isSkillOwned)
+
+  claudeOwns = (name: string, base: Cmds, aliases?: Aliases) =>
+    base?.some((c) => c.name === name) === true && !this.relocatedFor(base, aliases).has(name)
 
   withRows(base: AgentSessionSlashCommand[] | undefined, aliases?: Aliases) {
     const m = this.merged
     if (m && m[0] === base && m[1] === this.rows && m[2] === aliases) {
       return m[3]
     }
-    const taken = new Set(base?.map((c) => c.name))
-    let renamed = false
-    const next = aliases?.size
-      ? base?.map((row) => {
-          const alias = aliases.get(row.name)
-          const owned = this.offers.has(row.name) || this.offeredServers.has(row.name)
-          if (!alias || !owned || taken.has(alias)) {
-            return row
-          }
-          renamed = true
-          taken.delete(row.name)
-          taken.add(alias)
-          return { ...row, name: alias }
-        })
-      : undefined
+    const relocated = this.relocatedFor(base, aliases)
+    const kept =
+      relocated.size > 0
+        ? base?.map((row) => {
+            const alias = relocated.get(row.name)
+            return alias ? { ...row, name: alias } : row
+          })
+        : base
+    const taken = new Set(kept?.map((c) => c.name))
     const own = this.rows.filter((r) => !taken.has(r.name))
-    const kept = renamed ? next : base
     const result = own.length === 0 ? kept : [...(kept ?? []), ...own]
     this.merged = [base, this.rows, aliases, result]
     return result

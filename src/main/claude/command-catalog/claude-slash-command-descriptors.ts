@@ -194,11 +194,11 @@ export function applyClaudeDescriptorSpelling(
       }
     }
     const mapped = mcpInitAliases.get(entry.name)
-    if (mapped && !taken().has(mapped)) {
+    if (mapped && !nonMcpDescriptorNames.has(entry.name) && !taken().has(mapped)) {
       taken().add(mapped)
       return { ...entry, name: mapped }
     }
-    if (entry.kind === 'command') {
+    if (entry.kind === 'command' && !nonMcpDescriptorNames.has(entry.name)) {
       const fallback = parseClaudeMcpInitName(entry.name)
       if (fallback && !taken().has(fallback.name) && !nonMcpDescriptorNames.has(fallback.name)) {
         taken().add(fallback.name)

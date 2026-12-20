@@ -301,6 +301,102 @@ describe('ClaudeSlashCommandCatalog MCP prompts', () => {
     expect(initSkillMcp.wireCommand('hc:check')).toBe('hc:check (MCP)')
     expect(initSkillMcp.mcpPromptAliases.get('hc:check')).toBe('mcp__hc__check')
   })
+
+  it('removes fallback wire mappings superseded by non-MCP descriptors during adoptInitialization', () => {
+    const catalog = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['help', 'mcp__hc__check', 'mcp__hc__other'],
+      skills: []
+    })
+
+    expect(catalog.wireCommand('hc:check')).toBe('mcp__hc__check')
+    expect(catalog.wireCommand('hc:other')).toBe('mcp__hc__other')
+
+    catalog.adoptInitialization({
+      commands: [
+        { name: 'help', builtin: true },
+        { name: 'hc:check', description: 'Plain command' }
+      ]
+    })
+
+    expect(catalog.commands).toEqual([
+      { name: 'help', kind: 'command', builtin: true },
+      { name: 'hc:check', kind: 'command', description: 'Plain command' },
+      { name: 'hc:other', kind: 'command' }
+    ])
+    expect(catalog.wireCommand('hc:check')).toBeUndefined()
+    expect(catalog.mcpPromptAliases.has('hc:check')).toBe(false)
+    // Fallback mapping for retained rows omitted from the descriptor snapshot is preserved.
+    expect(catalog.wireCommand('hc:other')).toBe('mcp__hc__other')
+    expect(catalog.mcpPromptAliases.get('hc:other')).toBe('mcp__hc__other')
+  })
+
+  it('treats alias-only descriptor changes as catalog updates and keeps unchanged alias references stable', () => {
+    const catalog = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [{ name: 'hc:check (MCP)', description: 'Health check', argumentHint: '<target>' }]
+    })
+    const initialAliases = catalog.mcpPromptAliases
+    expect(initialAliases.get('hc:check')).toBe('mcp__hc__check')
+
+    // Repeating an identical descriptor snapshot is a no-op and preserves the alias Map reference.
+    expect(
+      catalog.observe({
+        type: 'system',
+        subtype: 'commands_changed',
+        commands: [
+          { name: 'hc:check (MCP)', description: 'Health check', argumentHint: '<target>' }
+        ]
+      })
+    ).toBe(false)
+    expect(catalog.mcpPromptAliases).toBe(initialAliases)
+
+    // Replacing the MCP descriptor with a plain descriptor having identical row fields must publish.
+    expect(
+      catalog.observe({
+        type: 'system',
+        subtype: 'commands_changed',
+        commands: [{ name: 'hc:check', description: 'Health check', argumentHint: '<target>' }]
+      })
+    ).toBe(true)
+    expect(catalog.wireCommand('hc:check')).toBeUndefined()
+    expect(catalog.mcpPromptAliases.has('hc:check')).toBe(false)
+
+    // Replacing the plain descriptor back with an identical-row MCP descriptor must also publish.
+    expect(
+      catalog.observe({
+        type: 'system',
+        subtype: 'commands_changed',
+        commands: [
+          { name: 'hc:check (MCP)', description: 'Health check', argumentHint: '<target>' }
+        ]
+      })
+    ).toBe(true)
+    expect(catalog.wireCommand('hc:check')).toBe('hc:check (MCP)')
+    expect(catalog.mcpPromptAliases.get('hc:check')).toBe('mcp__hc__check')
+  })
+
+  it('preserves an ordinary command literally named mcp__<server>__<prompt> during system/init', () => {
+    const catalog = new ClaudeSlashCommandCatalog(undefined, {
+      commands: [
+        { name: 'hc:check (MCP)', description: 'MCP prompt' },
+        { name: 'mcp__hc__check', description: 'Ordinary command' }
+      ]
+    })
+
+    catalog.observe({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['mcp__hc__check'],
+      skills: []
+    })
+
+    expect(catalog.commands).toEqual([
+      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
+    ])
+    expect(catalog.wireCommand('mcp__hc__check')).toBeUndefined()
+    expect(catalog.mcpPromptAliases.size).toBe(0)
+  })
 })
 
 describe('rewriteClaudeWireCommandText', () => {

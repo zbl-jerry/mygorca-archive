@@ -52,6 +52,18 @@ export function readClaudeSlashCommands(
   }))
 }
 
+function sameStringMap(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  if (a.size !== b.size) {
+    return false
+  }
+  for (const [key, value] of a) {
+    if (b.get(key) !== value) {
+      return false
+    }
+  }
+  return true
+}
+
 function initializationCommands(initialization: unknown): unknown[] | undefined {
   return initialization !== null &&
     typeof initialization === 'object' &&
@@ -119,13 +131,11 @@ export class ClaudeSlashCommandCatalog {
       : undefined
   }
 
-  /** Normalized CLI MCP prompt names mapped to their whitespace-free `mcp__<server>__<prompt>` wire alias. */
-  get mcpPromptAliases(): ReadonlyMap<string, string> {
-    if (this.cachedMcpPromptAliases) {
-      return this.cachedMcpPromptAliases
-    }
+  private computeMcpPromptAliases(
+    entries: readonly AgentSessionSlashCommand[] | undefined
+  ): Map<string, string> {
     const aliases = new Map<string, string>()
-    for (const entry of this.entries ?? []) {
+    for (const entry of entries ?? []) {
       if (this.nonMcpInitNames.has(entry.name)) {
         continue
       }
@@ -135,8 +145,12 @@ export class ClaudeSlashCommandCatalog {
         aliases.set(entry.name, alias)
       }
     }
-    this.cachedMcpPromptAliases = aliases
     return aliases
+  }
+
+  /** Normalized CLI MCP prompt names mapped to their whitespace-free `mcp__<server>__<prompt>` wire alias. */
+  get mcpPromptAliases(): ReadonlyMap<string, string> {
+    return (this.cachedMcpPromptAliases ??= this.computeMcpPromptAliases(this.entries))
   }
 
   /** Initialize can land after a streamed catalog; it respells those rows to descriptor names and
@@ -165,7 +179,11 @@ export class ClaudeSlashCommandCatalog {
     this.mcpNames = catalog.mcpNames
     if (preserveInitWireNames) {
       for (const name of this.initWireNames.keys()) {
-        if (this.wireNames.has(name) || this.nonMcpInitNames.has(name)) {
+        if (
+          this.wireNames.has(name) ||
+          this.nonMcpInitNames.has(name) ||
+          this.nonMcpDescriptorNames.has(name)
+        ) {
           this.initWireNames.delete(name)
         }
       }
@@ -231,18 +249,24 @@ export class ClaudeSlashCommandCatalog {
   }
 
   observe(message: Record<string, unknown>): boolean {
+    const isCatalogNames = carriesCommandCatalog(message)
+    const isDescriptorUpdate =
+      !isCatalogNames &&
+      message.type === 'system' &&
+      message.subtype === 'commands_changed' &&
+      Array.isArray(message.commands)
+    if (!isCatalogNames && !isDescriptorUpdate) {
+      return false
+    }
+    const previousAliases = this.mcpPromptAliases
     let next: AgentSessionSlashCommand[]
-    if (carriesCommandCatalog(message)) {
+    if (isCatalogNames) {
       this.hasSkillClassification = true
       next = this.describe(this.classify(message))
       this.commandNames = new Set(
         next.filter((entry) => entry.kind === 'command').map((entry) => entry.name)
       )
-    } else if (
-      message.type === 'system' &&
-      message.subtype === 'commands_changed' &&
-      Array.isArray(message.commands)
-    ) {
+    } else {
       next = this.describe(
         this.applyDescriptors(message.commands).map((name) =>
           this.hasSkillClassification
@@ -253,9 +277,8 @@ export class ClaudeSlashCommandCatalog {
             : { name, kind: 'command', kindUnspecified: true }
         )
       )
-    } else {
-      return false
     }
+    const nextAliases = this.computeMcpPromptAliases(next)
     if (
       this.entries !== undefined &&
       next.length === this.entries.length &&
@@ -267,12 +290,14 @@ export class ClaudeSlashCommandCatalog {
           entry.description === this.entries?.[index]?.description &&
           entry.argumentHint === this.entries?.[index]?.argumentHint &&
           entry.builtin === this.entries?.[index]?.builtin
-      )
+      ) &&
+      sameStringMap(previousAliases, nextAliases)
     ) {
+      this.cachedMcpPromptAliases = previousAliases
       return false
     }
     this.entries = next
-    this.cachedMcpPromptAliases = undefined
+    this.cachedMcpPromptAliases = nextAliases
     return true
   }
 }
