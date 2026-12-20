@@ -77,6 +77,7 @@ export type RuntimeClientSettings = Pick<
   | 'prAutoRefresh'
   | 'diffShowWhitespace'
   | 'newTabMenuLayout'
+  | 'installedAgentOrder'
   | 'floatingTerminalNewTabMenuLayout'
 > & {
   /** Present on hosts that accept paired edits to their artifact publishing setting. */
@@ -237,6 +238,7 @@ export type RuntimeClientSettingsUpdate = Pick<
   | 'nativeChatCiResultLines'
   | 'prAutoRefresh'
   | 'newTabMenuLayout'
+  | 'installedAgentOrder'
   | 'floatingTerminalNewTabMenuLayout'
 > & {
   workspaceCleanupPolicy?: WorkspaceCleanupRulesInput
