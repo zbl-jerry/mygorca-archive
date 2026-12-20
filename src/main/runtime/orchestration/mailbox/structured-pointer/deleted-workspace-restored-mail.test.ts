@@ -10,6 +10,7 @@ import {
 import type { JournalMailObservation } from '../../../../native-chat/agent-session-journal/journal-mail-observation'
 import { setStructuredAgentSessionHost } from '../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { resolveAgentSessionLaunchDirectory } from '../../../agent-session/launch/agent-session-launch-directory'
+import { WorkspaceSelectorGitNotFoundError } from '../../../workspaces/catalog/missing-git-selector-error'
 import { workspaceRecordGone } from '../../../workspaces/catalog/workspace-record-gone'
 import { OrchestrationDb } from '../../db/orchestration-db'
 import { currentRunCoordinatorOrcaSessionId } from '../../db/runs/run-coordinator-orca-session'
@@ -65,13 +66,25 @@ it('a removed workspace fails its chat start finally; an unreachable one fails a
     ).finally(() => setStructuredAgentSessionHost(null))
   }
   const removed = store([{ id: 'repo-1' }], {})
+  const live = store([{ id: 'repo-1' }], { [WORKTREE]: {} })
   const notFound = new Error('selector_not_found')
   await expect(launch(notFound, removed)).rejects.toMatchObject({
     reason: 'launchFolderMissing'
   })
+  const missingGit = new WorkspaceSelectorGitNotFoundError({
+    id: 'repo-1',
+    path: '/work',
+    displayName: 'repo-1'
+  })
+  // Saved catalog still proves a removed checkout is gone without Git; a live checkout keeps the missing-Git error.
+  await expect(launch(missingGit, removed)).rejects.toMatchObject({
+    reason: 'launchFolderMissing'
+  })
+  await expect(launch(missingGit, live)).rejects.toBe(missingGit)
   // A failed scan can miss a live twin-host checkout; that stays the retryable error it was.
   const twins = store([{ id: 'repo-1' }, { id: 'repo-1' }], {})
   await expect(launch(notFound, twins)).rejects.toBe(notFound)
+  await expect(launch(missingGit, twins)).rejects.toBe(missingGit)
   const offline = new Error('folder_workspace_path_unavailable:/remote/feature')
   await expect(launch(offline, removed)).rejects.toBe(offline)
   expect(
