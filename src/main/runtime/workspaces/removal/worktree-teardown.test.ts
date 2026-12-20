@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import type { IPtyProvider } from '../../../providers/pty/provider-contract'
 import { trackRunningNotebookKernel } from '../../../notebook/running-notebook-kernels'
 import { ABANDONED_SWEEP_GRACE_MS } from './forced-sweep-settlement'
-import { killAllProcessesForWorktree, type WorktreeTeardownDeps } from './worktree-teardown'
+import { WorkspaceSelectorGitNotFoundError } from '../catalog/missing-git-selector-error'
+import {
+  killAllProcessesForWorktree,
+  type WorktreeTeardownDeps,
+  type WorktreeTeardownRuntime
+} from './worktree-teardown'
 
 // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: these sweeps are switched off, so the provider is never called.
 const localProvider = {} as IPtyProvider
@@ -89,5 +94,25 @@ describe('killAllProcessesForWorktree notebook kernels', () => {
 
     expect(kernel.shutdown).not.toHaveBeenCalled()
     kernel.exit()
+  })
+
+  it('treats missing-Git selector diagnostics from runtime PTY sweeps as zero runtime PTYs', async () => {
+    const stopTerminalsForWorktree = vi.fn().mockRejectedValue(
+      new WorkspaceSelectorGitNotFoundError({
+        id: 'repo-1',
+        path: '/work/wt4',
+        displayName: 'DemoApp'
+      })
+    )
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: this test exercises only stopTerminalsForWorktree.
+    const runtime = { stopTerminalsForWorktree } as unknown as WorktreeTeardownRuntime
+
+    await expect(
+      killAllProcessesForWorktree('repo-1::/work/wt4', {
+        ...destructiveRemoval,
+        runtime
+      })
+    ).resolves.toMatchObject({ runtimeStopped: 0 })
+    expect(stopTerminalsForWorktree).toHaveBeenCalledTimes(1)
   })
 })
