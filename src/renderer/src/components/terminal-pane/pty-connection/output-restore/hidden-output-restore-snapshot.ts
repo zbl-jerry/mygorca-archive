@@ -31,6 +31,10 @@ import { recordTerminalFreezeBreadcrumb } from '../../render-health/diagnostics/
 
 import type { ConnectPanePtySession } from '../connect-pane-pty-session'
 
+const ESC = '\x1b'
+const CSI_ERASE_SEQUENCE = new RegExp(`${ESC}\\[[0-3]?[JK]`, 'gu')
+const ALT_SCREEN_ENTER_SEQUENCE = new RegExp(`${ESC}\\[\\?(?:1049|1047|47)h`, 'u')
+
 export function bindHiddenOutputRestoreSnapshot(session: ConnectPanePtySession): void {
   // Abandonment discards bytes the mirror already scanned; restore its Kitty flags into xterm after grounding.
   session.writeAbandonedRestoreGap = function (): void {
@@ -161,8 +165,18 @@ export function bindHiddenOutputRestoreSnapshot(session: ConnectPanePtySession):
           // Why: an imageless success is not proof the pane is empty; normal replay clears screen and scrollback.
           const snapshotCarriesNoImage = !restoredSnapshotPaintsPrintableContent(snapshot)
           if (snapshotCarriesNoImage) {
-            // An imageless result still follows a byte gap; ground its pen with the live profile because no repaint resets it.
-            session.writeReplayData(RESET_AFTER_BYTE_GAP)
+            // Restore buffer selection and mode negotiation from escape-only snapshots without erasing painted cells.
+            const rawModeRestore = snapshot.frameRestoreAnsi ?? snapshot.data
+            const modeRestoreAnsi = rawModeRestore.replace(CSI_ERASE_SEQUENCE, '')
+            const bufferSwitchAnsi =
+              snapshot.alternateScreen === true &&
+              !session.isPaneOnAlternateScreen() &&
+              !ALT_SCREEN_ENTER_SEQUENCE.test(modeRestoreAnsi)
+                ? '\x1b[?1049h'
+                : snapshot.alternateScreen === false && session.isPaneOnAlternateScreen()
+                  ? '\x1b[?1049l'
+                  : ''
+            session.writeReplayData(`${RESET_AFTER_BYTE_GAP}${bufferSwitchAnsi}${modeRestoreAnsi}`)
             session.requestRemoteProgramRedraw('restore-imageless')
           } else {
             for (const replayChunk of buildMainModelSnapshotReplayWrites(snapshot, {
