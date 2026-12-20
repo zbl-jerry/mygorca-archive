@@ -71,7 +71,9 @@ export async function startLocalWorker(args: LocalWorkerStartRequest): Promise<u
   })
   const { agent } = resolvedLaunch
   const creationTarget = createsWorktree
-    ? await creationTargetFor(coordinatorWorktreeId)
+    ? await refuseUnmatchedWorkerSelector(targetLabel, () =>
+        creationTargetFor(coordinatorWorktreeId)
+      )
     : undefined
   let resolvedWorktree: { id: string; repoId: string } | undefined =
     await refuseUnmatchedWorkerSelector(targetLabel, () =>
