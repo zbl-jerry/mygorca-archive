@@ -1,16 +1,24 @@
 import type { RuntimeSyncWindowGraph } from '../../../shared/remote-runtime/session-graph/runtime-session-contracts'
+import type { ExecutionHostId } from '../../../shared/execution-host/execution-host'
 import { DesktopSessionFocus } from './desktop-session-focus'
 import { OrcaRuntimeWithAttachWindow } from './session-graph-promotion'
 
 export abstract class OrcaRuntimeWithDesktopSessionFocus extends OrcaRuntimeWithAttachWindow {
   protected readonly desktopSessionFocus = new DesktopSessionFocus()
 
-  readActiveSessionId(worktreeId: string): string | null | undefined {
-    return this.desktopSessionFocus.read(worktreeId, this.isReadyFocusPublisher)
+  readActiveSessionId(
+    worktreeId: string,
+    workspaceHost?: ExecutionHostId
+  ): string | null | undefined {
+    return this.desktopSessionFocus.read(worktreeId, this.isReadyFocusPublisher, workspaceHost)
   }
 
-  readActiveSessionFolder(worktreeId: string): string | undefined {
-    return this.desktopSessionFocus.readFolder(worktreeId, this.isReadyFocusPublisher)
+  readActiveSessionFolder(worktreeId: string, workspaceHost?: ExecutionHostId): string | undefined {
+    return this.desktopSessionFocus.readFolder(
+      worktreeId,
+      this.isReadyFocusPublisher,
+      workspaceHost
+    )
   }
 
   /** The publishing window itself, not the authoritative one: authority can move to a pop-out. */
@@ -41,7 +49,8 @@ export abstract class OrcaRuntimeWithDesktopSessionFocus extends OrcaRuntimeWith
       windowId,
       generation,
       graph.activeSessionIdsByWorkspace,
-      graph.activeSessionFoldersByWorkspace
+      graph.activeSessionFoldersByWorkspace,
+      graph.activeSessionHostsByWorkspace
     )
     // A generation-less reinstall by main can make the kept selection readable again without publishing.
     if (!notified && !wasReadable && this.isFocusReadable()) {
