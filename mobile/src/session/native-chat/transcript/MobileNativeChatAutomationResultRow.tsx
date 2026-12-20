@@ -11,6 +11,7 @@ import { spacing, typography } from '../../../theme/mobile-theme'
 import { themedStyleSheet, useThemedStyles } from '../../../theme/themed-styles'
 import { scaledType } from './messages/mobile-native-chat-message-styles'
 import { MobileAutomationRowFrame } from './MobileAutomationRowFrame'
+import { mobileNativeChatFirstLine } from './kit/mobile-native-chat-first-line'
 
 /** An automation run's result in its bot's Chat, as its row; opens into the result. */
 export function MobileNativeChatAutomationResultRow({
@@ -28,27 +29,33 @@ export function MobileNativeChatAutomationResultRow({
   const finished = note.outcome === 'finished'
   const mark: AutomationRowMark = note.trigger === 'schedule' ? 'schedule' : 'event'
   const label = note.trigger === 'schedule' ? say('scheduled') : say('event')
-  const status = finished ? say('finished') : say('couldNotFinish')
+  const said = mobileNativeChatFirstLine(note.result)
+  // What it said leads once it finished; else how it stood.
+  // The badge says how it came out, so the line says what it did.
+  const preview = finished ? said || say('finished') : [label, say('couldNotFinish')].join(' · ')
   return (
     <MobileAutomationRowFrame
       testID="automation-result-row"
       mark={mark}
-      lead={label}
+      state={finished ? 'ran' : 'unfinished'}
       name={note.automationName}
-      status={status}
-      failed={!finished}
+      preview={preview}
       timestamp={note.at}
-      disclosureKey={`automation-result:${note.runId}`}
       fontScale={fontScale}
-    >
-      <MobileNativeChatMarkdown content={note.result} rangeSelectable {...prose} />
-      <Text style={[styles.caption, scaledType(typography.metaSize, fontScale, 4)]}>
-        {(note.readWith !== undefined ? COPY.read : cleared ? COPY.cleared : COPY.notRead).replace(
-          '{{name}}',
-          note.botName
-        )}
-      </Text>
-    </MobileAutomationRowFrame>
+      details={
+        <>
+          <MobileNativeChatMarkdown content={note.result} rangeSelectable {...prose} />
+          <Text style={[styles.caption, scaledType(typography.metaSize, fontScale, 4)]}>
+            {(note.readWith !== undefined
+              ? COPY.read
+              : cleared
+                ? COPY.cleared
+                : COPY.notRead
+            ).replace('{{name}}', note.botName)}
+          </Text>
+        </>
+      }
+    />
   )
 }
 
