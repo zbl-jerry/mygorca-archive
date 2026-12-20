@@ -9,6 +9,7 @@ import { createTestStore } from '../../../testing/app-store-test-fixture'
 import { buildLayoutFrameStorePatch } from '../../../workspace-layout/frames/workspace-layout-frame-store-patch'
 import type { LayoutFrameSlices } from '../../../workspace-layout/frames/workspace-layout-frame-slices'
 import { makeWorktree } from '../../worktrees/worktree.test-fixture'
+import { addTwoPanesBeside } from '../../tabs/three-pane-layout.test-fixture'
 
 const rpc = vi.hoisted(
   (): {
@@ -107,6 +108,7 @@ it('asks again to promote a dirty preview whose promotion was lost before anothe
     editorDrafts: { '/repo/a.ts': 'unsaved' },
     unifiedTabsByWorktree: { [WT]: [editorTab('tab-a', '/repo/a.ts')] }
   })
+  addTwoPanesBeside(store, WT, GROUP)
   await store.getState().openFile(open('/repo/b.ts'), { preview: true, targetGroupId: GROUP })
   expect(
     rpc.commands.map(({ type, tabId, dirtyTabIds }) => ({ type, tabId, dirtyTabIds }))

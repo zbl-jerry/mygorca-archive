@@ -40,3 +40,40 @@ export function seedThreePaneLayout(
   }))
   return { leftGroupId, rightGroupId, thirdGroupId }
 }
+
+/** Adds two empty panes to the right of a test's existing `groupId`, keeping its groups and tabs,
+ *  so an upstream single-group test stays clear of lone-pane placement. */
+export function addTwoPanesBeside(
+  store: { setState: (updater: (state: AppState) => Partial<AppState>) => void },
+  worktreeId: string,
+  groupId: string
+): void {
+  const rightGroupId = `${worktreeId}::right-pane`
+  const thirdGroupId = `${worktreeId}::third-pane`
+  store.setState((state) => ({
+    groupsByWorktree: {
+      ...state.groupsByWorktree,
+      [worktreeId]: [
+        ...(state.groupsByWorktree[worktreeId] ?? []),
+        makeTabGroup({ id: rightGroupId, worktreeId }),
+        makeTabGroup({ id: thirdGroupId, worktreeId })
+      ]
+    },
+    layoutByWorktree: {
+      ...state.layoutByWorktree,
+      [worktreeId]: {
+        type: 'split',
+        direction: 'horizontal',
+        ratio: 0.5,
+        first: { type: 'leaf', groupId },
+        second: {
+          type: 'split',
+          direction: 'horizontal',
+          ratio: 0.5,
+          first: { type: 'leaf', groupId: rightGroupId },
+          second: { type: 'leaf', groupId: thirdGroupId }
+        }
+      }
+    }
+  }))
+}
