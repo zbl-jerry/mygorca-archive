@@ -168,7 +168,7 @@ describe('Claude Agent Teams leader auth', () => {
       vi.unstubAllEnvs()
 
       // Agent Teams propagates merged agent env keys even when already present in the leader's terminal,
-      // keeps MCP relay loopback bypasses when agent settings define NO_PROXY, strips Claude CLI option flags,
+      // keeps MCP relay loopback bypasses when agent settings define NO_PROXY, preserves configured Claude TUI flags,
       // and withholds host launch settings when includeHostLaunchSettings is false (paired remote callers).
       const claudeBin = join(dir, process.platform === 'win32' ? 'claude.cmd' : 'claude')
       writeFileSync(claudeBin, '#!/bin/sh\n', { mode: 0o755 })
@@ -197,7 +197,7 @@ describe('Claude Agent Teams leader auth', () => {
         prepareAuth: true
       })
       expect(relayLaunch.command).toBe(claudeBin)
-      expect(relayLaunch.prefixArgs).toEqual([])
+      expect(relayLaunch.prefixArgs).toEqual(['--dangerously-skip-permissions'])
       expect(relayLaunch.env.ANTHROPIC_AUTH_TOKEN).toBe('team-secret')
       expect(relayLaunch.env.NO_PROXY).toBe('corp.local,127.0.0.1,localhost,::1')
       expect(relayLaunch.env.no_proxy).toBe('corp.local,127.0.0.1,localhost,::1')

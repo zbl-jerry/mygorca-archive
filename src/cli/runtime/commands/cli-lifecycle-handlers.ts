@@ -25,14 +25,14 @@ function envRecord(): Record<string, string> {
   )
 }
 
-function withTeammateModeAuto(args: string[]): string[] {
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]
-    if (arg === '--teammate-mode' || arg.startsWith('--teammate-mode=')) {
-      return args
-    }
-  }
-  return ['--teammate-mode', 'auto', ...args]
+function hasTeammateModeFlag(args: readonly string[]): boolean {
+  return args.some((arg) => arg === '--teammate-mode' || arg.startsWith('--teammate-mode='))
+}
+
+function withTeammateModeAuto(args: string[], prefixArgs: readonly string[] = []): string[] {
+  return hasTeammateModeFlag(prefixArgs) || hasTeammateModeFlag(args)
+    ? args
+    : ['--teammate-mode', 'auto', ...args]
 }
 
 async function runClaudeAgentTeams(
@@ -43,7 +43,7 @@ async function runClaudeAgentTeams(
   const command = launch?.command || 'claude'
   const prefixArgs = launch?.prefixArgs ?? []
   return await new Promise((resolve, reject) => {
-    const child = spawn(command, [...prefixArgs, ...withTeammateModeAuto(args)], {
+    const child = spawn(command, [...prefixArgs, ...withTeammateModeAuto(args, prefixArgs)], {
       stdio: 'inherit',
       env
     })

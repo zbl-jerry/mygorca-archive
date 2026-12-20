@@ -372,5 +372,33 @@ describe('agent-teams tmux concurrency and lifecycle invariants', () => {
     expect(relaySplit?.envToDelete).not.toContain('NO_PROXY')
     expect(relaySplit?.envToDelete).not.toContain('no_proxy')
     expect(relaySplit?.envToDelete).toContain('CLAUDE_CODE_OAUTH_TOKEN')
+
+    // A teammate spawn (TMUX_PANE !== leaderPane) must not overwrite team.baseEnv with a newly selected account.
+    relayService.shareLeadMcpRelayEnv(relaySplit!.env!, {
+      provenance: 'profile:c',
+      envPatch: { CLAUDE_CONFIG_DIR: '/homes/c' }
+    })
+    let secondSplit: { env?: Record<string, string>; envToDelete?: string[] } | undefined
+    const secondRes = await relayService.handleTmuxCompat(
+      {
+        ...relayTeam,
+        envPane: relayTeam.leaderPane,
+        argv: ['split-window', '-P', '--', 'claude']
+      },
+      {
+        allocateTerminalHandle: () => 'tm-2',
+        splitTerminal: async (_from, opts) => {
+          secondSplit = { env: opts.env, envToDelete: opts.envToDelete }
+          return { handle: 'tm-2', tabId: 'tab', paneRuntimeId: 2, leafId: 'leaf-2' }
+        },
+        readTerminal: unexpected,
+        sendTerminal: unexpected,
+        focusTerminal: unexpected,
+        closeTerminal: unexpected,
+        showTerminal: unexpected
+      }
+    )
+    expect(secondRes.exitCode).toBe(0)
+    expect(secondSplit?.env?.CLAUDE_CONFIG_DIR).toBe('/homes/b')
   })
 })

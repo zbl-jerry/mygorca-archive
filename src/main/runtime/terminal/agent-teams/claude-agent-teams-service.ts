@@ -155,7 +155,11 @@ export class ClaudeAgentTeamsService {
     claudeAuth?: Pick<ClaudeRuntimeAuthPreparation, 'envPatch' | 'provenance'> | null
   ): void {
     const team = this.teams.get(leadEnv.ORCA_AGENT_TEAMS_TEAM_ID ?? '')
-    if (team && team.token === leadEnv.ORCA_AGENT_TEAMS_TOKEN) {
+    if (
+      team &&
+      team.token === leadEnv.ORCA_AGENT_TEAMS_TOKEN &&
+      leadEnv.TMUX_PANE === team.leaderPane
+    ) {
       const relayEnv = teammateMcpRelayEnv(leadEnv)
       Object.assign(team.baseEnv, relayEnv)
       const addedKeys = new Set(Object.keys(relayEnv))

@@ -76,7 +76,7 @@ function isClaudeBinaryToken(token: string, platform: NodeJS.Platform): boolean 
   return base === 'claude'
 }
 
-/** Keep wrapper prefix tokens (e.g. `hicc run claude`) but drop Claude's own option flags so they never swallow `auth` or leak into Agent Teams. */
+/** Keep wrapper prefix tokens (e.g. `hicc run claude`) but drop Claude's own option flags so they never swallow `auth`. */
 export function claudeSubcommandPrefixArgs(
   program: string,
   prefixArgs: readonly string[],
