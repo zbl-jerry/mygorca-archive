@@ -13,6 +13,7 @@ import {
 import { botMembersFullError, planBotMemberAdds } from '../bots/bot-member-capacity'
 import { BotTakeOverSchema } from '../bots/bot-take-over'
 import { botLookAround, patchLookAround } from '../bots/bot-look-around'
+import { normalizeBotFallbackAgents } from '../bots/bot-fallback-agents'
 import { withBotOfferAnswer } from '../bots/bot-offer-answers'
 import { type BotCancelledWait, withBotCancelledWait } from '../bots/bot-cancelled-waits'
 import { withUnrecordedBotHomeAgents } from '../bots/bot-home-of'
@@ -168,7 +169,7 @@ export type BotUpdateParams = z.infer<typeof BotUpdate>
 /** What the host itself may change: an update, the Google toggle, which only google.bot.set sets,
  *  or the host MCP list, which only bots.tools.setHostMcpServers sets. */
 export type BotHostUpdates = Omit<BotUpdateParams['updates'], 'setupEdit'> &
-  Pick<Bot, 'google' | 'googleAccounts' | 'hostMcpServers'> &
+  Pick<Bot, 'google' | 'googleAccounts' | 'hostMcpServers' | 'lastFallback'> &
   Pick<
     Bot,
     | 'acceptedOffers'
@@ -231,6 +232,12 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
     ...rest
   } = updates
   const next: Bot = { ...bot, ...rest }
+  const fallbackAgents = normalizeBotFallbackAgents(next.agent, next.fallbackAgents)
+  if (fallbackAgents.length > 0) {
+    next.fallbackAgents = fallbackAgents
+  } else {
+    delete next.fallbackAgents
+  }
   if (projectId === null) {
     delete next.projectId
   } else if (projectId !== undefined) {
