@@ -38,7 +38,7 @@ export type TabBarNewTabMenuContentProps = {
   botGroup: BotGroup | null
 }
 
-type TabBarNewTabMenuBodyProps = {
+export type TabBarNewTabMenuBodyProps = {
   worktreeId: string
   resolvedGroupId: string
   terminalOnly: boolean
@@ -66,6 +66,8 @@ type TabBarNewTabMenuBodyProps = {
   onNewSimulatorTab: TabBarStaticCreateMenuActions['onNewSimulatorTab']
   onNewFileTab: TabBarStaticCreateMenuActions['onNewFileTab']
   onOpenFileTab: TabBarStaticCreateMenuActions['onOpenFileTab']
+  /** Sidebar `+`: activates the card's workspace first; false stops creation. */
+  onBeforeCreateTab?: () => boolean
   onOpenEntry: TabBarProps['onOpenEntry']
   bot: Bot | null
   sharedBot: TabBarNewTabMenuContentProps['sharedBot']
@@ -75,7 +77,7 @@ type TabBarNewTabMenuBodyProps = {
 const NO_HOST_SHELLS: readonly BuiltInWindowsTerminalShell[] = []
 
 // Mounted inside DropdownMenuContent so picker/row hooks run only while the menu is open.
-const TabBarNewTabMenuBody = React.memo(function TabBarNewTabMenuBody({
+export const TabBarNewTabMenuBody = React.memo(function TabBarNewTabMenuBody({
   worktreeId,
   resolvedGroupId,
   terminalOnly,
@@ -103,6 +105,7 @@ const TabBarNewTabMenuBody = React.memo(function TabBarNewTabMenuBody({
   onNewSimulatorTab,
   onNewFileTab,
   onOpenFileTab,
+  onBeforeCreateTab,
   onOpenEntry,
   bot,
   sharedBot,
@@ -132,6 +135,7 @@ const TabBarNewTabMenuBody = React.memo(function TabBarNewTabMenuBody({
     onNewSimulatorTab,
     onNewFileTab,
     onOpenFileTab,
+    onBeforeCreateTab,
     queueNewActiveTerminalFocusAfterNewTabMenuClose,
     queueTerminalTabFocusAfterNewTabMenuClose,
     queueFocusAfterNewTabMenuClose
@@ -151,6 +155,7 @@ const TabBarNewTabMenuBody = React.memo(function TabBarNewTabMenuBody({
   } = createMenu
   const staticCreateMenuActions: TabBarStaticCreateMenuActions = {
     newTabMenuSurface,
+    onBeforeCreateTab,
     onNewTerminalTab,
     onNewTerminalWithShell,
     onNewBrowserTab,
@@ -209,7 +214,7 @@ const TabBarNewTabMenuBody = React.memo(function TabBarNewTabMenuBody({
       ) : null}
       {botGroup && !terminalOnly ? (
         <>
-          <BotGroupNewThreadMenuItems group={botGroup} />
+          <BotGroupNewThreadMenuItems group={botGroup} onBeforeCreateTab={onBeforeCreateTab} />
           {showStaticCreateMenuItems ? <DropdownMenuSeparator /> : null}
         </>
       ) : null}
