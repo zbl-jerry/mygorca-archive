@@ -133,7 +133,6 @@ export function AgentDetectionCatalog({
         {sections.map(({ agents, installed }) => (
           <SettingsGroup
             key={installed ? 'installed' : 'available'}
-            wrapAction={installed && Boolean(order?.length)}
             className={agents.length === 0 ? 'hidden' : undefined}
             title={
               installed ? (
@@ -162,42 +161,30 @@ export function AgentDetectionCatalog({
             }
             action={
               installed ? (
-                <>
-                  {order?.length ? (
-                    <Button
-                      type="button"
-                      variant="ghost-muted"
-                      size="xs"
-                      onClick={() => saveOrder([])}
-                    >
-                      {t('tabBar.createRow.reset', 'Reset Order')}
-                    </Button>
-                  ) : null}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={onRefresh}
-                    disabled={isRefreshing}
-                    title={
-                      activeServerEnvironmentId
-                        ? t(
-                            'auto.components.settings.AgentsPane.25a41a9aad',
-                            'Re-detect agents installed on this server'
-                          )
-                        : t(
-                            'auto.components.settings.AgentsPane.13647f9f80',
-                            'Re-read your shell PATH and re-detect installed agents'
-                          )
-                    }
-                    className="h-7 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    <RefreshCw className={cn('size-3', isRefreshing && 'animate-spin')} />
-                    {isRefreshing
-                      ? t('auto.components.settings.AgentsPane.c9b33eb5c0', 'Refreshing…')
-                      : t('auto.components.settings.AgentsPane.0d9e293a02', 'Refresh')}
-                  </Button>
-                </>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={onRefresh}
+                  disabled={isRefreshing}
+                  title={
+                    activeServerEnvironmentId
+                      ? t(
+                          'auto.components.settings.AgentsPane.25a41a9aad',
+                          'Re-detect agents installed on this server'
+                        )
+                      : t(
+                          'auto.components.settings.AgentsPane.13647f9f80',
+                          'Re-read your shell PATH and re-detect installed agents'
+                        )
+                  }
+                  className="h-7 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <RefreshCw className={cn('size-3', isRefreshing && 'animate-spin')} />
+                  {isRefreshing
+                    ? t('auto.components.settings.AgentsPane.c9b33eb5c0', 'Refreshing…')
+                    : t('auto.components.settings.AgentsPane.0d9e293a02', 'Refresh')}
+                </Button>
               ) : undefined
             }
           >
