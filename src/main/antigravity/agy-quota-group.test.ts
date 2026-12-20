@@ -5,6 +5,7 @@ import { antigravityQuotaFailure } from '../acp/acp-dialects/antigravity-quota-n
 import {
   agyQuotaGroup,
   agyQuotaGroupMatchesAutoSwitchStrategy,
+  isAgyQuotaTrigger,
   readAgySwitchBackups
 } from './agy-quota-group'
 import type { StoredAntigravityAccount } from './native-account-store'
@@ -80,4 +81,11 @@ it('filters quota groups according to the configured auto-switch strategy', () =
   expect(agyQuotaGroupMatchesAutoSwitchStrategy('gemini', '3p')).toBe(false)
   expect(agyQuotaGroupMatchesAutoSwitchStrategy('3p', '3p')).toBe(true)
   expect(agyQuotaGroupMatchesAutoSwitchStrategy('all', '3p')).toBe(false)
+
+  expect(isAgyQuotaTrigger({ cut: {} })).toBe(true)
+  expect(isAgyQuotaTrigger({ cut: { switchOnly: true } })).toBe(false)
+  expect(isAgyQuotaTrigger({ cut: {}, onward: { cause: 'quota' } })).toBe(true)
+  expect(isAgyQuotaTrigger({ cut: {}, onward: { cause: 'prediction-denied' } })).toBe(false)
+  expect(isAgyQuotaTrigger({ cut: {}, onward: { cause: 'signed-out' } })).toBe(false)
+  expect(isAgyQuotaTrigger({ cut: {}, onward: {} })).toBe(false)
 })
