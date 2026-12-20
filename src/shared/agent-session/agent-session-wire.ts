@@ -309,7 +309,8 @@ export type AgentSessionStatusSummary = {
   updatedAt: number
   /** Date the lead status by its own lifecycle edge, never updatedAt (child rows change it). Missing/older-host dates leave readers tracking time themselves. */
   statusStartedAt?: number
-} & AgentSessionStatusPermissionFields
+} & AgentSessionStatusPermissionFields &
+  Pick<AgentSessionRecord, 'agentCopy'>
 
 /** `failedAt` dates the run, so a repeat failure with the same message still republishes. */
 export type AgentSessionNamingError = {
@@ -457,6 +458,4 @@ export type AgentSessionCommandsResult = {
   commandsPending?: boolean
 }
 
-export type AgentSessionContinuationContext =
-  | { status: 'current'; capturedText?: string; transcriptPath?: string; truncated?: boolean }
-  | { status: 'superseded' }
+export type { AgentSessionContinuationContext } from './conversation-context/agent-session-continuation'
