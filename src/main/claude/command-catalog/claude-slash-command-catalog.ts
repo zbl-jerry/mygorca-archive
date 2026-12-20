@@ -5,6 +5,7 @@ import {
   logClaudeCatalogCut,
   MAX_CLAUDE_COMMANDS,
   parseClaudeDescriptorCatalog,
+  reconcileClaudeAdoptedEntries,
   type ClaudeCommandDetail
 } from './claude-slash-command-descriptors'
 
@@ -154,37 +155,24 @@ export class ClaudeSlashCommandCatalog {
   }
 
   /** Initialize can land after a streamed catalog; it respells those rows to descriptor names,
-   *  adds descriptor-derived rows omitted by init, and attaches copy unless descriptors already ran. */
+   *  restores descriptor rows collapsed into a colliding init name, and attaches copy unless
+   *  descriptors already ran. */
   adoptInitialization(initialization: unknown): void {
     const commands = initializationCommands(initialization)
     if (!commands || this.hasDescriptors || this.entries === undefined) {
       return
     }
     const previousInitWireNames = new Map(this.initWireNames)
-    const descriptorNames = this.applyDescriptors(commands, { preserveInitWireNames: true })
-    const reconciled = this.entries.map((entry) => {
-      const rawInitName = previousInitWireNames.get(entry.name)
-      return rawInitName !== undefined &&
-        this.nonMcpDescriptorNames.has(rawInitName) &&
-        !this.descriptorNames.has(entry.name)
-        ? { ...entry, name: rawInitName }
-        : entry
-    })
-    const spelled = applyClaudeDescriptorSpelling(
-      reconciled,
-      this.nonMcpDescriptorNames,
-      this.mcpInitAliases
-    )
-    const present = new Set(spelled.map((entry) => entry.name))
-    const fallbackRawInitNames = new Set(previousInitWireNames.values())
-    const added = descriptorNames
-      .filter((name) => !present.has(name))
-      .map((name): AgentSessionSlashCommand =>
-        fallbackRawInitNames.has(name) || this.mcpNames.has(name)
-          ? { name, kind: 'command' }
-          : { name, kind: 'command', kindUnspecified: true }
+    this.applyDescriptors(commands, { preserveInitWireNames: true })
+    this.entries = this.describe(
+      reconcileClaudeAdoptedEntries(
+        this.entries,
+        previousInitWireNames,
+        this.nonMcpDescriptorNames,
+        this.mcpInitAliases,
+        this.mcpNames
       )
-    this.entries = this.describe([...spelled, ...added])
+    )
     this.commandNames = new Set(
       this.entries
         .filter((entry) => entry.kind === 'command' && !entry.kindUnspecified)
@@ -256,6 +244,10 @@ export class ClaudeSlashCommandCatalog {
     const described: AgentSessionSlashCommand[] = []
     let bytes = 2
     for (const entry of entries) {
+      if (described.length >= MAX_CLAUDE_COMMANDS) {
+        logClaudeCatalogCut('reconciled', described.length, entries.length)
+        break
+      }
       const { builtin, ...detail }: ClaudeCommandDetail =
         this.nonMcpInitNames.has(entry.name) && this.mcpNames.has(entry.name)
           ? {}

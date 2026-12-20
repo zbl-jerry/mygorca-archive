@@ -211,6 +211,46 @@ export function applyClaudeDescriptorSpelling(
   })
 }
 
+/** Reconciles streamed name-only entries against late initialize descriptors without resurrecting
+ *  omitted rows; only descriptor partners collapsed into a colliding init name are restored. */
+export function reconcileClaudeAdoptedEntries(
+  entries: AgentSessionSlashCommand[],
+  previousInitWireNames: ReadonlyMap<string, string>,
+  nonMcpDescriptorNames: ReadonlySet<string>,
+  mcpInitAliases: ReadonlyMap<string, string>,
+  mcpNames: ReadonlySet<string>
+): AgentSessionSlashCommand[] {
+  const reverted = entries.map((entry) => {
+    const rawInitName = previousInitWireNames.get(entry.name)
+    return rawInitName !== undefined &&
+      nonMcpDescriptorNames.has(rawInitName) &&
+      !mcpNames.has(entry.name)
+      ? { ...entry, name: rawInitName }
+      : entry
+  })
+  const spelled = applyClaudeDescriptorSpelling(reverted, nonMcpDescriptorNames, mcpInitAliases)
+  const present = new Set(spelled.map((entry) => entry.name))
+  const expanded: AgentSessionSlashCommand[] = []
+  for (const entry of spelled) {
+    expanded.push(entry)
+    const rawInitName = previousInitWireNames.get(entry.name)
+    if (
+      rawInitName !== undefined &&
+      nonMcpDescriptorNames.has(rawInitName) &&
+      !present.has(rawInitName)
+    ) {
+      present.add(rawInitName)
+      expanded.push({ name: rawInitName, kind: 'command' })
+    }
+    const mcpPartner = mcpInitAliases.get(entry.name)
+    if (mcpPartner !== undefined && !present.has(mcpPartner)) {
+      present.add(mcpPartner)
+      expanded.push({ name: mcpPartner, kind: 'command' })
+    }
+  }
+  return expanded
+}
+
 function hasCommandPrefix(text: string, commandName: string): boolean {
   const prefixed = `/${commandName}`
   return (

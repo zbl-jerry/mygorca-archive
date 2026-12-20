@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { ClaudeSlashCommandCatalog } from './claude-slash-command-catalog'
-import { rewriteClaudeWireCommandText } from './claude-slash-command-descriptors'
+import {
+  MAX_CLAUDE_COMMANDS,
+  rewriteClaudeWireCommandText
+} from './claude-slash-command-descriptors'
 import { buildNativeChatPickerItems } from '../../../shared/native-chat/input/composer/native-chat-picker-items'
 import { structuredSessionSlashCommands } from '../../../shared/agent-session/view/structured-agent-session-slash-menu'
 import { nativeChatSessionSkills } from '../../../shared/native-chat/input/commands/native-chat-skill-visibility'
@@ -481,6 +484,103 @@ describe('ClaudeSlashCommandCatalog MCP prompts', () => {
     ])
     expect(ambiguous.wireCommand('a__b:c')).toBe('a__b:c (MCP)')
     expect(ambiguous.wireCommand('mcp__a__b__c')).toBeUndefined()
+  })
+
+  it('does not re-add prompts or commands omitted by a newer name-only catalog on adoptInitialization', () => {
+    const catalog = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['help', 'mcp__hc__check'],
+      skills: []
+    })
+    expect(catalog.wireCommand('hc:check')).toBe('mcp__hc__check')
+
+    // A newer name-only commands_changed removes the MCP prompt before initialize is adopted.
+    expect(
+      catalog.observe({
+        type: 'system',
+        subtype: 'commands_changed',
+        slash_commands: ['help'],
+        skills: []
+      })
+    ).toBe(true)
+
+    catalog.adoptInitialization({
+      commands: [
+        { name: 'help', description: 'Show help', builtin: true },
+        { name: 'hc:check (MCP)', description: 'Removed MCP prompt' },
+        { name: 'removed-cmd', description: 'Removed ordinary command' }
+      ]
+    })
+
+    expect(catalog.commands).toEqual([
+      { name: 'help', kind: 'command', description: 'Show help', builtin: true }
+    ])
+    expect(catalog.wireCommand('hc:check')).toBeUndefined()
+    expect(catalog.mcpPromptAliases.size).toBe(0)
+
+    // Reverting a fallback-renamed ordinary command does not pull in an omitted plain namesake.
+    const plainNamesake = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['mcp__hc__check'],
+      skills: []
+    })
+    plainNamesake.adoptInitialization({
+      commands: [
+        { name: 'hc:check', description: 'Omitted plain command' },
+        { name: 'mcp__hc__check', description: 'Ordinary command' }
+      ]
+    })
+    expect(plainNamesake.commands).toEqual([
+      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
+    ])
+    expect(plainNamesake.wireCommand('hc:check')).toBeUndefined()
+    expect(plainNamesake.wireCommand('mcp__hc__check')).toBeUndefined()
+  })
+
+  it('enforces MAX_CLAUDE_COMMANDS after adoptInitialization reconciliation while keeping colliding pairs when capacity permits', () => {
+    const filler = (count: number) => Array.from({ length: count }, (_, i) => `c${i}`)
+
+    // 1,024 init rows with a collision at the start: stays capped at 1,024 and keeps both colliding rows.
+    const full = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: ['mcp__hc__check', ...filler(MAX_CLAUDE_COMMANDS - 1)],
+      skills: []
+    })
+    full.adoptInitialization({
+      commands: [
+        { name: 'hc:check (MCP)', description: 'MCP prompt' },
+        { name: 'mcp__hc__check', description: 'Ordinary command' }
+      ]
+    })
+    expect(full.commands).toHaveLength(MAX_CLAUDE_COMMANDS)
+    expect(full.commands?.slice(0, 2)).toEqual([
+      { name: 'hc:check', kind: 'command', description: 'MCP prompt' },
+      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
+    ])
+    expect(full.wireCommand('hc:check')).toBe('hc:check (MCP)')
+    expect(full.wireCommand('mcp__hc__check')).toBeUndefined()
+
+    // 1,023 init rows with a collision at the tail: expands to exactly 1,024 and keeps both rows.
+    const withRoom = new ClaudeSlashCommandCatalog({
+      type: 'system',
+      subtype: 'init',
+      slash_commands: [...filler(MAX_CLAUDE_COMMANDS - 2), 'mcp__hc__check'],
+      skills: []
+    })
+    withRoom.adoptInitialization({
+      commands: [
+        { name: 'hc:check (MCP)', description: 'MCP prompt' },
+        { name: 'mcp__hc__check', description: 'Ordinary command' }
+      ]
+    })
+    expect(withRoom.commands).toHaveLength(MAX_CLAUDE_COMMANDS)
+    expect(withRoom.commands?.slice(-2)).toEqual([
+      { name: 'hc:check', kind: 'command', description: 'MCP prompt' },
+      { name: 'mcp__hc__check', kind: 'command', description: 'Ordinary command' }
+    ])
   })
 })
 
