@@ -11,6 +11,7 @@ import type { BrowserFindTarget } from '../../../../../shared/browser/guest-life
 import type { BrowserPageTabShortcut } from '../../../../../shared/browser/guest-lifecycle/browser-page-command-target'
 import type { ResolveRenderer } from '../../browser-guest-renderer-target'
 import {
+  matchesGuestTabGroupMaximizeShortcut,
   matchesGuestTabShortcut,
   matchesGuestReboundWorktreeChord
 } from './browser-guest-tab-shortcut'
@@ -109,6 +110,7 @@ export function forwardGuestShortcutInput(
         keybindings,
         isMobileEmulatorEnabled?.() ?? true
       ) ||
+      matchesGuestTabGroupMaximizeShortcut(input, process.platform, keybindings) ||
       matchesGuestReboundWorktreeChord(input, process.platform, keybindings)
     ) {
       event.preventDefault()
@@ -210,11 +212,7 @@ export function forwardGuestShortcutInput(
     keybindingMatchesAction('sidebar.projects.toggleCollapse', input, process.platform, keybindings)
   ) {
     renderer.send('ui:toggleProjectsCollapse')
-  } else if (
-    !mayBeAltGraph &&
-    !textInputOwnsComposition(input) &&
-    keybindingMatchesAction('tabGroup.toggleMaximize', input, process.platform, keybindings)
-  ) {
+  } else if (matchesGuestTabGroupMaximizeShortcut(input, process.platform, keybindings)) {
     // The renderer owns tab-group layout; name the guest's workspace and browser tab so focus shifts target the invoked split.
     renderer.send('ui:toggleTabGroupMaximize', {
       worktreeId: resolveWorktreeId?.(browserTabId) ?? undefined,
