@@ -9,11 +9,7 @@ import {
   getSshTargetIdForExecutionHost,
   type ExecutionHostId
 } from '../../../shared/execution-host/execution-host'
-import {
-  runtimeRepoSelectorHostId,
-  runtimeRepoSelectorText,
-  type RuntimeRepoSelector
-} from './catalog/runtime-repo-selector'
+import * as repoSelector from './catalog/runtime-repo-selector'
 import type { Repo } from '../../../shared/repository/repo-types'
 import { isFolderRepo } from '../../../shared/repository/repo-kind'
 import type { RuntimeStore } from '../construction/runtime-store-contract'
@@ -22,25 +18,13 @@ import type { ScopedWorktreeReads } from './catalog/scoped-worktree-row-resoluti
 import { resolveWorktreeMetaOwner } from '../../persistence/host-qualified-worktree-meta'
 import { resolvedWorktreeForHost, resolvedWorktreeRow } from './catalog/resolved-worktree-row'
 import { resolveWorktreeHostRouting } from './catalog/worktree-launch-host-repo'
-import {
-  createRepoRowExecutionHostLookup,
-  type RepoRowExecutionHostLookup
-} from '../../../shared/execution-host/worktree-execution-host-resolution'
+import * as hostLookup from '../../../shared/execution-host/worktree-execution-host-resolution'
 import { RuntimeProjectLaunchContext } from './startup/runtime-project-launch-context'
 import { folderIdOfSelector } from '../../../shared/workspace/identity/workspace-scope'
 import { storedNameMatcher } from '../../../shared/text/typed-name-normalization'
 import { worktreeMetaIdentityKey } from '../../../shared/worktree/identity'
-import {
-  filterWorktreesByHost,
-  folderCandidate,
-  folderCatalogOf,
-  matchFolderWorkspaceRows,
-  resolveKeyedFolderWorkspace,
-  selectSingleWorktreeCandidate,
-  selectWorkspaceCandidate,
-  type WorkspaceSelectorCandidate,
-  type WorkspaceSelectorOptions
-} from './catalog/workspace-selector-candidates'
+import * as workspaceCandidates from './catalog/workspace-selector-candidates'
+import { selectWorktreeCandidateOrThrowMissingGit } from './catalog/workspace-selector-git-missing'
 export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchContext {
   protected abstract hasFreshResolvedWorktreeCache(
     ...args: Parameters<RuntimeWorkspaceCatalog['hasFreshResolvedWorktreeCache']>
@@ -79,12 +63,18 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
       const indexed = this.resolvedWorktrees.matchById(allWorktrees, worktreeId, requiredHostId)
       if (indexed !== null) {
         const candidates = indexed.length ? indexed : this.sshIdFallback(worktreeId, requiredHostId)
-        return selectSingleWorktreeCandidate(candidates)
+        return selectWorktreeCandidateOrThrowMissingGit(
+          this.store,
+          candidates,
+          selector,
+          requiredHostId,
+          explicitWorktreeId
+        )
       }
     }
     return this.matchWorktreeSelector(
       selector,
-      filterWorktreesByHost(allWorktrees, requiredHostId),
+      workspaceCandidates.filterWorktreesByHost(allWorktrees, requiredHostId),
       explicitWorktreeId,
       requiredHostId
     )
@@ -108,8 +98,12 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
     explicitWorktreeId = this.getValidatedExplicitWorktreeIdSelector(selector),
     requiredHostId?: ExecutionHostId
   ): ResolvedWorktree {
-    return selectSingleWorktreeCandidate(
-      this.matchWorktreeCandidates(selector, worktrees, explicitWorktreeId, requiredHostId)
+    return selectWorktreeCandidateOrThrowMissingGit(
+      this.store,
+      this.matchWorktreeCandidates(selector, worktrees, explicitWorktreeId, requiredHostId),
+      selector,
+      requiredHostId,
+      explicitWorktreeId
     )
   }
 
@@ -149,7 +143,7 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
       )
       if (candidates.length > 1) {
         const repos = this.store?.getRepos() ?? []
-        const lookup = createRepoRowExecutionHostLookup(repos)
+        const lookup = hostLookup.createRepoRowExecutionHostLookup(repos)
         const routes = candidates.map((worktree) =>
           resolveWorktreeHostRouting(repos, worktree, lookup)
         )
@@ -195,8 +189,8 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
   /** The one runtime matcher for worktrees and folder workspaces (see WorkspaceSelectorOptions). */
   protected async resolveWorkspaceCandidate(
     selector: string,
-    options: WorkspaceSelectorOptions = {}
-  ): Promise<WorkspaceSelectorCandidate> {
+    options: workspaceCandidates.WorkspaceSelectorOptions = {}
+  ): Promise<workspaceCandidates.WorkspaceSelectorCandidate> {
     const folderId = folderIdOfSelector(selector)
     const { requiredHostId } = options
     if (folderId === undefined && !options.matchFolders) {
@@ -205,21 +199,27 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
         worktree: await this.resolveGitWorktreeSelector(selector, requiredHostId)
       }
     }
-    const catalog = folderCatalogOf(this.store)
+    const catalog = workspaceCandidates.folderCatalogOf(this.store)
     if (folderId !== undefined && options.anyFolderHost) {
       const row = catalog.folderWorkspaces.find((folder) => folder.id === folderId)
-      return selectWorkspaceCandidate(selector, row ? [folderCandidate(catalog, row)] : [], catalog)
+      return workspaceCandidates.selectWorkspaceCandidate(
+        selector,
+        row ? [workspaceCandidates.folderCandidate(catalog, row)] : [],
+        catalog
+      )
     }
-    const keyed = resolveKeyedFolderWorkspace(catalog, selector, requiredHostId)
+    const keyed = workspaceCandidates.resolveKeyedFolderWorkspace(catalog, selector, requiredHostId)
     if (keyed) {
       return { kind: 'folder', folder: keyed, hostId: keyed.executionHostId ?? null }
     }
     const onHost = (hostId: string | null | undefined) =>
       requiredHostId === undefined || hostId === requiredHostId
     const folders = (
-      options.matchFolders ? matchFolderWorkspaceRows(selector, catalog.folderWorkspaces) : []
+      options.matchFolders
+        ? workspaceCandidates.matchFolderWorkspaceRows(selector, catalog.folderWorkspaces)
+        : []
     )
-      .map((folder) => folderCandidate(catalog, folder))
+      .map((folder) => workspaceCandidates.folderCandidate(catalog, folder))
       .filter((candidate) => onHost(candidate.hostId))
     if (folders.length === 0) {
       return {
@@ -233,7 +233,7 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
       undefined,
       requiredHostId
     )
-    const candidate = selectWorkspaceCandidate(
+    const candidate = workspaceCandidates.selectWorkspaceCandidate(
       selector,
       [...worktrees.map((worktree) => ({ kind: 'worktree' as const, worktree })), ...folders],
       catalog
@@ -267,12 +267,12 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
     )
   }
 
-  protected async resolveRepoSelector(selector: RuntimeRepoSelector): Promise<Repo> {
+  protected async resolveRepoSelector(selector: repoSelector.RuntimeRepoSelector): Promise<Repo> {
     if (!this.store) {
       throw new Error('repo_not_found')
     }
-    const matches = this.selectReposBySelector(runtimeRepoSelectorText(selector))
-    const hostId = runtimeRepoSelectorHostId(selector)
+    const matches = this.selectReposBySelector(repoSelector.runtimeRepoSelectorText(selector))
+    const hostId = repoSelector.runtimeRepoSelectorHostId(selector)
     const candidates = hostId
       ? matches.filter((repo) => getRepoExecutionHostId(repo) === hostId)
       : matches
@@ -295,14 +295,15 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
 
   protected buildResolvedWorktreeFromId(
     worktreeId: string,
-    knownRepos?: RepoRowExecutionHostLookup<Repo>
+    knownRepos?: hostLookup.RepoRowExecutionHostLookup<Repo>
   ): ResolvedWorktree | null {
     const parsed = splitWorktreeIdForFilesystem(worktreeId)
     if (!parsed?.repoId || !parsed.worktreePath) {
       return null
     }
     // After the parse: floating and folder ids have no repo, and their polls must not index every repo.
-    const repos = knownRepos ?? createRepoRowExecutionHostLookup(this.store?.getRepos() ?? [])
+    const repos =
+      knownRepos ?? hostLookup.createRepoRowExecutionHostLookup(this.store?.getRepos() ?? [])
     const owner = this.store && resolveWorktreeMetaOwner(this.store, worktreeId, repos)
     if (!owner) {
       return null

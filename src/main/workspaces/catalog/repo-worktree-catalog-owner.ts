@@ -4,43 +4,19 @@ import { getRepoExecutionHostId } from '../../../shared/execution-host/execution
 import { areWorktreePathsEqual } from '../../git/worktrees/catalog/worktree-path-comparison'
 import { onWorktreeScanGenerationBump } from '../../git/worktrees/catalog/worktree-scan-cache'
 import { preserveFolderUpgradeWorktreePath } from './folder-upgrade-worktree-path'
-import {
-  patchMatchingCatalogEntries,
-  type WorktreeCatalogObservation,
-  type WorktreeCatalogFlightPlan,
-  type WorktreeCatalogRequirement,
-  type WorktreeCatalogRead,
-  type WorktreeAdminProbeResult
-} from './repo-worktree-catalog-observation'
+import * as obs from './repo-worktree-catalog-observation'
 export { onWorktreeCatalogHeadsPatched } from './repo-worktree-catalog-observation'
-import {
-  getLocalWorktreeScanGeneration,
-  isLocalWorktreeScanGenerationCurrent,
-  onLocalWorktreeScanGenerationForgotten,
-  onWorktreeRouteInputsChanged
-} from './local-worktree-scan-generation'
+import * as gen from './local-worktree-scan-generation'
 import { isLiveWorktreeCatalogRoute } from './repo-worktree-catalog-route'
-import {
-  type WorktreeCatalogPublication,
-  acceptable,
-  createDelayedFlight,
-  isReusableFailure,
-  MAX_TRAILING_FLIGHT_COOLDOWN_MS,
-  publishCatalogObservation,
-  recertify,
-  releaseCatalogWitness,
-  runCatalogScanFlight,
-  trailingFlightCooldownMs,
-  verify
-} from './repo-worktree-catalog-verification'
+import * as v from './repo-worktree-catalog-verification'
 import { onWslDiscoveryChanged } from '../../wsl/discovery/wsl-discovery-change'
 
 type Flight = {
-  promise: Promise<WorktreeCatalogObservation | null>
+  promise: Promise<obs.WorktreeCatalogObservation | null>
   cancelDelay?: () => void
 }
 
-type Entry = WorktreeCatalogPublication & {
+type Entry = v.WorktreeCatalogPublication & {
   repoId: string
   hostId: string
   repoPath: string
@@ -54,10 +30,10 @@ const entries = new Map<string, Entry>()
 
 onWorktreeScanGenerationBump((repoPath) => invalidateWorktreeCatalogForRepoPath(repoPath))
 // Route-changing writes and WSL discovery answers retire obsolete owners even when no reader follows.
-onWorktreeRouteInputsChanged(() => retireObsoleteWorktreeCatalogs())
+gen.onWorktreeRouteInputsChanged(() => retireObsoleteWorktreeCatalogs())
 onWslDiscoveryChanged(() => retireObsoleteWorktreeCatalogs())
-onLocalWorktreeScanGenerationForgotten((repoId) => forgetWorktreeCatalogForRepo(repoId))
-const entryByObservation = new WeakMap<WorktreeCatalogObservation, Entry>()
+gen.onLocalWorktreeScanGenerationForgotten((repoId) => forgetWorktreeCatalogForRepo(repoId))
+const entryByObservation = new WeakMap<obs.WorktreeCatalogObservation, Entry>()
 
 /** Owner identity: repo, host and the project runtime that runs Git (distro, selected Git, repair state). */
 function entryKey(repoId: string, hostId: string, runtimeKey: string): string {
@@ -69,7 +45,7 @@ function retireEntry(key: string, entry: Entry): void {
   entry.retired = true
   entry.revision += 1
   entry.flight?.cancelDelay?.()
-  releaseCatalogWitness(entry.success)
+  v.releaseCatalogWitness(entry.success)
 }
 
 export function forgetWorktreeCatalogForRepo(repoId: string): void {
@@ -117,10 +93,10 @@ function resolveEntry(repo: Repo, runtimeKey: string): Entry {
   return entry
 }
 
-function isCurrent(entry: Entry, observation: WorktreeCatalogObservation): boolean {
+function isCurrent(entry: Entry, observation: obs.WorktreeCatalogObservation): boolean {
   return (
     observation.revision === entry.revision &&
-    isLocalWorktreeScanGenerationCurrent(entry.repoId, observation.generation) &&
+    gen.isLocalWorktreeScanGenerationCurrent(entry.repoId, observation.generation) &&
     isLive(entry)
   )
 }
@@ -128,9 +104,9 @@ function isCurrent(entry: Entry, observation: WorktreeCatalogObservation): boole
 function startFlight(
   entry: Entry,
   repo: Repo,
-  requirement: WorktreeCatalogRequirement,
-  plan: WorktreeCatalogFlightPlan,
-  pendingProbe: Promise<WorktreeAdminProbeResult> | null
+  requirement: obs.WorktreeCatalogRequirement,
+  plan: obs.WorktreeCatalogFlightPlan,
+  pendingProbe: Promise<obs.WorktreeAdminProbeResult> | null
 ): Flight {
   let flight!: Flight
   const clearFlight = (): void => {
@@ -139,46 +115,49 @@ function startFlight(
     }
   }
   const launch = (
-    probeOverride: Promise<WorktreeAdminProbeResult> | null
-  ): Promise<WorktreeCatalogObservation | null> => {
+    probeOverride: Promise<obs.WorktreeAdminProbeResult> | null
+  ): Promise<obs.WorktreeCatalogObservation | null> => {
     if (!isLive(entry)) {
       clearFlight()
       return Promise.resolve(null)
     }
     // Capture before Git can yield so a concurrent mutation is never stamped as observed.
     const startedAt = Date.now()
-    return runCatalogScanFlight({
-      requirement,
-      plan,
-      probe: probeOverride ?? requirement.verifier?.probe() ?? null,
-      witness: plan.captureWitness?.(),
-      startedAt,
-      generation: getLocalWorktreeScanGeneration(entry.repoId),
-      revision: entry.revision,
-      normalizeRows: (worktrees) => preserveFolderUpgradeWorktreePath(repo, worktrees),
-      onCompleted: (observation) => {
-        const current = isCurrent(entry, observation)
-        entry.nextFlightAt = current
-          ? 0
-          : observation.completedAt + trailingFlightCooldownMs(startedAt, observation.completedAt)
-        entryByObservation.set(observation, entry)
+    return v
+      .runCatalogScanFlight({
+        requirement,
+        plan,
+        probe: probeOverride ?? requirement.verifier?.probe() ?? null,
+        witness: plan.captureWitness?.(),
+        startedAt,
+        generation: gen.getLocalWorktreeScanGeneration(entry.repoId),
+        revision: entry.revision,
+        normalizeRows: (worktrees) => preserveFolderUpgradeWorktreePath(repo, worktrees),
+        onCompleted: (observation) => {
+          const current = isCurrent(entry, observation)
+          entry.nextFlightAt = current
+            ? 0
+            : observation.completedAt +
+              v.trailingFlightCooldownMs(startedAt, observation.completedAt)
+          entryByObservation.set(observation, entry)
+          clearFlight()
+          v.publishCatalogObservation(entry, observation, plan, isLive(entry), current)
+        }
+      })
+      .catch((error) => {
         clearFlight()
-        publishCatalogObservation(entry, observation, plan, isLive(entry), current)
-      }
-    }).catch((error) => {
-      clearFlight()
-      throw error
-    })
+        throw error
+      })
   }
 
   const delayMs = Math.min(
-    MAX_TRAILING_FLIGHT_COOLDOWN_MS,
+    v.MAX_TRAILING_FLIGHT_COOLDOWN_MS,
     Math.max(0, entry.nextFlightAt - Date.now())
   )
   if (delayMs === 0) {
     flight = { promise: launch(pendingProbe) }
   } else {
-    const delayed = createDelayedFlight(
+    const delayed = v.createDelayedFlight(
       delayMs,
       () => {
         flight.cancelDelay = undefined
@@ -205,9 +184,9 @@ function startFlight(
 export async function readWorktreeCatalog(
   repo: Repo,
   runtimeKey: string,
-  requirement: WorktreeCatalogRequirement,
-  plan: WorktreeCatalogFlightPlan
-): Promise<WorktreeCatalogRead> {
+  requirement: obs.WorktreeCatalogRequirement,
+  plan: obs.WorktreeCatalogFlightPlan
+): Promise<obs.WorktreeCatalogRead> {
   const hostId = getRepoExecutionHostId(repo)
   // A request admitted for a route the registration has since replaced runs no Git and retires nothing.
   if (!isLiveWorktreeCatalogRoute(repo.id, hostId, { repoPath: repo.path, runtimeKey })) {
@@ -215,17 +194,17 @@ export async function readWorktreeCatalog(
     return { observation: known, superseded: true }
   }
   const entry = resolveEntry(repo, runtimeKey)
-  let last: WorktreeCatalogObservation | null = null
+  let last: obs.WorktreeCatalogObservation | null = null
   for (let flights = 0; flights < (requirement.overtakenFlights ?? 1); flights += 1) {
     const now = Date.now()
     const failure = entry.failure
-    if (failure && isCurrent(entry, failure) && isReusableFailure(failure, requirement, now)) {
+    if (failure && isCurrent(entry, failure) && v.isReusableFailure(failure, requirement, now)) {
       return { observation: failure, superseded: false }
     }
     const success = entry.success
-    let pendingProbe: Promise<WorktreeAdminProbeResult> | null = null
+    let pendingProbe: Promise<obs.WorktreeAdminProbeResult> | null = null
     if (success && isCurrent(entry, success)) {
-      if (acceptable(success, requirement, now)) {
+      if (v.acceptable(success, requirement, now)) {
         return { observation: success, superseded: false }
       }
       const hygiene = requirement.needsHygieneClaim?.()
@@ -233,14 +212,14 @@ export async function readWorktreeCatalog(
       if (requirement.verifier && !(hygiene && entry.flight)) {
         const stillCurrent = (): boolean => entry.success === success && isCurrent(entry, success)
         // Prune inputs re-arm hygiene in every repo at once; unchanged rows must not each cost a scan.
-        const verification = hygiene
-          ? await recertify(success, requirement.verifier, plan, now, stillCurrent)
-          : await verify(success, requirement.verifier, now)
-        if (verification.renew && stillCurrent()) {
-          success[verification.renew] = Math.max(success[verification.renew] ?? 0, Date.now())
+        const result = hygiene
+          ? await v.recertify(success, requirement.verifier, plan, now, stillCurrent)
+          : await v.verify(success, requirement.verifier, now)
+        if (result.renew && stillCurrent()) {
+          success[result.renew] = Math.max(success[result.renew] ?? 0, Date.now())
           return { observation: success, superseded: false }
         }
-        pendingProbe = verification.renew ? null : verification.probe
+        pendingProbe = result.renew ? null : result.probe
       }
     }
     // The route can be replaced across any await; obsolete readers never start Git.
@@ -263,14 +242,16 @@ export async function readWorktreeCatalog(
   return { observation: last ?? entry.success, superseded: true }
 }
 
-/** Last known observation, current or not, for last-known fallbacks and projections. */
-export function peekWorktreeCatalog(
-  repo: Repo,
-  runtimeKey: string
-): { observation: WorktreeCatalogObservation; current: boolean; latestScanFailed: boolean } | null {
+function entryForRepo(repo: Repo, runtimeKey: string): Entry | null {
   const entry = entries.get(entryKey(repo.id, getRepoExecutionHostId(repo), runtimeKey))
+  return entry && areWorktreePathsEqual(entry.repoPath, repo.path) ? entry : null
+}
+
+/** Last known observation, current or not, for last-known fallbacks and projections. */
+export function peekWorktreeCatalog(repo: Repo, runtimeKey: string) {
+  const entry = entryForRepo(repo, runtimeKey)
   const observation = entry?.success
-  if (!entry || !observation || !areWorktreePathsEqual(entry.repoPath, repo.path)) {
+  if (!entry || !observation) {
     return null
   }
   return {
@@ -280,9 +261,16 @@ export function peekWorktreeCatalog(
   }
 }
 
+/** Current failed scan observation for this repo route, if any. */
+export function peekWorktreeCatalogFailure(repo: Repo, runtimeKey: string) {
+  const entry = entryForRepo(repo, runtimeKey)
+  const failure = entry?.failure
+  return entry && failure && isCurrent(entry, failure) ? failure : null
+}
+
 /** Destructive consumers recheck this after their own awaits, with the owner's own authority rules. */
 export function isCurrentWorktreeCatalogObservation(
-  observation: WorktreeCatalogObservation
+  observation: obs.WorktreeCatalogObservation
 ): boolean {
   const entry = entryByObservation.get(observation)
   // A newer published success supersedes this one even when nothing invalidated the owner.
@@ -313,8 +301,13 @@ export function patchWorktreeCatalogHeads(
   fresh: readonly WorktreeHeadIdentity[] = []
 ): boolean {
   const heads = { changed, fresh }
-  return patchMatchingCatalogEntries(entries.values(), repoId, heads, isLive, isCurrent, (e, p) =>
-    entryByObservation.set(p, e)
+  return obs.patchMatchingCatalogEntries(
+    entries.values(),
+    repoId,
+    heads,
+    isLive,
+    isCurrent,
+    (e, p) => entryByObservation.set(p, e)
   )
 }
 
