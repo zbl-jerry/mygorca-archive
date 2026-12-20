@@ -10,6 +10,8 @@ import {
 } from '../core'
 
 import { computerUseErrorRecoveryData } from '../../../../shared/computer/computer-use-error-recovery'
+import type { RpcCallerScope } from '../callers/rpc-caller-scope'
+import { scopeMissingGitSelectorErrorForCaller } from '../../../bots/team-share/teammate-workspace-view'
 import { errorResponse, mapEmulatorError, mapRuntimeError } from './rpc-response'
 import { PluginHookDeniedError } from '../../../plugins/hooks/plugin-hook-dispatch'
 import { OrchestrationError } from '../../orchestration/orchestration-error'
@@ -41,6 +43,20 @@ export function mapDispatcherError(
   error: unknown
 ): RpcResponse {
   return withEffectFreeRefusal(request, error, mapErrorByKind(request, meta, error))
+}
+
+export async function mapDispatcherErrorForCaller(
+  runtime: Parameters<typeof scopeMissingGitSelectorErrorForCaller>[0],
+  callerScope: RpcCallerScope | undefined,
+  request: RpcRequest,
+  meta: RpcEnvelopeMeta,
+  error: unknown
+): Promise<RpcResponse> {
+  return mapDispatcherError(
+    request,
+    meta,
+    await scopeMissingGitSelectorErrorForCaller(runtime, callerScope, error)
+  )
 }
 
 function mapErrorByKind(request: RpcRequest, meta: RpcEnvelopeMeta, error: unknown): RpcResponse {
