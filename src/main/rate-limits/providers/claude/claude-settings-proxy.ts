@@ -25,7 +25,7 @@ const CLAUDE_PROXY_KEYS = ['https_proxy', 'HTTPS_PROXY', 'http_proxy', 'HTTP_PRO
 const HEADLESS_SECURE_PROXY_KEYS = ['https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY'] as const
 const CLAUDE_PROXY_ENV_KEYS = new Set<string>([...CLAUDE_PROXY_KEYS, 'no_proxy', 'NO_PROXY'])
 const INHERITED_PROXY_LOOKUP_KEYS = [...CLAUDE_PROXY_ENV_KEYS, 'all_proxy', 'ALL_PROXY'] as const
-const HTTP_PROXY_UPPER_KEYS = new Set(['HTTP_PROXY', 'HTTPS_PROXY'])
+const HTTPS_PROXY_UPPER_KEY = 'HTTPS_PROXY'
 const ALL_PROXY_UPPER_KEYS = new Set(INHERITED_PROXY_LOOKUP_KEYS.map((key) => key.toUpperCase()))
 
 function withoutOverriddenProxyKeys(
@@ -36,7 +36,8 @@ function withoutOverriddenProxyKeys(
     return source
   }
   const presentUpper = new Set(Object.keys(override).map((key) => key.toUpperCase()))
-  const dropsAll = [...presentUpper].some((key) => HTTP_PROXY_UPPER_KEYS.has(key))
+  // Only an HTTPS_PROXY override replaces the whole proxy family; HTTP_PROXY-only keeps global HTTPS_PROXY.
+  const dropsAll = presentUpper.has(HTTPS_PROXY_UPPER_KEY)
   const dropped = dropsAll
     ? ALL_PROXY_UPPER_KEYS
     : new Set([...presentUpper].filter((key) => ALL_PROXY_UPPER_KEYS.has(key)))
@@ -107,6 +108,22 @@ function resolveClaudeProxy(
   }
 }
 
+function isSupportedHeadlessProxyUrl(proxyUrl: string | null | undefined): boolean {
+  if (!proxyUrl) {
+    return false
+  }
+  try {
+    const parsed = new URL(proxyUrl)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false
+    }
+    const port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80
+    return Number.isInteger(port) && port >= 1 && port <= 65535
+  } catch {
+    return false
+  }
+}
+
 export type ResolveClaudeSettingsProxyInput = {
   userEnv?: Readonly<Record<string, string>>
   managedEnv?: Readonly<Record<string, string>>
@@ -119,7 +136,7 @@ export type ResolveClaudeSettingsProxyInput = {
   platform?: NodeJS.Platform
 }
 
-/** The proxy Claude uses when its agent or settings env changes it from the app-wide path; null keeps app-wide. */
+/** The proxy Claude uses when its agent or settings env changes it from the app-wide path; `{ httpProxyUrl: '' }` explicitly disables an active app-wide proxy, and `null` keeps app-wide. */
 export function resolveClaudeSettingsProxyFromEnvs(
   input: ResolveClaudeSettingsProxyInput
 ): NetworkProxySettings | null {
@@ -155,14 +172,23 @@ export function resolveClaudeSettingsProxyFromEnvs(
   ) {
     throw new Error(`Claude configures an invalid proxy URL: ${proxy.invalidMessage}`)
   }
-  const inherited = resolveClaudeProxy(
+  const rawInherited = resolveClaudeProxy(
     appWideEnv,
     input.appWideUsesSecureProxyKeysOnly ? HEADLESS_SECURE_PROXY_KEYS : CLAUDE_PROXY_KEYS
   )
+  // Headless Node fetch ignores non-HTTP(S) proxies and goes direct, so compare against direct to fail closed.
+  const inheritedUrl =
+    input.appWideUsesSecureProxyKeysOnly &&
+    !isSupportedHeadlessProxyUrl(rawInherited.settings.httpProxyUrl)
+      ? ''
+      : rawInherited.settings.httpProxyUrl
+  if (!proxy.settings.httpProxyUrl) {
+    return inheritedUrl ? { httpProxyUrl: '', httpProxyBypassRules: '' } : null
+  }
   const unchanged =
-    proxy.settings.httpProxyUrl === inherited.settings.httpProxyUrl &&
-    proxy.settings.httpProxyBypassRules === inherited.settings.httpProxyBypassRules
-  return proxy.settings.httpProxyUrl && !unchanged ? proxy.settings : null
+    proxy.settings.httpProxyUrl === inheritedUrl &&
+    proxy.settings.httpProxyBypassRules === rawInherited.settings.httpProxyBypassRules
+  return !unchanged ? proxy.settings : null
 }
 
 function managedSettingsLookupEnv(
@@ -181,7 +207,7 @@ function managedSettingsLookupEnv(
   }
 }
 
-/** The proxy Claude uses when its agent or settings env changes it from the app-wide path; null keeps app-wide. */
+/** The proxy Claude uses when its agent or settings env changes it from the app-wide path; `{ httpProxyUrl: '' }` explicitly disables an active app-wide proxy, and `null` keeps app-wide. */
 export async function readClaudeSettingsProxy(
   configDir: string,
   networkProxySettings: NetworkProxySettings | undefined,

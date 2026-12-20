@@ -178,6 +178,22 @@ export async function requestClaudeOAuthEndpoint(
       throw error
     }
   }
+  if (accountProxy && !accountProxy.httpProxyUrl) {
+    if (signal?.aborted || options.shouldAbortBeforeSend?.()) {
+      throw new DOMException('Request aborted before send', 'AbortError')
+    }
+    // Fail closed: an explicit direct override must never send tokens onto the active app-wide proxy.
+    if (!client.fetchDirect) {
+      throw new Error(
+        'Claude disables the app-wide proxy, which this host cannot enforce for usage checks.'
+      )
+    }
+    options.onBeforeDispatch?.()
+    return client.fetchDirect(
+      url,
+      oauthRequestInit(token, options, signal, options.timeoutMs ?? API_TIMEOUT_MS)
+    )
+  }
   await ensureProxyFromEnvironment(url)
   if (signal?.aborted || options.shouldAbortBeforeSend?.()) {
     throw new DOMException('Request aborted before send', 'AbortError')

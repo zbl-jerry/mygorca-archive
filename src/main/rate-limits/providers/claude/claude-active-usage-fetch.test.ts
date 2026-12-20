@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { setMainHttpClient } from '../../../network/http-client'
+import { getMainHttpClient, setMainHttpClient } from '../../../network/http-client'
 import { PROXY_ENVIRONMENT_KEYS } from '../../../../shared/network/network-proxy'
 import type { ClaudeRateLimitFetchOptions } from './claude-usage-fetch-options'
 import { fetchActiveClaudeRateLimits } from './claude-active-usage-fetch'
@@ -266,4 +266,74 @@ it('routes usage through agentDefaultEnv.claude over Orca proxy, lets settings.j
   })
   expect(blocked.status).toBe('error')
   expect(directFetch).not.toHaveBeenCalled()
+})
+
+it('keeps global HTTPS_PROXY on HTTP_PROXY-only override, enforces explicit direct opt-out, and fails closed on headless equal-value SOCKS proxy', async () => {
+  setPlatform('linux')
+  writeSettings(join(configDir, 'settings.json'), {})
+  // HTTP_PROXY-only leaves Orca's HTTPS_PROXY intact for https://api.anthropic.com.
+  expect(
+    await routedProxies({
+      ...orcaProxy,
+      claudeAgentEnv: { HTTP_PROXY: 'http://127.0.0.1:8787' }
+    })
+  ).toEqual([])
+
+  // Explicitly blanking HTTPS_PROXY over an active Orca proxy routes via fetchDirect, never app-wide fetch.
+  const appWideFetch = vi.fn(async () => Response.json({ five_hour: { utilization: 12 } }))
+  const directFetch = vi.fn(async () => Response.json({ five_hour: { utilization: 12 } }))
+  const proxiedFetch = vi.fn(async () => Response.json({ five_hour: { utilization: 12 } }))
+  setMainHttpClient({
+    appliesConfiguredProxy: true,
+    fetch: appWideFetch,
+    fetchThroughProxy: proxiedFetch,
+    fetchDirect: directFetch,
+    proxySession: () => null
+  })
+  const optedOut = await fetchActiveClaudeRateLimits({
+    includeResetGrants: false,
+    ...orcaProxy,
+    claudeAgentEnv: { HTTPS_PROXY: '' },
+    authPreparation: { configDir, envPatch: {}, provenance: 'system' }
+  })
+  expect(optedOut.status).toBe('ok')
+  expect(directFetch).toHaveBeenCalledTimes(1)
+  expect(appWideFetch).not.toHaveBeenCalled()
+  expect(proxiedFetch).not.toHaveBeenCalled()
+
+  // Without fetchDirect support, an explicit direct opt-out fails closed instead of hitting the active proxy.
+  setMainHttpClient({
+    appliesConfiguredProxy: true,
+    fetch: appWideFetch,
+    fetchThroughProxy: proxiedFetch,
+    proxySession: () => null
+  })
+  const blockedDirect = await fetchActiveClaudeRateLimits({
+    includeResetGrants: false,
+    ...orcaProxy,
+    claudeAgentEnv: { HTTPS_PROXY: '' },
+    authPreparation: { configDir, envPatch: {}, provenance: 'system' }
+  })
+  expect(blockedDirect.status).toBe('error')
+  expect(appWideFetch).not.toHaveBeenCalled()
+
+  // Headless Node fetch ignores socks5:// and goes direct; equal-value socks5:// must still fail closed.
+  vi.stubEnv('HTTPS_PROXY', 'socks5://127.0.0.1:1080')
+  setMainHttpClient(null)
+  const defaultClient = getMainHttpClient()
+  const defaultFetchSpy = vi.fn(defaultClient.fetch)
+  const defaultProxySpy = vi.fn(defaultClient.fetchThroughProxy!)
+  setMainHttpClient({
+    ...defaultClient,
+    fetch: defaultFetchSpy,
+    fetchThroughProxy: defaultProxySpy
+  })
+  const blockedSocks = await fetchActiveClaudeRateLimits({
+    includeResetGrants: false,
+    claudeAgentEnv: { HTTPS_PROXY: 'socks5://127.0.0.1:1080' },
+    authPreparation: { configDir, envPatch: {}, provenance: 'system' }
+  })
+  expect(blockedSocks.status).toBe('error')
+  expect(defaultProxySpy).toHaveBeenCalledTimes(1)
+  expect(defaultFetchSpy).not.toHaveBeenCalled()
 })

@@ -76,6 +76,37 @@ async function fetchThroughProxy(
   return fetchFromSession(proxySession, url, { ...init, credentials: 'omit' })
 }
 
+const directProxySetup = new WeakMap<Session, Promise<void>>()
+
+function ensureDirectProxySession(directSession: Session): Promise<void> {
+  const existing = directProxySetup.get(directSession)
+  if (existing) {
+    return existing
+  }
+  const setup = directSession.setProxy({ mode: 'direct' }).catch((error: unknown) => {
+    if (directProxySetup.get(directSession) === setup) {
+      directProxySetup.delete(directSession)
+    }
+    throw error
+  })
+  directProxySetup.set(directSession, setup)
+  return setup
+}
+
+/** One in-memory direct partition so per-agent direct overrides bypass app-wide proxies without mutating defaultSession. */
+async function fetchDirect(url: string, init?: RequestInit): Promise<Response> {
+  const signal = init?.signal ?? undefined
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
+  const directSession = session.fromPartition('orca-proxy-direct')
+  await waitForPromiseWithSignal(ensureDirectProxySession(directSession), signal)
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
+  return fetchFromSession(directSession, url, { ...init, credentials: 'omit' })
+}
+
 type PartitionProxyApplyResult = Awaited<ReturnType<typeof applyProxySettingsToSession>>
 
 const pendingPartitionProxy = new WeakMap<
@@ -134,6 +165,7 @@ export const electronHttpClient: MainHttpClient = {
   fetch: fetchFromDefaultSession,
   appliesConfiguredProxy: true,
   fetchThroughProxy,
+  fetchDirect,
   fetchFromPartition,
   proxySession: () => session.defaultSession,
   partitionSession: (partition) => session.fromPartition(partition)

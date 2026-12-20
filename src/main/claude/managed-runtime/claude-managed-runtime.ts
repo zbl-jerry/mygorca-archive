@@ -187,6 +187,15 @@ function fetchClaudeManagedRuntimeWithSettings(
     }
     return client.fetchThroughProxy(proxy, url, init)
   }
+  if (proxy && !proxy.httpProxyUrl) {
+    // Fail closed: an explicit direct override must never fall back onto the active app-wide proxy.
+    if (!client.fetchDirect) {
+      throw new Error(
+        'Claude disables the app-wide proxy, which this host cannot enforce for runtime downloads.'
+      )
+    }
+    return client.fetchDirect(url, init)
+  }
   return client.fetch(url, init)
 }
 

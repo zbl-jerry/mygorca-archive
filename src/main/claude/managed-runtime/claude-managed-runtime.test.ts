@@ -150,4 +150,67 @@ describe('claudeUpdateChannel', () => {
       rmSync(customDir, { recursive: true, force: true })
     }
   })
+
+  it('enforces explicit direct opt-out and fails closed on headless equal-value SOCKS proxy', async () => {
+    const env = { CLAUDE_CONFIG_DIR: configDir, PROGRAMFILES: configDir }
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify({}))
+    const appWideFetch = vi.fn(async () => new Response('app-wide'))
+    const directFetch = vi.fn(async () => new Response('direct'))
+    const proxiedFetch = vi.fn(async () => new Response('proxied'))
+    setMainHttpClient({
+      appliesConfiguredProxy: true,
+      fetch: appWideFetch,
+      fetchThroughProxy: proxiedFetch,
+      fetchDirect: directFetch,
+      proxySession: () => null
+    })
+
+    const res = await fetchClaudeManagedRuntimeUrl(
+      'https://downloads.claude.ai/claude-code-releases/stable',
+      undefined,
+      {
+        env,
+        platform: 'win32',
+        networkProxySettings: { httpProxyUrl: 'http://127.0.0.1:8080' },
+        agentEnv: { HTTPS_PROXY: '' }
+      }
+    )
+    expect(await res.text()).toBe('direct')
+    expect(directFetch).toHaveBeenCalledTimes(1)
+    expect(appWideFetch).not.toHaveBeenCalled()
+    expect(proxiedFetch).not.toHaveBeenCalled()
+
+    setMainHttpClient({
+      appliesConfiguredProxy: true,
+      fetch: appWideFetch,
+      fetchThroughProxy: proxiedFetch,
+      proxySession: () => null
+    })
+    await expect(
+      fetchClaudeManagedRuntimeUrl(
+        'https://downloads.claude.ai/claude-code-releases/stable',
+        undefined,
+        {
+          env,
+          platform: 'win32',
+          networkProxySettings: { httpProxyUrl: 'http://127.0.0.1:8080' },
+          agentEnv: { HTTPS_PROXY: '' }
+        }
+      )
+    ).rejects.toThrow('cannot enforce')
+    expect(appWideFetch).not.toHaveBeenCalled()
+
+    setMainHttpClient(null)
+    await expect(
+      fetchClaudeManagedRuntimeUrl(
+        'https://downloads.claude.ai/claude-code-releases/stable',
+        undefined,
+        {
+          env: { ...env, HTTPS_PROXY: 'socks5://127.0.0.1:1080' },
+          platform: 'linux',
+          agentEnv: { HTTPS_PROXY: 'socks5://127.0.0.1:1080' }
+        }
+      )
+    ).rejects.toThrow('Unsupported proxy protocol')
+  })
 })

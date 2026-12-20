@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 type CapturedCall = { url: string; credentials?: RequestCredentials; auth: string | null }
 type FakeSession = {
   calls: CapturedCall[]
+  proxyConfigs: unknown[]
   setProxy: (config: unknown) => Promise<void>
   resolveProxy: (url: string) => Promise<string>
   fetch: (url: string, init?: RequestInit) => Promise<Response>
@@ -14,9 +15,13 @@ const nativeCalls: CapturedCall[] = []
 
 function makeFakeSession(): FakeSession {
   const calls: CapturedCall[] = []
+  const proxyConfigs: unknown[] = []
   return {
     calls,
-    setProxy: async () => {},
+    proxyConfigs,
+    setProxy: async (config) => {
+      proxyConfigs.push(config)
+    },
     resolveProxy: async () => 'DIRECT',
     fetch: async (url, init) => {
       calls.push({
@@ -165,5 +170,30 @@ describe('electronHttpClient cookie isolation', () => {
     expect(nativeCalls).toEqual([
       { url: 'https://cursor.com/api/usage', credentials: 'include', auth: null }
     ])
+  })
+
+  it('routes fetchDirect through a dedicated direct partition with credentials: omit', async () => {
+    await electronHttpClient.fetchDirect!('https://api.anthropic.com/api/oauth/usage', {
+      credentials: 'include',
+      headers: { Authorization: 'Bearer claude-token' }
+    })
+    await electronHttpClient.fetchDirect!('https://api.anthropic.com/api/oauth/usage', {
+      credentials: 'include'
+    })
+    const directPartition = partitions.get('orca-proxy-direct')
+    expect(directPartition?.proxyConfigs).toEqual([{ mode: 'direct' }])
+    expect(directPartition?.calls).toEqual([
+      {
+        url: 'https://api.anthropic.com/api/oauth/usage',
+        credentials: 'omit',
+        auth: 'Bearer claude-token'
+      },
+      {
+        url: 'https://api.anthropic.com/api/oauth/usage',
+        credentials: 'omit',
+        auth: null
+      }
+    ])
+    expect(defaultSession.calls).toEqual([])
   })
 })

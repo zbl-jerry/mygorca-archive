@@ -24,6 +24,8 @@ export type MainHttpClient = {
     url: string,
     init?: RequestInit
   ): Promise<Response>
+  /** Route one request directly, bypassing the app-wide/environment proxy policy. */
+  fetchDirect?(url: string, init?: RequestInit): Promise<Response>
   /** Desktop only: fetch using an isolated partition with Orca's proxy + proxy-login policy applied. */
   fetchFromPartition?(
     partition: string,
@@ -66,6 +68,7 @@ const nodeHttpClient: MainHttpClient = {
   },
   appliesConfiguredProxy: false,
   fetchThroughProxy: fetchThroughNodeProxy,
+  fetchDirect: (url, init) => fetchWithNodeEnvProxy(url, init, {}),
   proxySession: () => null
 }
 
