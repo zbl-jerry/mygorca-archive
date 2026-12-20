@@ -5,6 +5,7 @@ import { gunzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   readUsageSourceCache,
+  scanCachedUsageFiles,
   splitUsageCacheFile,
   usageSourceCachePath,
   writeUsageSourceCache
@@ -114,6 +115,26 @@ describe('usage source cache file', () => {
       '{"schemaVersion":7,"worktreeFingerprint":"w","sources":[null,7,["a.jsonl"],{"path":"a.jsonl"}]}'
     )
     expect(await readUsageSourceCache(ref)).toEqual([{ path: 'a.jsonl' }])
+  })
+
+  it('requires a rewrite when an unchanged scan finds its cache truncated', async () => {
+    const ref = {
+      path: join(directory, 'sources.json'),
+      schemaVersion: 7,
+      worktreeFingerprint: '[]'
+    }
+    await writeUsageSourceCache(ref, [{ path: 'a.jsonl', ownedEventKeys: ['turn'] }])
+    const intact = await scanCachedUsageFiles(ref, (previous) =>
+      Promise.resolve({ processedFiles: [...previous] })
+    )
+    expect(intact.needsWrite).toBe(false)
+
+    const { needsWrite } = await scanCachedUsageFiles(ref, (previous) => {
+      writeFileSync(ref.path, '{"schemaVersion":')
+      return Promise.resolve({ processedFiles: [...previous] })
+    })
+
+    expect(needsWrite).toBe(true)
   })
 
   it('keeps the prior cache and removes the partial temp when encoding fails after writing', async () => {

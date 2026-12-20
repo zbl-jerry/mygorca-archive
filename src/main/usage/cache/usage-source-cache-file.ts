@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises'
+import { lstat, mkdir } from 'node:fs/promises'
 import { dirname, join, parse } from 'node:path'
 import { threadId } from 'node:worker_threads'
 import {
@@ -7,6 +7,7 @@ import {
   writeFileDurable,
   type DurableFilePayload
 } from '../../filesystem/durable-file-write'
+import { fileStatSignature } from '../../filesystem/file-stat-signature'
 import { encodeUsageCacheJson, parseUsageCacheJson, readUsageCacheJson } from './usage-cache-json'
 import { decodedUsageCacheText, publishGzipUsageCache } from './usage-cache-gzip'
 import { reattributeUsageSourcesForWorktrees } from '../worktree-attribution/usage-attribution-invalidation'
@@ -34,18 +35,35 @@ export function usageSourceCachePath(cacheFile: string): string {
 
 /** The last scan's records still attributed correctly; none when unreadable or from another schema. */
 export async function readUsageSourceCache<T>(ref: UsageSourceCacheRef): Promise<T[]> {
+  return loadUsageSourceCache(ref)
+}
+
+async function loadUsageSourceCache<T>(
+  ref: UsageSourceCacheRef,
+  snapshot?: { signature?: string }
+): Promise<T[]> {
   try {
+    const opened: { signature?: string } | undefined = snapshot && {}
     const parsed = await parseUsageCacheJson<{
       schemaVersion: number
       worktreeFingerprint: string | null
       sources: T[]
-    }>(decodedUsageCacheText(ref.path))
+    }>(decodedUsageCacheText(ref.path, opened))
     if (parsed?.schemaVersion !== ref.schemaVersion || !Array.isArray(parsed.sources)) {
       return []
     }
+    const records = parsed.sources.filter(isSourceRecord)
+    // A filtered or reattributed cache still needs a write even if all surviving records are reused.
+    if (
+      snapshot &&
+      records.length === parsed.sources.length &&
+      parsed.worktreeFingerprint === ref.worktreeFingerprint
+    ) {
+      snapshot.signature = opened?.signature
+    }
     // The sidecar can commit before its report, so validate attribution against its own fingerprint.
     return await reattributeUsageSourcesForWorktrees(
-      parsed.sources.filter(isSourceRecord),
+      records,
       typeof parsed.worktreeFingerprint === 'string' ? parsed.worktreeFingerprint : null,
       ref.worktreeFingerprint
     )
@@ -57,6 +75,38 @@ export async function readUsageSourceCache<T>(ref: UsageSourceCacheRef): Promise
 // One unreadable entry would otherwise fail every later scan, since a failed scan never rewrites the sidecar.
 function isSourceRecord(source: unknown): boolean {
   return typeof source === 'object' && source !== null && !Array.isArray(source)
+}
+
+/** Scanners must treat retained records as immutable. Release old records before compression. */
+export async function scanCachedUsageFiles<T, Result extends { processedFiles: T[] }>(
+  ref: UsageSourceCacheRef,
+  scan: (previous: readonly T[]) => Promise<Result>
+): Promise<{ result: Result; needsWrite: boolean }> {
+  const snapshot: { signature?: string } = {}
+  const cache = { ...ref }
+  const previous = await loadUsageSourceCache<T>(cache, snapshot)
+  const result = await scan(previous)
+  const files = result.processedFiles
+  if (
+    snapshot.signature &&
+    ref.path === cache.path &&
+    ref.schemaVersion === cache.schemaVersion &&
+    ref.worktreeFingerprint === cache.worktreeFingerprint &&
+    files.length === previous.length &&
+    files.every((file, index) => file === previous[index])
+  ) {
+    // Repair files removed, replaced or truncated during the scan.
+    const file = await lstat(ref.path, { bigint: true }).catch(() => null)
+    if (
+      file?.isFile() &&
+      (process.platform === 'win32' || (file.mode & 0o077n) === 0n) &&
+      fileStatSignature(file) === snapshot.signature
+    ) {
+      await removeStaleDurableWriteTempFiles(ref.path)
+      return { result, needsWrite: false }
+    }
+  }
+  return { result, needsWrite: true }
 }
 
 export async function writeUsageSourceCache(
