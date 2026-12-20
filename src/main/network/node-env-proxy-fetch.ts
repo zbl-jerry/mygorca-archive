@@ -1,5 +1,5 @@
 import { PROXY_ENV_KEYS } from '../../shared/network/network-proxy'
-import { resolveEnvProxyForUrl } from '../../shared/network/websocket/env-proxy-websocket-agent'
+import { resolveEnvProxyDecisionForUrl } from '../../shared/network/websocket/env-proxy-websocket-agent'
 import {
   abortReason,
   REDIRECT_STATUSES,
@@ -40,10 +40,13 @@ function parseHttpUrl(input: string | URL): URL | null {
 }
 
 function resolveHttpProxy(targetUrl: string | URL, env: Record<string, string | undefined>) {
-  const resolved = resolveEnvProxyForUrl(targetUrl, env)
-  return resolved &&
-    (resolved.targetUrl.protocol === 'http:' || resolved.targetUrl.protocol === 'https:')
-    ? resolved
+  const decision = resolveEnvProxyDecisionForUrl(targetUrl, env)
+  if (decision.kind === 'unusable') {
+    throw new Error(decision.reason)
+  }
+  return decision.kind === 'proxy' &&
+    (decision.targetUrl.protocol === 'http:' || decision.targetUrl.protocol === 'https:')
+    ? { proxyUrl: decision.proxyUrl, targetUrl: decision.targetUrl }
     : null
 }
 

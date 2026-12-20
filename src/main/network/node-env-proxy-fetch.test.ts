@@ -492,6 +492,22 @@ describe('fetchWithNodeEnvProxy', () => {
       expect(fetchSpy).not.toHaveBeenCalled()
       expect(trapProxy.connects).toEqual([])
       expect(trapProxy.httpReqs).toEqual([])
+
+      // Unusable env proxy (e.g. socks5://) fails closed instead of taking the direct node:http(s) hop,
+      // while loopback/NO_PROXY-exempt targets and explicit fetchDirect still succeed directly.
+      vi.stubEnv('HTTPS_PROXY', 'socks5://127.0.0.1:9')
+      await expect(
+        client.fetch('https://api.anthropic.invalid/api/oauth/usage', {
+          headers: { Authorization: 'Bearer secret-tok' }
+        })
+      ).rejects.toThrow('Unsupported proxy protocol')
+      const loopbackUnderSocks = await client.fetch(`https://127.0.0.1:${httpsOriginPort}/loopback`)
+      expect(await loopbackUnderSocks.json()).toEqual({ path: '/loopback', auth: undefined })
+      const directUnderSocks = await client.fetchDirect!(
+        `https://127.0.0.1:${httpsOriginPort}/direct-socks`
+      )
+      expect(await directUnderSocks.json()).toEqual({ path: '/direct-socks', auth: undefined })
+      expect(fetchSpy).not.toHaveBeenCalled()
     } finally {
       fetchSpy.mockRestore()
     }
