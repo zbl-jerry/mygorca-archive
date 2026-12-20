@@ -137,7 +137,7 @@ export type ReleaseAssetPolicyLiveUpdateDeps<P> = {
  * the cached one never replaces it, so a stale mirror or replayed file can't undo a newer switch.
  */
 export class ReleaseAssetPolicyLiveUpdater<P extends { revision: number }> {
-  private channel: ReleaseAssetPolicyChannel | null = null
+  private session: { channel: ReleaseAssetPolicyChannel } | null = null
   private timer: ReturnType<typeof setInterval> | null = null
   private fetched: { policy: P; downloaded: P; at: number } | null = null
   // The newest policy this process has known, so a cache write that failed can't let an older
@@ -158,17 +158,18 @@ export class ReleaseAssetPolicyLiveUpdater<P extends { revision: number }> {
     if (!this.deps.isPackaged) {
       return
     }
-    this.channel = releaseAssetPolicyChannelForAppVersion(this.deps.appVersion)
-    if (!this.channel) {
+    const channel = releaseAssetPolicyChannelForAppVersion(this.deps.appVersion)
+    if (!channel) {
       return
     }
+    this.session = { channel }
     this.timer = setInterval(() => void this.refresh(), REFRESH_INTERVAL_MS)
     this.timer.unref?.()
     await this.refresh()
   }
 
   stop(): void {
-    this.channel = null
+    this.session = null
     if (this.timer) {
       clearInterval(this.timer)
       this.timer = null
@@ -197,18 +198,19 @@ export class ReleaseAssetPolicyLiveUpdater<P extends { revision: number }> {
 
   /** Waits for any refresh already running, then downloads again. */
   refresh(): Promise<void> {
-    const run = this.refreshing.then(() => this.refreshNow())
+    const session = this.session
+    const run = this.refreshing.then(() => this.refreshNow(session))
     this.refreshing = run.catch(() => {})
     return run
   }
 
-  private async refreshNow(): Promise<void> {
-    const channel = this.channel
-    if (!channel) {
+  private async refreshNow(session: { channel: ReleaseAssetPolicyChannel } | null): Promise<void> {
+    if (!session || this.session !== session) {
       return
     }
+    const { channel } = session
     const text = await this.fetchText(channel)
-    if (this.channel !== channel) {
+    if (this.session !== session) {
       return
     }
     const parsed = text === null ? null : this.spec.parse(text)
@@ -220,11 +222,14 @@ export class ReleaseAssetPolicyLiveUpdater<P extends { revision: number }> {
       this.deps.onFailed?.(parsed ? 'rejected' : 'unavailable')
       return
     }
-    const cached = readCachedReleaseAssetPolicy(
+    const cached = await readCachedReleaseAssetPolicyAsync(
       this.spec,
       this.deps.userDataPath,
       this.deps.appVersion
     )
+    if (this.session !== session) {
+      return
+    }
     const known = newerPolicy(cached, this.newest)
     const stale = known !== null && parsed.policy.revision <= known.revision
     const policy = stale ? known : parsed.policy
