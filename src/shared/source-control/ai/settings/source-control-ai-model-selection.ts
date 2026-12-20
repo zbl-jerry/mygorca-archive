@@ -188,6 +188,18 @@ export function getTextGenerationModels<T extends CommitMessageAiModelCapability
   return [...specModels, ...discovered.filter((model) => !specIds.has(model.id))]
 }
 
+/** Implicit fallback when no saved pick applies: configured default, else the concrete listing default or first concrete model. */
+export function resolveImplicitFallbackTextGenerationModel<
+  T extends CommitMessageAiModelCapability
+>(models: readonly T[], defaultModelId: string): T | undefined {
+  return (
+    models.find((model) => model.id === defaultModelId) ??
+    models.find((model) => model.id !== 'default' && model.isDefault) ??
+    models.find((model) => model.id !== 'default') ??
+    models[0]
+  )
+}
+
 // The settings picker re-lists on open, so a day bounds how long a login switch can hide a model.
 const ACCOUNT_LISTING_FRESH_MS = 24 * 60 * 60 * 1000
 
