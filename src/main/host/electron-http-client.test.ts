@@ -196,4 +196,34 @@ describe('electronHttpClient cookie isolation', () => {
     ])
     expect(defaultSession.calls).toEqual([])
   })
+
+  it('expands NO_PROXY bare hosts for Chromium only when bypassRuleStyle is no-proxy', async () => {
+    await electronHttpClient.fetchThroughProxy!(
+      { httpProxyUrl: 'http://127.0.0.1:8080', httpProxyBypassRules: 'anthropic.com;claude.ai' },
+      'https://api.anthropic.com/api/oauth/usage',
+      undefined,
+      { bypassRuleStyle: 'no-proxy' }
+    )
+    await electronHttpClient.fetchThroughProxy!(
+      { httpProxyUrl: 'http://127.0.0.1:8080', httpProxyBypassRules: 'anthropic.com;claude.ai' },
+      'https://api.anthropic.com/api/oauth/usage'
+    )
+    const configs = [...partitions.values()].map((p) => p.proxyConfigs)
+    expect(configs).toEqual([
+      [
+        {
+          mode: 'fixed_servers',
+          proxyRules: 'http://127.0.0.1:8080',
+          proxyBypassRules: 'anthropic.com;*.anthropic.com;claude.ai;*.claude.ai'
+        }
+      ],
+      [
+        {
+          mode: 'fixed_servers',
+          proxyRules: 'http://127.0.0.1:8080',
+          proxyBypassRules: 'anthropic.com;claude.ai'
+        }
+      ]
+    ])
+  })
 })

@@ -1,12 +1,20 @@
 import { createHash } from 'node:crypto'
 import { session, type Session } from 'electron'
-import type { MainHttpClient, MainHttpFetchInit } from '../network/http-client'
+import type {
+  MainHttpClient,
+  MainHttpFetchInit,
+  MainHttpProxyFetchOptions
+} from '../network/http-client'
 import { hasElectronProxyCredentialsForSession } from '../network/electron-proxy-credentials'
 import {
   applyProxySettingsToSession,
   getProxySessionApplicationReadiness
 } from '../network/proxy-settings'
-import type { NetworkProxySettings } from '../../shared/network/network-proxy'
+import {
+  normalizeNoProxyRules,
+  type NetworkProxySettings
+} from '../../shared/network/network-proxy'
+import { noProxyRulesForChromium } from '../../shared/network/proxy-bypass-rules'
 import { waitForPromiseWithSignal } from '../../shared/concurrency/abort-signal-reason'
 import { fetchWithElectronClientRequest } from './electron-client-request-fetch'
 
@@ -61,15 +69,26 @@ async function fetchFromDefaultSession(url: string, init?: MainHttpFetchInit): P
 async function fetchThroughProxy(
   proxy: NetworkProxySettings,
   url: string,
-  init?: RequestInit
+  init?: RequestInit,
+  options?: MainHttpProxyFetchOptions
 ): Promise<Response> {
+  // Chromium treats bare hosts as exact matches, whereas NO_PROXY covers subdomains too.
+  const effectiveProxy: NetworkProxySettings =
+    options?.bypassRuleStyle === 'no-proxy' && proxy.httpProxyBypassRules
+      ? {
+          ...proxy,
+          httpProxyBypassRules: noProxyRulesForChromium(
+            normalizeNoProxyRules(proxy.httpProxyBypassRules)
+          )
+        }
+      : proxy
   // Hash so proxy credentials never appear in the partition name.
   const key = createHash('sha256')
-    .update(`${proxy.httpProxyUrl ?? ''}\0${proxy.httpProxyBypassRules ?? ''}`)
+    .update(`${effectiveProxy.httpProxyUrl ?? ''}\0${effectiveProxy.httpProxyBypassRules ?? ''}`)
     .digest('hex')
     .slice(0, 32)
   const proxySession = session.fromPartition(`orca-proxy-${key}`)
-  const applied = await applyProxySettingsToSession(proxySession, proxy, { probeUrl: url })
+  const applied = await applyProxySettingsToSession(proxySession, effectiveProxy, { probeUrl: url })
   if (applied.source !== 'settings') {
     throw new Error('Proxy settings are invalid')
   }

@@ -185,7 +185,7 @@ function fetchClaudeManagedRuntimeWithSettings(
         'Claude configures a proxy that this host cannot enforce for runtime downloads.'
       )
     }
-    return client.fetchThroughProxy(proxy, url, init)
+    return client.fetchThroughProxy(proxy, url, init, { bypassRuleStyle: 'no-proxy' })
   }
   if (proxy && !proxy.httpProxyUrl) {
     // Fail closed: an explicit direct override must never fall back onto the active app-wide proxy.

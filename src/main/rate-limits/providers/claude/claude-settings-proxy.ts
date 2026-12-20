@@ -10,6 +10,7 @@ import {
   withDefaultHttpProxyScheme,
   type NetworkProxySettings
 } from '../../../../shared/network/network-proxy'
+import { noProxyRulesForChromium } from '../../../../shared/network/proxy-bypass-rules'
 import { readEnvironmentVariable } from '../../../../shared/shell/launch/environment-overlay'
 import { claudeManagedSettingsFile } from '../../../claude/configuration/claude-managed-settings-file'
 
@@ -185,9 +186,15 @@ export function resolveClaudeSettingsProxyFromEnvs(
   if (!proxy.settings.httpProxyUrl) {
     return inheritedUrl ? { httpProxyUrl: '', httpProxyBypassRules: '' } : null
   }
-  const unchanged =
-    proxy.settings.httpProxyUrl === inheritedUrl &&
-    proxy.settings.httpProxyBypassRules === rawInherited.settings.httpProxyBypassRules
+  // Desktop settings-source proxy rules use Chromium exact-host syntax, while Claude/env use NO_PROXY subdomain syntax.
+  const desktopSettingsBypass =
+    !input.appWideUsesSecureProxyKeysOnly &&
+    Boolean(input.networkProxySettings?.httpProxyUrl?.trim())
+  const effectiveBypassMatches = desktopSettingsBypass
+    ? noProxyRulesForChromium(proxy.settings.httpProxyBypassRules ?? '') ===
+      (rawInherited.settings.httpProxyBypassRules ?? '')
+    : proxy.settings.httpProxyBypassRules === rawInherited.settings.httpProxyBypassRules
+  const unchanged = proxy.settings.httpProxyUrl === inheritedUrl && effectiveBypassMatches
   return !unchanged ? proxy.settings : null
 }
 

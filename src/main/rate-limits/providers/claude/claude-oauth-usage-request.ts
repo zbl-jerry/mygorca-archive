@@ -167,7 +167,8 @@ export async function requestClaudeOAuthEndpoint(
       const response = await client.fetchThroughProxy(
         accountProxy,
         url,
-        oauthRequestInit(token, options, signal)
+        oauthRequestInit(token, options, signal),
+        { bypassRuleStyle: 'no-proxy' }
       )
       failedAccountProxyBackoff.delete(proxyKey)
       return response
@@ -189,10 +190,7 @@ export async function requestClaudeOAuthEndpoint(
       )
     }
     options.onBeforeDispatch?.()
-    return client.fetchDirect(
-      url,
-      oauthRequestInit(token, options, signal, options.timeoutMs ?? API_TIMEOUT_MS)
-    )
+    return client.fetchDirect(url, oauthRequestInit(token, options, signal))
   }
   await ensureProxyFromEnvironment(url)
   if (signal?.aborted || options.shouldAbortBeforeSend?.()) {

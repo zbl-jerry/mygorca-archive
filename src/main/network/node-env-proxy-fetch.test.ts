@@ -438,4 +438,62 @@ describe('fetchWithNodeEnvProxy', () => {
     ).rejects.toThrow(/hang up|ECONNRESET/i)
     expect(originRequests).toBe(6)
   })
+
+  it('bypasses runtime env-proxy fetch via node:http(s) on fetchDirect and NO_PROXY-exempt hops', async () => {
+    const { key, cert } = createSelfSignedCertForHost('127.0.0.1')
+    const httpsOriginPort = await listen(
+      createHttpsServer({ key, cert }, (req, res) => {
+        res
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ path: req.url, auth: req.headers.authorization }))
+      }),
+      cleanups
+    )
+    const defaultCas = tls.getCACertificates('default')
+    tls.setDefaultCACertificates([...defaultCas, cert])
+    cleanups.push(() => tls.setDefaultCACertificates(defaultCas))
+
+    const trapProxy = await startProxy(cleanups, {})
+    const claudeProxy = await startProxy(cleanups, {
+      onHttp: (_req, res) =>
+        res.writeHead(302, { location: `https://127.0.0.1:${httpsOriginPort}/redirected` }).end()
+    })
+    vi.stubEnv('NODE_USE_ENV_PROXY', '1')
+    vi.stubEnv('HTTPS_PROXY', `http://127.0.0.1:${trapProxy.port}`)
+    vi.stubEnv('HTTP_PROXY', `http://127.0.0.1:${trapProxy.port}`)
+    vi.stubEnv('NO_PROXY', '')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
+      throw new Error('globalThis.fetch must not run when runtime fetch reads process.env proxies')
+    })
+    try {
+      const client = getMainHttpClient()
+      const directRes = await client.fetchDirect!(`https://127.0.0.1:${httpsOriginPort}/direct`, {
+        headers: { Authorization: 'Bearer direct-tok' }
+      })
+      expect(await directRes.json()).toEqual({ path: '/direct', auth: 'Bearer direct-tok' })
+
+      const exemptRes = await client.fetchThroughProxy!(
+        { httpProxyUrl: `http://127.0.0.1:${claudeProxy.port}`, httpProxyBypassRules: '127.0.0.1' },
+        `https://127.0.0.1:${httpsOriginPort}/exempt`,
+        { headers: { Authorization: 'Bearer exempt-tok' } },
+        { bypassRuleStyle: 'no-proxy' }
+      )
+      expect(await exemptRes.json()).toEqual({ path: '/exempt', auth: 'Bearer exempt-tok' })
+
+      const redirectedRes = await client.fetchThroughProxy!(
+        { httpProxyUrl: `http://127.0.0.1:${claudeProxy.port}`, httpProxyBypassRules: '127.0.0.1' },
+        'http://proxied.invalid/start',
+        { headers: { Authorization: 'Bearer leaked-if-kept' } },
+        { bypassRuleStyle: 'no-proxy' }
+      )
+      expect(redirectedRes.redirected).toBe(true)
+      expect(await redirectedRes.json()).toEqual({ path: '/redirected', auth: undefined })
+
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(trapProxy.connects).toEqual([])
+      expect(trapProxy.httpReqs).toEqual([])
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
 })

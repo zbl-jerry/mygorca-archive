@@ -53,11 +53,13 @@ async function routedProxies(
   { runtime, proxyDown }: { runtime?: 'wsl'; proxyDown?: boolean } = {}
 ): Promise<unknown[]> {
   const routed: unknown[] = []
+  const bypassStyles: unknown[] = []
   const response = (): Response => Response.json({ five_hour: { utilization: 12 } })
   setMainHttpClient({
     fetch: async () => response(),
-    fetchThroughProxy: async (proxy) => {
+    fetchThroughProxy: async (proxy, _url, _init, proxyOpts) => {
       routed.push(proxy)
+      bypassStyles.push(proxyOpts?.bypassRuleStyle)
       if (proxyDown) {
         throw new TypeError('net::ERR_PROXY_CONNECTION_FAILED')
       }
@@ -71,6 +73,7 @@ async function routedProxies(
     authPreparation: { configDir, envPatch: {}, provenance: 'system', runtime }
   })
   expect(usage.status).toBe('ok')
+  expect(bypassStyles.every((style) => style === 'no-proxy')).toBe(true)
   return routed
 }
 
@@ -336,4 +339,16 @@ it('keeps global HTTPS_PROXY on HTTP_PROXY-only override, enforces explicit dire
   expect(blockedSocks.status).toBe('error')
   expect(defaultProxySpy).toHaveBeenCalledTimes(1)
   expect(defaultFetchSpy).not.toHaveBeenCalled()
+
+  // Desktop settings-source bare bypass rule ('anthropic.com') does not cover subdomains in Chromium, so NO_PROXY='anthropic.com' still routes via fetchThroughProxy with no-proxy style.
+  writeSettings(join(configDir, 'settings.json'), {})
+  expect(
+    await routedProxies({
+      networkProxySettings: {
+        httpProxyUrl: 'http://127.0.0.1:8080',
+        httpProxyBypassRules: 'anthropic.com'
+      },
+      claudeAgentEnv: { NO_PROXY: 'anthropic.com' }
+    })
+  ).toEqual([{ httpProxyUrl: 'http://127.0.0.1:8080', httpProxyBypassRules: 'anthropic.com' }])
 })

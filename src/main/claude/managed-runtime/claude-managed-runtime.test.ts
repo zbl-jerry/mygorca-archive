@@ -40,13 +40,13 @@ describe('claudeUpdateChannel', () => {
 
   it('routes Claude runtime downloads through settings.json or agentEnv proxy and fails closed without proxy transport', async () => {
     const env = { CLAUDE_CONFIG_DIR: configDir, PROGRAMFILES: configDir }
-    const routed: { proxy: unknown; url: string }[] = []
+    const routed: { proxy: unknown; url: string; bypassRuleStyle?: string }[] = []
     const directFetch = vi.fn(async () => new Response('direct'))
     setMainHttpClient({
       appliesConfiguredProxy: true,
       fetch: directFetch,
-      fetchThroughProxy: async (proxy, url) => {
-        routed.push({ proxy, url })
+      fetchThroughProxy: async (proxy, url, _init, opts) => {
+        routed.push({ proxy, url, bypassRuleStyle: opts?.bypassRuleStyle })
         return new Response('proxied')
       },
       proxySession: () => null
@@ -70,7 +70,8 @@ describe('claudeUpdateChannel', () => {
           httpProxyUrl: 'http://127.0.0.1:8787',
           httpProxyBypassRules: 'localhost;.internal'
         },
-        url: 'https://downloads.claude.ai/claude-code-releases/stable'
+        url: 'https://downloads.claude.ai/claude-code-releases/stable',
+        bypassRuleStyle: 'no-proxy'
       }
     ])
     expect(directFetch).not.toHaveBeenCalled()
@@ -89,7 +90,8 @@ describe('claudeUpdateChannel', () => {
     expect(await fromAgentEnv.text()).toBe('proxied')
     expect(routed[1]).toEqual({
       proxy: { httpProxyUrl: 'http://127.0.0.1:8787', httpProxyBypassRules: '' },
-      url: 'https://downloads.claude.ai/claude-code-releases/2.1.0/manifest.json'
+      url: 'https://downloads.claude.ai/claude-code-releases/2.1.0/manifest.json',
+      bypassRuleStyle: 'no-proxy'
     })
 
     setMainHttpClient({ fetch: directFetch, proxySession: () => null })
