@@ -144,7 +144,9 @@ export function endBotTurnMemory(
     topicsAtStart: null,
     receiptAtStart: null,
     turnEpoch: endEpoch,
-    turnActive: true
+    turnActive: true,
+    unsettledTurn: true,
+    unsettledEpoch: endEpoch
   })
   return record
     .after(
@@ -247,19 +249,15 @@ export function endBotTurnMemory(
                 : ''
               : sessionId
         const start = receiptAtStart?.memory ?? ''
+        const diff = botMemoryChange(start, tagged.text)
+        const wrote = wroteMemoryFacts(ownRows, entry.folder, diff, start)
         const knownWrite =
           changed &&
           ((await alone()) ||
             (writer === sessionId &&
               receiptAtStart !== null &&
               onlyBotMemoryFactsChanged(start, tagged.text) &&
-              ((hasChange && start === before) ||
-                wroteMemoryFacts(
-                  ownRows,
-                  entry.folder,
-                  botMemoryChange(start, tagged.text),
-                  start
-                ))))
+              ((hasChange && start === before) || wrote)))
         const now = given.get(sessionId) ?? entry
         const uncompacted = compactionGeneration(sessionId) === compactionGen
         const ownMemory =
@@ -284,6 +282,9 @@ export function endBotTurnMemory(
             : null
         update(sessionId, {
           scannedThrough: scanned,
+          ...(now.turnEpoch === endEpoch || now.unsettledEpoch === endEpoch
+            ? { unsettledTurn: false, unsettledEpoch: null }
+            : {}),
           ...(settledAt !== null ? { lastTurnCompletedAt: settledAt, turnActive: false } : {}),
           ...(ownSoul !== null ? { soul: ownSoul } : {}),
           ...(ownMemory
