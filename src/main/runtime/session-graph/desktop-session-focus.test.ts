@@ -98,6 +98,37 @@ describe('desktop session focus publication', () => {
     expect(runtime.readActiveSessionId(WORKSPACE)).toBe('claude_B')
   })
 
+  it("notifies subscribers when main's own reinstall makes a reloading main window ready again", async () => {
+    const runtime = new OrcaRuntimeService()
+    const seen: (string | null | undefined)[] = []
+    const folders: (string | undefined)[] = []
+    const stop = runtime.onActiveSessionChanged(() => {
+      seen.push(runtime.readActiveSessionId(WORKSPACE))
+      folders.push(runtime.readActiveSessionFolder(WORKSPACE))
+    })
+    runtime.attachWindow(1)
+    await runtime.syncWindowGraph(1, {
+      tabs: [],
+      leaves: [],
+      rendererGeneration: 'renderer:main',
+      activeSessionIdsByWorkspace: { [WORKSPACE]: 'codex_A' },
+      activeSessionFoldersByWorkspace: { [WORKSPACE]: '/work/a' }
+    })
+    runtime.attachWindow(2)
+    await runtime.syncWindowGraph(2, { tabs: [], leaves: [], rendererGeneration: 'renderer:pop' })
+    expect(seen).toEqual(['codex_A'])
+    seen.length = 0
+    folders.length = 0
+
+    expect(runtime.markRendererReloading(1)).not.toBeNull()
+    expect(seen).toEqual([undefined])
+    await runtime.syncWindowGraph(1, { tabs: [], leaves: [] })
+
+    expect(seen).toEqual([undefined, 'codex_A'])
+    expect(folders).toEqual([undefined, '/work/a'])
+    stop()
+  })
+
   it('does not expose headless focus intentions or malformed identities as desktop selection', async () => {
     const runtime = new OrcaRuntimeService()
     await runtime.syncWindowGraph(HEADLESS_RUNTIME_WINDOW_ID, {

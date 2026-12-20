@@ -27,16 +27,25 @@ export abstract class OrcaRuntimeWithDesktopSessionFocus extends OrcaRuntimeWith
     return result
   }
 
+  protected isFocusReadable(): boolean {
+    return this.desktopSessionFocus.isReadable(this.isReadyFocusPublisher)
+  }
+
   protected commitRendererFocus(
     windowId: number,
     generation: string | null | undefined,
-    graph: RuntimeSyncWindowGraph
+    graph: RuntimeSyncWindowGraph,
+    wasReadable: boolean
   ): void {
-    this.desktopSessionFocus.publish(
+    const notified = this.desktopSessionFocus.publish(
       windowId,
       generation,
       graph.activeSessionIdsByWorkspace,
       graph.activeSessionFoldersByWorkspace
     )
+    // A generation-less reinstall by main can make the kept selection readable again without publishing.
+    if (!notified && !wasReadable && this.isFocusReadable()) {
+      this.desktopSessionFocus.notify()
+    }
   }
 }
