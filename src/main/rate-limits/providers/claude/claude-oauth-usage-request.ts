@@ -100,6 +100,8 @@ export type ClaudeUsageAccount = {
   /** The account's Claude folder, whose settings.json proxy Claude uses over the one Orca launches it with. */
   configDir: string
   networkProxySettings?: NetworkProxySettings
+  /** Per-agent env overrides configured for Claude (`agentDefaultEnv.claude`). */
+  agentEnv?: Readonly<Record<string, string>>
 }
 
 const FAILED_PROXY_BACKOFF_MS = 60_000
@@ -141,18 +143,18 @@ export async function requestClaudeOAuthEndpoint(
         account.configDir,
         client.appliesConfiguredProxy !== false && client.fetchThroughProxy
           ? account.networkProxySettings
-          : undefined
+          : undefined,
+        account.agentEnv,
+        { appWideUsesSecureProxyKeysOnly: client.appliesConfiguredProxy === false }
       )
     : null
   if (accountProxy?.httpProxyUrl) {
     if (signal?.aborted || options.shouldAbortBeforeSend?.()) {
       throw new DOMException('Request aborted before send', 'AbortError')
     }
-    // Fail closed: a resolved settings.json proxy must never leak tokens onto the app-wide route.
+    // Fail closed: a resolved Claude proxy must never leak tokens onto the app-wide route.
     if (!client.fetchThroughProxy) {
-      throw new Error(
-        'Claude account settings.json configures a proxy that this host cannot enforce for usage checks.'
-      )
+      throw new Error('Claude configures a proxy that this host cannot enforce for usage checks.')
     }
     const isPost = options.method === 'POST'
     const proxyKey = `${accountProxy.httpProxyUrl}\0${accountProxy.httpProxyBypassRules}`

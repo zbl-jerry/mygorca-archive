@@ -72,7 +72,7 @@ export abstract class RateLimitServiceTargetUsageRead extends RateLimitServiceAc
         isChargedAccountActive,
         resolveAuthPreparation: () => this.claudeAuthPreparationResolver?.(host),
         getCurrentReading: () => this.usageReading('claude'),
-        getNetworkProxySettings: () => this.networkProxySettingsResolver?.(),
+        getProxyOptions: () => this.claudeProxyOptions(),
         refreshClaude: () =>
           isStopped()
             ? Promise.resolve()
@@ -209,7 +209,7 @@ export abstract class RateLimitServiceTargetUsageRead extends RateLimitServiceAc
       authPreparation: preparation,
       allowPtyFallback: this.shouldAllowClaudePtyFallback(preparation),
       allowUsagePanelSupplement: this.shouldAllowClaudeUsagePanelSupplement(),
-      networkProxySettings: this.networkProxySettingsResolver?.(),
+      ...this.claudeProxyOptions(),
       signal: combinedSignal
     })
     if (isBlocked() || !this.isClaudeOAuthUsageEnabled()) {

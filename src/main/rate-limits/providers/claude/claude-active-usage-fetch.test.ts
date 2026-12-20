@@ -88,6 +88,11 @@ it("routes the usage request through the proxy in the account's settings.json", 
   expect(await routedProxies()).toEqual([
     { httpProxyUrl: 'http://127.0.0.1:7890', httpProxyBypassRules: 'localhost;api.anthropic.com' }
   ])
+  // Scheme-less host:port entries resolve as HTTP proxies, matching environment proxy parsing.
+  writeSettings(join(configDir, 'settings.json'), { HTTPS_PROXY: '127.0.0.1:7890' })
+  expect(await routedProxies()).toEqual([
+    { httpProxyUrl: 'http://127.0.0.1:7890', httpProxyBypassRules: '' }
+  ])
 })
 
 it('reads a settings.json saved with a UTF-8 BOM', async () => {
@@ -174,6 +179,20 @@ it('fails closed without calling the app-wide route when the settings proxy is d
     })
     expect(headless.status).toBe('error')
     expect(directFetch).not.toHaveBeenCalled()
+
+    // Malformed or unsupported-protocol proxy URLs in settings.json must also fail closed.
+    writeSettings(join(configDir, 'settings.json'), { HTTPS_PROXY: 'ftp://127.0.0.1:7890' })
+    setMainHttpClient({
+      fetch: directFetch,
+      fetchThroughProxy: proxiedFetch,
+      proxySession: () => null
+    })
+    const invalid = await fetchActiveClaudeRateLimits({
+      includeResetGrants: false,
+      authPreparation: { configDir, envPatch: {}, provenance: 'system' }
+    })
+    expect(invalid.status).toBe('error')
+    expect(directFetch).not.toHaveBeenCalled()
   } finally {
     vi.useRealTimers()
   }
@@ -214,4 +233,37 @@ it('gives slow proxied usage GETs the regular API timeout', async () => {
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('routes usage through agentDefaultEnv.claude over Orca proxy, lets settings.json win, scrubs inherited lowercase proxy, and fails closed without proxy transport', async () => {
+  setPlatform('linux')
+  vi.stubEnv('https_proxy', 'http://127.0.0.1:9999')
+  writeSettings(join(configDir, 'settings.json'), {})
+  expect(
+    await routedProxies({
+      ...orcaProxy,
+      claudeAgentEnv: { HTTPS_PROXY: 'http://127.0.0.1:8787', NO_PROXY: 'localhost,.local' }
+    })
+  ).toEqual([{ httpProxyUrl: 'http://127.0.0.1:8787', httpProxyBypassRules: 'localhost;.local' }])
+
+  writeSettings(join(configDir, 'settings.json'), {
+    https_proxy: 'http://127.0.0.1:7890'
+  })
+  expect(
+    await routedProxies({
+      ...orcaProxy,
+      claudeAgentEnv: { HTTPS_PROXY: 'http://127.0.0.1:8787' }
+    })
+  ).toEqual([{ httpProxyUrl: 'http://127.0.0.1:7890', httpProxyBypassRules: '' }])
+
+  writeSettings(join(configDir, 'settings.json'), {})
+  const directFetch = vi.fn(async () => Response.json({ five_hour: { utilization: 12 } }))
+  setMainHttpClient({ fetch: directFetch, proxySession: () => null })
+  const blocked = await fetchActiveClaudeRateLimits({
+    includeResetGrants: false,
+    claudeAgentEnv: { HTTPS_PROXY: 'http://127.0.0.1:8787' },
+    authPreparation: { configDir, envPatch: {}, provenance: 'system' }
+  })
+  expect(blocked.status).toBe('error')
+  expect(directFetch).not.toHaveBeenCalled()
 })
