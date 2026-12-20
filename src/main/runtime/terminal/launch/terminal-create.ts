@@ -106,7 +106,7 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
               command: launchOpts.command,
               claudeAgentTeamsSourceCommand: launchOpts.claudeAgentTeamsSourceCommand,
               claudeAgentTeamsMode: this.store?.getSettings?.().claudeAgentTeamsMode,
-              baseEnv: { ...process.env, ...baseEnv },
+              baseEnv,
               adoptedBeforeLaunch: null
             },
             preAllocatedHandle

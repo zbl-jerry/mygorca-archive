@@ -57,4 +57,28 @@ describe('prepareLocalCommitMessageAgentEnv', () => {
     const env = prepared.ok ? prepared.env : undefined
     expect(env?.CLAUDE_CONFIG_DIR).toBe(WSL_CONFIG_DIR)
   })
+
+  it('passes agentId to resolveBaseEnvironment for host launches, preserves CLAUDE_EFFORT, and skips host base for WSL', async () => {
+    const seen: (string | undefined)[] = []
+    const resolvers: CommitMessageAgentEnvironmentResolvers = {
+      resolveBaseEnvironment: async (agentId): Promise<Record<string, string>> => {
+        seen.push(agentId)
+        return agentId === 'claude'
+          ? { HTTPS_PROXY: 'http://127.0.0.1:8787', CLAUDE_EFFORT: 'high' }
+          : {}
+      }
+    }
+
+    const host = await prepareLocalCommitMessageAgentEnv('claude', resolvers)
+    expect(host).toMatchObject({
+      ok: true,
+      env: { HTTPS_PROXY: 'http://127.0.0.1:8787', CLAUDE_EFFORT: 'high' }
+    })
+
+    await prepareLocalCommitMessageAgentEnv('claude', resolvers, {
+      runtime: 'wsl',
+      wslDistro: 'Ubuntu'
+    })
+    expect(seen).toEqual(['claude'])
+  })
 })

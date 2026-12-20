@@ -11,7 +11,7 @@ import {
   ensureClaudeAgentTeamsShimDir,
   resolveClaudeAgentTeamsShimBin
 } from './claude-agent-teams-shim-env'
-import { applyClaudeLaunchPreparation } from '../../../claude-accounts/runtime-auth/environment'
+import { prepareClaudeAgentTeamsLeaderLaunch } from './claude-agent-teams-launch-env'
 import { worktreeIdsEqual } from '../../../../shared/worktree/id'
 import { splitPanePendingError } from './terminal-split-retry'
 import { TERMINAL_HANDLE_STALE_ERROR } from '../identity/terminal-identity-probe'
@@ -171,7 +171,12 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
     paneKey: string
     baseEnv?: Record<string, string>
     prepareAuth?: boolean
-  }): Promise<{ env: Record<string, string>; envToDelete: string[] }> {
+  }): Promise<{
+    env: Record<string, string>
+    envToDelete: string[]
+    command?: string
+    prefixArgs?: string[]
+  }> {
     const handle = this.getTerminalHandleForPaneKey(args.paneKey)
     if (!handle) {
       throw new Error('claude_agent_teams_requires_orca_terminal')
@@ -187,23 +192,39 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
     handle: string
     baseEnv?: Record<string, string>
     prepareAuth?: boolean
-  }): Promise<{ env: Record<string, string>; envToDelete: string[] }> {
-    const baseEnv = {
-      ...process.env,
-      ...args.baseEnv
-    }
-    const auth = args.prepareAuth && this.prepareClaudeAuth ? await this.prepareClaudeAuth() : null
-    const envToDelete = auth ? applyClaudeLaunchPreparation(baseEnv, auth) : []
+  }): Promise<{
+    env: Record<string, string>
+    envToDelete: string[]
+    command?: string
+    prefixArgs?: string[]
+  }> {
+    // Resolve command before registering the team so an unrunnable override never leaks a held handle.
+    const prepared = await prepareClaudeAgentTeamsLeaderLaunch({
+      baseEnv: args.baseEnv,
+      settings: args.prepareAuth ? this.store?.getSettings() : undefined,
+      prepareAuth:
+        args.prepareAuth && this.prepareClaudeAuth ? () => this.prepareClaudeAuth!() : undefined
+    })
     const shimDir = await ensureClaudeAgentTeamsShimDir()
-    const shimBin = resolveClaudeAgentTeamsShimBin(baseEnv)
+    const shimBin = resolveClaudeAgentTeamsShimBin(prepared.baseEnv)
     const launch = this.claudeAgentTeams.createLaunchEnv({
       leaderHandle: args.handle,
-      baseEnv,
+      baseEnv: prepared.baseEnv,
       shimDir,
-      shimBin
+      shimBin,
+      extraEnv: prepared.extraEnv,
+      envToDelete: prepared.envToDelete
     })
-    const env = auth ? { ...auth.envPatch, ...launch.env } : launch.env
-    return { env, envToDelete }
+    return {
+      env: launch.env,
+      envToDelete: prepared.envToDelete,
+      ...(prepared.commandOverride
+        ? {
+            command: prepared.commandOverride.command,
+            prefixArgs: prepared.commandOverride.prefixArgs
+          }
+        : {})
+    }
   }
 
   shareClaudeAgentTeamsLeadMcpEnv(leadEnv: Readonly<Record<string, string>>): void {

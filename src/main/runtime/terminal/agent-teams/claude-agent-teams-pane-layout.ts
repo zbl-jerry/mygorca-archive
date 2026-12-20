@@ -1,3 +1,4 @@
+import { overlayWithScrubbedProxyEnv } from '../../agent-session/environment/structured-agent-launch-env'
 import type { AgentTeam, TeamPane } from './claude-agent-teams-types'
 
 export type SplitTarget = { pane: TeamPane; direction: 'horizontal' | 'vertical' }
@@ -8,8 +9,7 @@ export function paneEnv(
   extraEnv?: Record<string, string>
 ): Record<string, string> {
   return {
-    ...team.baseEnv,
-    ...extraEnv,
+    ...overlayWithScrubbedProxyEnv(team.baseEnv, extraEnv, extraEnv, process.platform),
     TMUX_PANE: fakePaneId,
     ORCA_AGENT_TEAMS_LEADER_PANE: team.leaderPane
   }

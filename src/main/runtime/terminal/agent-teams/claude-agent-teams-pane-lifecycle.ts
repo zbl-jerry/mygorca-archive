@@ -1,6 +1,7 @@
 import type { AgentTeam, AgentTeamsTerminalApi, TeamPane } from './claude-agent-teams-types'
 import type { RuntimeTerminalSplit } from '../../../../shared/terminal/runtime/runtime-terminal-contracts'
 import { describeUnconfirmedAgentStop } from '../../../../shared/terminal/pty/lifecycle/pty-liveness-verdict'
+import { overriddenGlobalProxyEnvKeys } from '../../agent-session/environment/structured-agent-launch-env'
 import {
   findFallbackTeammatePane,
   paneEnv,
@@ -32,11 +33,23 @@ export async function splitTeammate<T>(
   const preAllocatedHandle = api.allocateTerminalHandle()
   team.startingHandles.add(preAllocatedHandle)
   try {
+    const caseInsensitive = process.platform === 'win32'
+    const explicitKeys = new Set(
+      Object.keys(opts.extraEnv ?? {}).map((key) => (caseInsensitive ? key.toUpperCase() : key))
+    )
+    const teamDeletions = (team.envToDelete ?? []).filter(
+      (key) => !explicitKeys.has(caseInsensitive ? key.toUpperCase() : key)
+    )
+    const extraProxyDeletions = overriddenGlobalProxyEnvKeys(
+      opts.extraEnv,
+      team.baseEnv,
+      process.platform
+    )
     const split = await api.splitTerminal(fromHandle, {
       direction: opts.direction,
       command: opts.command,
       env: paneEnv(team, opts.fakePaneId, opts.extraEnv),
-      envToDelete: ['TERM_PROGRAM'],
+      envToDelete: [...new Set(['TERM_PROGRAM', ...teamDeletions, ...extraProxyDeletions])],
       activate: false,
       preAllocatedHandle
     })

@@ -7,15 +7,23 @@ const PRINT_ARGS = ['/bin/sh', '-c', 'printf "<%s>\\n" "$@"', 'teammate']
 const SPECIAL_ARGS = ['two words', '', "single'quote", 'back\\slash']
 const EXPECTED_OUTPUT = "<two words>\n<>\n<single'quote>\n<back\\slash>\n"
 
-function createTeamHarness(options?: { shell?: string; confirmStop?: boolean }) {
+function createTeamHarness(options?: {
+  shell?: string
+  confirmStop?: boolean
+  extraEnv?: Record<string, string>
+  envToDelete?: string[]
+}) {
   const service = new ClaudeAgentTeamsService()
   const team = service.createLaunchEnv({
     leaderHandle: 'leader',
     baseEnv: options?.shell ? { SHELL: options.shell } : {},
     shimDir: '/shim',
-    shimBin: null
+    shimBin: null,
+    extraEnv: options?.extraEnv,
+    envToDelete: options?.envToDelete
   })
   const commands: (string | undefined)[] = []
+  const splitCalls: { env?: Record<string, string>; envToDelete?: string[] }[] = []
   const handleStates = new Map<string, TerminalSourceState>([['leader', 'live']])
   let nextHandle = 0
   let confirmStop = options?.confirmStop ?? true
@@ -28,7 +36,7 @@ function createTeamHarness(options?: { shell?: string; confirmStop?: boolean }) 
   }
   const api: AgentTeamsTerminalApi = {
     allocateTerminalHandle: () => `teammate-${++nextHandle}`,
-    async splitTerminal(fromHandle, { command, preAllocatedHandle }) {
+    async splitTerminal(fromHandle, { command, preAllocatedHandle, env, envToDelete }) {
       if (splitGate) {
         const gate = splitGate
         splitGate = null
@@ -40,6 +48,7 @@ function createTeamHarness(options?: { shell?: string; confirmStop?: boolean }) 
         throw new Error('terminal_exited')
       }
       commands.push(command)
+      splitCalls.push({ env, envToDelete })
       if (failNextSplitWith) {
         const error = failNextSplitWith
         failNextSplitWith = null
@@ -76,6 +85,7 @@ function createTeamHarness(options?: { shell?: string; confirmStop?: boolean }) 
   return {
     tmux,
     commands,
+    splitCalls,
     setHandleState: (handle: string, state: TerminalSourceState) => {
       handleStates.set(handle, state)
     },
@@ -275,5 +285,41 @@ describe('agent-teams tmux concurrency and lifecycle invariants', () => {
 
     // kill-pane -a must refuse loudly instead of killing the target pane.
     expect((await tmux(['kill-pane', '-a', '-t', '%1'])).stderr).toContain('unsupported flag: -a')
+  })
+
+  it('propagates leader settings env and envToDelete into spawned teammate panes without deleting explicit -e overrides', async () => {
+    const { tmux, splitCalls } = createTeamHarness({
+      extraEnv: { HTTPS_PROXY: 'http://127.0.0.1:8787', CLAUDE_CONFIG_DIR: '/homes/b' },
+      envToDelete: ['https_proxy', 'ALL_PROXY', 'NO_PROXY', 'CLAUDE_CODE_OAUTH_TOKEN']
+    })
+
+    const split = await tmux(['split-window', '-P', '-F', '#{pane_id}', '--', 'claude'])
+
+    expect(split.exitCode).toBe(0)
+    expect(splitCalls[0]?.env).toMatchObject({
+      HTTPS_PROXY: 'http://127.0.0.1:8787',
+      CLAUDE_CONFIG_DIR: '/homes/b'
+    })
+    expect(splitCalls[0]?.envToDelete).toEqual([
+      'TERM_PROGRAM',
+      'https_proxy',
+      'ALL_PROXY',
+      'NO_PROXY',
+      'CLAUDE_CODE_OAUTH_TOKEN'
+    ])
+
+    const explicitNoProxy = await tmux([
+      'split-window',
+      '-P',
+      '-F',
+      '#{pane_id}',
+      '-e',
+      'NO_PROXY=corp.internal',
+      '--',
+      'claude'
+    ])
+    expect(explicitNoProxy.exitCode).toBe(0)
+    expect(splitCalls[1]?.env?.NO_PROXY).toBe('corp.internal')
+    expect(splitCalls[1]?.envToDelete).not.toContain('NO_PROXY')
   })
 })

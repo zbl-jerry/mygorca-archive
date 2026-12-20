@@ -61,6 +61,10 @@ export class ClaudeAgentTeamsService {
     shimDir: string
     /** Absolute path only; null leaves the var unset so the shim refuses to guess a cwd-relative CLI. */
     shimBin: string | null
+    /** Leader-resolved settings/auth env propagated to both the leader and spawned teammate panes. */
+    extraEnv?: Record<string, string>
+    /** Inherited env keys teammates must drop (e.g. scrubbed global proxy aliases and OAuth token). */
+    envToDelete?: string[]
   }): AgentTeamsLaunchEnv {
     const teamId = `team-${randomUUID()}`
     const token = randomBytes(32).toString('base64url')
@@ -71,7 +75,16 @@ export class ClaudeAgentTeamsService {
       .filter(Boolean)
       .join(process.platform === 'win32' ? ';' : ':')
     const tmuxValue = `${CLAUDE_AGENT_TEAMS_TMUX_DIR}${teamId},0,1`
+    // Drop any PATH spelling from extraEnv because `pathValue` already incorporates `args.baseEnv[pathKey]`.
+    const extraEnv = args.extraEnv
+      ? Object.fromEntries(
+          Object.entries(args.extraEnv).filter(([key]) =>
+            process.platform === 'win32' ? key.toLowerCase() !== 'path' : key !== pathKey
+          )
+        )
+      : undefined
     const env: Record<string, string> = {
+      ...extraEnv,
       CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
       [pathKey]: pathValue,
       TMUX: tmuxValue,
@@ -92,7 +105,10 @@ export class ClaudeAgentTeamsService {
     if (args.baseEnv.ORCA_ENVIRONMENT) {
       env.ORCA_ENVIRONMENT = args.baseEnv.ORCA_ENVIRONMENT
     }
-    Object.assign(env, teammateMcpRelayEnv(args.baseEnv))
+    const relayEnv = teammateMcpRelayEnv(args.baseEnv)
+    Object.assign(env, relayEnv)
+    const relayKeys = new Set(Object.keys(relayEnv))
+    const filteredEnvToDelete = args.envToDelete?.filter((key) => !relayKeys.has(key))
 
     const leader: TeamPane = { fakePaneId: leaderPane, handle: args.leaderHandle, index: 0 }
     this.teams.set(teamId, {
@@ -109,6 +125,9 @@ export class ClaudeAgentTeamsService {
           ? args.baseEnv.ComSpec?.trim() || 'cmd.exe'
           : process.env.SHELL?.trim() || '/bin/sh'),
       baseEnv: env,
+      ...(filteredEnvToDelete && filteredEnvToDelete.length > 0
+        ? { envToDelete: [...filteredEnvToDelete] }
+        : {}),
       panes: new Map([[leaderPane, leader]]),
       startingHandles: new Set(),
       paneOrder: [leaderPane],
@@ -125,7 +144,12 @@ export class ClaudeAgentTeamsService {
   shareLeadMcpRelayEnv(leadEnv: Readonly<Record<string, string | undefined>>): void {
     const team = this.teams.get(leadEnv.ORCA_AGENT_TEAMS_TEAM_ID ?? '')
     if (team && team.token === leadEnv.ORCA_AGENT_TEAMS_TOKEN) {
-      Object.assign(team.baseEnv, teammateMcpRelayEnv(leadEnv))
+      const relayEnv = teammateMcpRelayEnv(leadEnv)
+      Object.assign(team.baseEnv, relayEnv)
+      if (team.envToDelete && Object.keys(relayEnv).length > 0) {
+        const relayKeys = new Set(Object.keys(relayEnv))
+        team.envToDelete = team.envToDelete.filter((key) => !relayKeys.has(key))
+      }
     }
   }
 

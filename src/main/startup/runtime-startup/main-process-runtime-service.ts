@@ -244,10 +244,10 @@ export function configureRuntimeServices(
       return prepareCodexRuntimeHomeForLaunch(target)
     },
     prepareForClaudeLaunch: (target) => core.claudeRuntimeAuth!.prepareForClaudeLaunch(target),
-    resolveBaseEnvironment: async () => {
-      const { resolveHostAgentBaseEnvironment } =
+    resolveBaseEnvironment: async (agentId) => {
+      const { resolveHostAgentLaunchEnvironment } =
         await import('../../runtime/agent-session/environment/structured-agent-shell-environment')
-      return resolveHostAgentBaseEnvironment(store.getSettings())
+      return resolveHostAgentLaunchEnvironment(store.getSettings(), agentId)
     }
   })
 }
