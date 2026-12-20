@@ -11,6 +11,7 @@ import {
   reportNeverReadyWorkerStart,
   readWorkerStartScreen
 } from '../../../../../../orchestration/workers/turn-stops/awaiting-worker-start-report'
+import { workerAgentFallbackHandOff } from '../../../../../../orchestration/workers/turn-stops/worker-agent-fallback-handoff'
 import {
   freshLaunchPtyId,
   waitForWorkerAgentReady
@@ -150,7 +151,8 @@ async function watch(start: AwaitingWorkerStart, signal: AbortSignal, clock: Rea
         dispatchId,
         terminalHandle,
         blocked,
-        clock.readyBy()
+        clock.readyBy(),
+        workerAgentFallbackHandOff(runtime)
       )
     }
     for (;;) {
@@ -231,7 +233,8 @@ async function watch(start: AwaitingWorkerStart, signal: AbortSignal, clock: Rea
           dispatchId,
           terminalHandle,
           wait.blockedReason,
-          clock.readyBy()
+          clock.readyBy(),
+          workerAgentFallbackHandOff(runtime)
         )
       }
       blocked = wait.blockedReason

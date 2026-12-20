@@ -20,6 +20,11 @@ the user named earlier. A retry or a fresh start here carries
 changes; the same start against an unchanged failure (an unreachable host)
 fails the same way, so report it instead.
 
+A worker started with `--fallback-agent` retries itself on the next agent in
+its list when its agent hits a usage limit or waits on a sign-in. You get a
+status naming the new Dispatch; wait for that worker's report instead of
+retrying.
+
 `worker-stop` exits 1 with `stop_unknown` when it cannot prove the agent
 stopped; check `worker-show` before acting again.
 

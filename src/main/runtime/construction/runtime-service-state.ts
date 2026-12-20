@@ -308,7 +308,7 @@ export abstract class OrcaRuntimeWithStopRequestedPtyIds extends OrcaRuntimeWith
     isChatMailbox: (mailbox) =>
       typeof structuredMailboxCustody(mailbox, this._orchestrationDb) === 'object',
     coordinatorApprovals: () => this.coordinatorApprovalsEnabled(),
-    ...hostWorkerTurnStopDeps(() => this.workerTurnStopReportDeps)
+    ...hostWorkerTurnStopDeps(() => this.workerTurnStopReportDeps, this)
   }
 
   /** This machine's own setting: it runs the worker, so it decides whether an agent may allow its prompts. */
