@@ -26,6 +26,25 @@ function definedStringEntries(
   )
 }
 
+function deleteEnvKeys(
+  env: Record<string, string>,
+  keys: readonly string[],
+  platform: NodeJS.Platform
+): void {
+  if (platform === 'win32') {
+    const upper = new Set(keys.map((key) => key.toUpperCase()))
+    for (const existing of Object.keys(env)) {
+      if (upper.has(existing.toUpperCase())) {
+        delete env[existing]
+      }
+    }
+    return
+  }
+  for (const key of keys) {
+    delete env[key]
+  }
+}
+
 /** Only the exact allocation belongs to this start until the process accepts it. */
 export function terminalCreateTeamAllocation(teams: ClaudeAgentTeamsService) {
   let teamId: string | undefined
@@ -71,16 +90,24 @@ export function terminalCreateTeamAllocation(teams: ClaudeAgentTeamsService) {
         rawExplicit,
         process.platform
       )
-      for (const key of callerEnvToDelete) {
-        delete combinedExplicit[key]
+      deleteEnvKeys(combinedExplicit, callerEnvToDelete, process.platform)
+      const cleanedAgentEnv = launchConfig?.agentEnv
+        ? overlayWithScrubbedProxyEnv(launchConfig.agentEnv, {}, rawExplicit, process.platform)
+        : undefined
+      if (cleanedAgentEnv) {
+        deleteEnvKeys(cleanedAgentEnv, callerEnvToDelete, process.platform)
       }
+      const cleanedLaunchConfig =
+        launchConfig && cleanedAgentEnv
+          ? { ...launchConfig, agentEnv: cleanedAgentEnv }
+          : launchConfig
       const explicitProxyEnv = extractExplicitProxyEnv(combinedExplicit)
       const explicitAccountEnv = extractExplicitClaudeAccountEnv(combinedExplicit)
       // Keep leader account-routing keys out of plan.env so saved launchConfig.agentEnv never captures them.
       const nonAccountAgentEnv = Object.fromEntries(
         Object.entries(combinedExplicit).filter(
           ([key]) =>
-            Object.hasOwn(launchConfig?.agentEnv ?? {}, key) &&
+            Object.hasOwn(cleanedAgentEnv ?? {}, key) &&
             !CLAUDE_ACCOUNT_PROPAGATED_UPPER_KEYS.has(key.toUpperCase())
         )
       )
@@ -99,7 +126,7 @@ export function terminalCreateTeamAllocation(teams: ClaudeAgentTeamsService) {
       ]
       const mergedBaseEnv = args.baseEnv ?? { ...process.env, ...args.explicitEnv }
       const built = await buildRuntimeAgentTeamsLaunchPlan({
-        launchConfig,
+        launchConfig: cleanedLaunchConfig,
         command,
         claudeAgentTeamsSourceCommand,
         claudeAgentTeamsMode: args.claudeAgentTeamsMode,

@@ -276,6 +276,7 @@ describe('Claude Agent Teams leader auth', () => {
 
       // Native team allocation scrubs conflicting launchConfig.agentEnv proxy aliases and keeps account vars out of plan.env.
       vi.stubEnv('HOME', dir)
+      vi.stubEnv('USERPROFILE', dir)
       const allocPlatformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
       const allocService = new ClaudeAgentTeamsService()
       const alloc = terminalCreateTeamAllocation(allocService)
@@ -304,6 +305,9 @@ describe('Claude Agent Teams leader auth', () => {
         expect(allocated.plan?.env.https_proxy).toBeUndefined()
         expect(allocated.plan?.env.CLAUDE_CONFIG_DIR).toBeUndefined()
         expect(allocated.effectiveLaunchConfig?.agentEnv.CLAUDE_CONFIG_DIR).toBeUndefined()
+        expect(allocated.effectiveLaunchConfig?.agentEnv.https_proxy).toBeUndefined()
+        expect(allocated.effectiveLaunchConfig?.agentEnv.HTTPS_PROXY).toBe('http://127.0.0.1:8787')
+        expect(allocated.effectiveLaunchConfig?.agentEnv.CUSTOM_FLAG).toBe('1')
         expect(allocated.plan?.envToDelete).toContain('https_proxy')
         const allocSplit = captureSplit('teammate-alloc')
         await allocService.handleTmuxCompat(
@@ -318,6 +322,23 @@ describe('Claude Agent Teams leader auth', () => {
         expect(allocSplit.splits[0]?.env?.CLAUDE_CONFIG_DIR).toBe('/homes/account-b')
         expect(allocSplit.splits[0]?.env?.HTTPS_PROXY).toBe('http://127.0.0.1:8787')
         expect(allocSplit.splits[0]?.env?.https_proxy).toBeUndefined()
+
+        // Resuming from the saved effectiveLaunchConfig preserves CUSTOM_FLAG and HTTPS_PROXY without reviving https_proxy.
+        const resumed = await alloc.prepare(
+          {
+            launchConfig: allocated.effectiveLaunchConfig,
+            command: 'claude',
+            claudeAgentTeamsMode: 'native-panes-shim',
+            baseEnv: { PATH: '/usr/bin', ORCA_AGENT_TEAMS_SHIM_BIN: '/usr/local/bin/orca' },
+            explicitEnv: {},
+            adoptedBeforeLaunch: null
+          },
+          'leader-alloc-resume'
+        )
+        expect(resumed.plan?.env.HTTPS_PROXY).toBe('http://127.0.0.1:8787')
+        expect(resumed.plan?.env.https_proxy).toBeUndefined()
+        expect(resumed.effectiveLaunchConfig?.agentEnv.https_proxy).toBeUndefined()
+        expect(resumed.effectiveLaunchConfig?.agentEnv.CUSTOM_FLAG).toBe('1')
       } finally {
         alloc.release()
         allocPlatformSpy.mockRestore()
