@@ -217,7 +217,9 @@ export function applyWindowlessChatTabEntries(
 
 /** Build the runtime's serialized chat-tab layout queue with batched partition commits. */
 export function createRuntimeChatTabLayoutQueue(host: {
-  store: () => (Pick<RuntimeStore, 'applyChatTabBatch'> & SavedPartitionCacheOwner) | null
+  store: () =>
+    | (Pick<RuntimeStore, 'applyChatTabBatch' | 'getHeldLayouts'> & SavedPartitionCacheOwner)
+    | null
   sessionOf: (worktreeId: string) => WorkspaceSessionState | null
   hostIdOf: (worktreeId: string) => WorkspaceSessionPartitionId
   hostIdsForTab: (worktreeId: string, tabId: string) => WorkspaceSessionPartitionId[]
@@ -237,6 +239,8 @@ export function createRuntimeChatTabLayoutQueue(host: {
     sessionOf: host.sessionOf,
     hostIdOf: host.hostIdOf,
     cacheOwner: host.store,
+    emptyGroupsOf: (hostId, worktreeId) =>
+      host.store()?.getHeldLayouts?.(hostId)?.[worktreeId]?.emptyGroups,
     apply: host.apply,
     applyBatch: (changes) =>
       applyQueuedChatTabBatch(changes, {
