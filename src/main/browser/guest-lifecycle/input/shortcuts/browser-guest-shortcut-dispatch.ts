@@ -211,12 +211,14 @@ export function forwardGuestShortcutInput(
   ) {
     renderer.send('ui:toggleProjectsCollapse')
   } else if (
+    !mayBeAltGraph &&
     !textInputOwnsComposition(input) &&
     keybindingMatchesAction('tabGroup.toggleMaximize', input, process.platform, keybindings)
   ) {
-    // The renderer owns tab-group layout; name the guest's workspace so a floating panel zooms itself.
+    // The renderer owns tab-group layout; name the guest's workspace and browser tab so focus shifts target the invoked split.
     renderer.send('ui:toggleTabGroupMaximize', {
-      worktreeId: resolveWorktreeId?.(browserTabId) ?? undefined
+      worktreeId: resolveWorktreeId?.(browserTabId) ?? undefined,
+      browserWorkspaceId: page ? resolveWorkspaceId?.(browserTabId) || undefined : undefined
     })
   } else if (action?.type === 'toggleLeftSidebar') {
     // Why: Orca takes Mod+B over page shortcuts, as it does in terminals and editors.
