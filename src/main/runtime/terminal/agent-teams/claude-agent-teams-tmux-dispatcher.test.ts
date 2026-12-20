@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
+import { MCP_TOKEN_ENV } from '../../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { ClaudeAgentTeamsService } from './claude-agent-teams-service'
 import type { AgentTeamsTerminalApi, TerminalSourceState } from './claude-agent-teams-types'
 
@@ -321,5 +322,55 @@ describe('agent-teams tmux concurrency and lifecycle invariants', () => {
     expect(explicitNoProxy.exitCode).toBe(0)
     expect(splitCalls[1]?.env?.NO_PROXY).toBe('corp.internal')
     expect(splitCalls[1]?.envToDelete).not.toContain('NO_PROXY')
+
+    // Relay-enabled teams keep loopback NO_PROXY even when a pane overrides HTTPS_PROXY, and inherit late-prepared Claude auth.
+    const relayService = new ClaudeAgentTeamsService()
+    const relayTeam = relayService.createLaunchEnv({
+      leaderHandle: 'leader',
+      baseEnv: {
+        [MCP_TOKEN_ENV]: 'relay-tok',
+        NO_PROXY: 'corp.old,127.0.0.1,localhost,::1',
+        no_proxy: 'corp.old,127.0.0.1,localhost,::1'
+      },
+      shimDir: '/shim',
+      shimBin: null,
+      extraEnv: { HTTPS_PROXY: 'http://127.0.0.1:8787' },
+      envToDelete: ['https_proxy', 'NO_PROXY', 'no_proxy']
+    })
+    relayService.shareLeadMcpRelayEnv(relayTeam.env, {
+      provenance: 'profile:b',
+      envPatch: { CLAUDE_CONFIG_DIR: '/homes/b' }
+    })
+    let relaySplit: { env?: Record<string, string>; envToDelete?: string[] } | undefined
+    const unexpected = (): never => {
+      throw new Error('unexpected')
+    }
+    const relayRes = await relayService.handleTmuxCompat(
+      {
+        ...relayTeam,
+        envPane: relayTeam.leaderPane,
+        argv: ['split-window', '-P', '-e', 'HTTPS_PROXY=http://127.0.0.1:9999', '--', 'claude']
+      },
+      {
+        allocateTerminalHandle: () => 'tm-1',
+        splitTerminal: async (_from, opts) => {
+          relaySplit = { env: opts.env, envToDelete: opts.envToDelete }
+          return { handle: 'tm-1', tabId: 'tab', paneRuntimeId: 1, leafId: 'leaf' }
+        },
+        readTerminal: unexpected,
+        sendTerminal: unexpected,
+        focusTerminal: unexpected,
+        closeTerminal: unexpected,
+        showTerminal: unexpected
+      }
+    )
+    expect(relayRes.exitCode).toBe(0)
+    expect(relaySplit?.env?.HTTPS_PROXY).toBe('http://127.0.0.1:9999')
+    expect(relaySplit?.env?.CLAUDE_CONFIG_DIR).toBe('/homes/b')
+    expect(relaySplit?.env?.NO_PROXY).toContain('127.0.0.1')
+    expect(relaySplit?.env?.NO_PROXY).not.toContain('corp.old')
+    expect(relaySplit?.envToDelete).not.toContain('NO_PROXY')
+    expect(relaySplit?.envToDelete).not.toContain('no_proxy')
+    expect(relaySplit?.envToDelete).toContain('CLAUDE_CODE_OAUTH_TOKEN')
   })
 })

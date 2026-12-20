@@ -1,18 +1,49 @@
+import { buildWindowsCmdShimCommandLine } from '@orca/process-host/windows-command-line'
+import { waitForPromiseWithSignal } from '../../../shared/concurrency/abort-signal-reason'
 import { quotePosixShell } from '../../../shared/shell/launch/shell-argument-quoting'
-import { overlayEnvironmentVariables } from '../../../shared/shell/launch/environment-overlay'
+import {
+  buildWslExecArgs,
+  buildWslLoginShellCommand
+} from '../../../shared/shell/wsl/wsl-login-shell-command'
+import type { WindowsHostInteractiveLoginSpawn } from '../../providers/shell-launch/windows/windows-interactive-login-spawn'
+import {
+  overlayEnvironmentVariables,
+  readEnvironmentVariable
+} from '../../../shared/shell/launch/environment-overlay'
 import {
   PROXY_ENVIRONMENT_KEYS,
   type NetworkProxySettings
 } from '../../../shared/network/network-proxy'
+import { structuredAgentCommandPlan } from '../../../shared/agent-launch/startup/tui-agent-launch-command-override'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
 import { isAgentSessionPreSpawnError } from '../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
 import { resolveStructuredAgentCommandAsync } from '../../native-chat/agent-launch/structured-agent-command-resolution'
 import {
-  configuredProxyEnvUnder,
+  configuredProxyEnvForScrubbedOverride,
+  extractExplicitProxyEnv,
+  overriddenGlobalProxyEnvKeys,
   readExplicitAgentDefaultEnv,
   scrubOverriddenProxyEnv
 } from '../../runtime/agent-session/environment/structured-agent-launch-env'
-import type { ClaudeCommandOptions } from './claude-command-process'
+
+export type ClaudeCommandConfig = {
+  windowsPath: string
+  linuxPath: string | null
+  wslDistro: string | null
+}
+
+export type ClaudeCommandOptions = {
+  signal?: AbortSignal
+  keepStdinOpen?: boolean
+  /** BROWSER for Claude, as Claude's own host sees the path. */
+  browser?: string
+  onStdout?: (text: string) => void
+  /** Requires `keepStdinOpen`. */
+  onStdin?: (send: (text: string) => void) => void
+  networkProxySettings?: NetworkProxySettings
+  agentCommandOverride?: string
+  agentEnv?: Readonly<Record<string, string>>
+}
 
 export type HostClaudeInvocation = {
   command: string
@@ -31,6 +62,36 @@ const CLAUDE_LOGIN_ALLOWED_UPPER_ENV_KEYS = new Set([
   'SSL_CERT_FILE',
   'SSL_CERT_DIR'
 ])
+
+const WINDOWS_ABSOLUTE_OR_UNC_PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\)/
+
+function isClaudeBinaryToken(token: string, platform: NodeJS.Platform): boolean {
+  const parts = platform === 'win32' ? token.split(/[\\/]/) : token.split('/')
+  const base = parts.at(-1) ?? ''
+  if (platform === 'win32') {
+    return base.toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, '') === 'claude'
+  }
+  return base === 'claude'
+}
+
+/** Keep wrapper prefix tokens (e.g. `hicc run claude`) but drop Claude's own option flags so they never swallow `auth` or leak into Agent Teams. */
+export function claudeSubcommandPrefixArgs(
+  program: string,
+  prefixArgs: readonly string[],
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  if (isClaudeBinaryToken(program, platform)) {
+    return prefixArgs[0]?.startsWith('-') ? [] : [...prefixArgs]
+  }
+  for (let index = prefixArgs.length - 1; index >= 0; index -= 1) {
+    if (isClaudeBinaryToken(prefixArgs[index]!, platform)) {
+      return prefixArgs[index + 1]?.startsWith('-')
+        ? prefixArgs.slice(0, index + 1)
+        : [...prefixArgs]
+    }
+  }
+  return [...prefixArgs]
+}
 
 export function pickClaudeLoginAgentEnv(
   agentEnv: Readonly<Record<string, string>> | undefined
@@ -71,19 +132,43 @@ export function formatClaudeCommandOverrideError(error: unknown): unknown {
 
 export async function resolveClaudeCommandOverrideAsync(
   override: string,
-  agentEnv: Readonly<Record<string, string>> | undefined
+  agentEnv: Readonly<Record<string, string>> | undefined,
+  signal?: AbortSignal,
+  platform: NodeJS.Platform = process.platform
 ): Promise<HostClaudeInvocation> {
-  const safeAgentEnv = pickClaudeLoginAgentEnv(agentEnv)
+  if (signal?.aborted) {
+    throw new Error('Claude sign-in was cancelled.')
+  }
+  const rawSafeEnv = pickClaudeLoginAgentEnv(agentEnv)
+  const normalizedEnv =
+    platform === 'win32' ? overlayEnvironmentVariables({}, rawSafeEnv, platform) : rawSafeEnv
+  const configuredPath = readEnvironmentVariable(normalizedEnv, 'PATH', platform)
   // Fail closed: any non-empty Command override must resolve as a runnable program instead of silently running stock claude.
-  const resolved = await resolveStructuredAgentCommandAsync('claude', {
-    agentCmdOverrides: { claude: override },
-    ...(Object.keys(safeAgentEnv).length > 0 ? { agentDefaultEnv: { claude: safeAgentEnv } } : {})
-  }).catch((error: unknown) => {
+  const resolved = await waitForPromiseWithSignal(
+    resolveStructuredAgentCommandAsync(
+      'claude',
+      {
+        agentCmdOverrides: { claude: override },
+        ...(Object.keys(normalizedEnv).length > 0
+          ? { agentDefaultEnv: { claude: normalizedEnv } }
+          : {})
+      },
+      {
+        platform,
+        ...(configuredPath !== undefined ? { pathEnv: configuredPath } : {}),
+        ...(signal ? { signal } : {})
+      }
+    ),
+    signal
+  ).catch((error: unknown) => {
+    if (signal?.aborted) {
+      throw new Error('Claude sign-in was cancelled.')
+    }
     throw formatClaudeCommandOverrideError(error)
   })
   return {
     command: resolved.command,
-    prefixArgs: resolved.prefixArgs,
+    prefixArgs: claudeSubcommandPrefixArgs(resolved.command, resolved.prefixArgs, platform),
     isExplicitOverride: true
   }
 }
@@ -102,7 +187,7 @@ export function claudeHostLoginEnv(
   if (hasAgentEnv) {
     scrubOverriddenProxyEnv(base, safeAgentEnv, process.platform)
   }
-  const proxyEnv = configuredProxyEnvUnder(networkProxySettings, [
+  const proxyEnv = configuredProxyEnvForScrubbedOverride(networkProxySettings, [
     hasAgentEnv ? safeAgentEnv : undefined
   ])
   const agentOverlay = overlayEnvironmentVariables(proxyEnv, safeAgentEnv, process.platform)
@@ -120,14 +205,105 @@ export function claudeHostLoginEnv(
 export function wslClaudeCommand(
   linuxPath: string,
   args: string[],
-  browser: string | undefined
+  browser: string | undefined,
+  options?: {
+    agentCommandOverride?: string
+    networkProxySettings?: NetworkProxySettings
+    agentEnv?: Readonly<Record<string, string>>
+  }
 ): string {
-  const claude = `claude ${args.map(quotePosixShell).join(' ')}`
-  const configDir = `CLAUDE_CONFIG_DIR=${quotePosixShell(linuxPath)}`
+  const override = options?.agentCommandOverride?.trim() ?? ''
+  let argv: string[] = ['claude', ...args]
+  if (override) {
+    const plan = structuredAgentCommandPlan(override, 'linux')
+    const invalidLinuxProgram =
+      !plan ||
+      WINDOWS_ABSOLUTE_OR_UNC_PATH_RE.test(plan.program) ||
+      plan.program.includes('\\') ||
+      (plan.program.includes('/') && !plan.program.startsWith('/'))
+    if (invalidLinuxProgram) {
+      throw new Error(
+        'the claude Command setting is not a runnable WSL Linux program. Update Settings -> Agents -> Claude Code -> Command to a Linux executable name or absolute Linux path (shell syntax, Windows paths, and relative paths are not supported for WSL sign-in), or clear it to use stock claude.'
+      )
+    }
+    const prefixArgs = claudeSubcommandPrefixArgs(plan.program, plan.prefixArgs, 'linux')
+    argv = [plan.program, ...prefixArgs, ...args]
+  }
+  const agentProxyEnv = extractExplicitProxyEnv(pickClaudeLoginAgentEnv(options?.agentEnv))
+  const unsetArgs = overriddenGlobalProxyEnvKeys(agentProxyEnv, undefined, 'linux').flatMap(
+    (key) => ['-u', key]
+  )
+  const proxyEnv = {
+    ...configuredProxyEnvForScrubbedOverride(options?.networkProxySettings, [
+      Object.keys(agentProxyEnv).length > 0 ? agentProxyEnv : undefined
+    ]),
+    ...agentProxyEnv
+  }
+  const envAssignments = [
+    ...Object.entries(proxyEnv).map(([key, value]) => `${key}=${quotePosixShell(value)}`),
+    `CLAUDE_CONFIG_DIR=${quotePosixShell(linuxPath)}`,
+    ...(browser ? [`BROWSER=${quotePosixShell(browser)}`] : [])
+  ]
+  const execLine = [
+    'exec',
+    'env',
+    ...unsetArgs,
+    ...envAssignments,
+    ...argv.map(quotePosixShell)
+  ].join(' ')
   if (!browser) {
-    return `exec env ${configDir} ${claude}`
+    return execLine
   }
   // WSL share writes lack execute permission; attempt chmod without blocking login on failure.
-  const helper = quotePosixShell(browser)
-  return `chmod 700 ${helper}; exec env ${configDir} BROWSER=${helper} ${claude}`
+  return `chmod 700 ${quotePosixShell(browser)}; ${execLine}`
+}
+
+export type ClaudeSpawnConfig = {
+  command: string
+  args: string[]
+  env: NodeJS.ProcessEnv
+  windowsVerbatimArguments: boolean
+}
+
+export function buildWslClaudeSpawnArgs(
+  wslDistro: string,
+  linuxPath: string,
+  args: string[],
+  browser: string | undefined,
+  options: {
+    agentCommandOverride?: string
+    networkProxySettings?: NetworkProxySettings
+    agentEnv?: Readonly<Record<string, string>>
+  }
+): string[] {
+  return buildWslExecArgs(wslDistro, [
+    '/bin/sh',
+    '-c',
+    buildWslLoginShellCommand(wslClaudeCommand(linuxPath, args, browser, options))
+  ])
+}
+
+export function buildHostClaudeSpawnConfig(
+  invocation: HostClaudeInvocation,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  interactiveLogin: WindowsHostInteractiveLoginSpawn | null
+): ClaudeSpawnConfig {
+  if (interactiveLogin) {
+    return {
+      command: interactiveLogin.command,
+      args: interactiveLogin.args,
+      env,
+      windowsVerbatimArguments: false
+    }
+  }
+  const fullArgs = [...invocation.prefixArgs, ...args]
+  return process.platform === 'win32'
+    ? {
+        command: process.env.ComSpec ?? 'cmd.exe',
+        args: [buildWindowsCmdShimCommandLine(invocation.command, fullArgs)],
+        env,
+        windowsVerbatimArguments: true
+      }
+    : { command: invocation.command, args: fullArgs, env, windowsVerbatimArguments: false }
 }

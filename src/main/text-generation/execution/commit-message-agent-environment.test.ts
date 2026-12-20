@@ -81,4 +81,31 @@ describe('prepareLocalCommitMessageAgentEnv', () => {
     })
     expect(seen).toEqual(['claude'])
   })
+
+  it('gives explicit agentDefaultEnv config directories priority over inherited Orca source-shadow variables', async () => {
+    const previous = process.env.ORCA_OPENCODE_SOURCE_CONFIG_DIR
+    process.env.ORCA_OPENCODE_SOURCE_CONFIG_DIR = '/inherited-source'
+    try {
+      const prepared = await prepareLocalCommitMessageAgentEnv('opencode', {
+        resolveBaseEnvironment: async () => ({ OPENCODE_CONFIG_DIR: '/chosen-dir' }),
+        readExplicitAgentEnv: () => ({ OPENCODE_CONFIG_DIR: '/chosen-dir' })
+      })
+      expect(prepared).toMatchObject({ ok: true, env: { OPENCODE_CONFIG_DIR: '/chosen-dir' } })
+
+      const recovered = await prepareLocalCommitMessageAgentEnv('opencode', {
+        resolveBaseEnvironment: async () => ({ OPENCODE_CONFIG_DIR: '/overlay-dir' }),
+        readExplicitAgentEnv: () => ({})
+      })
+      expect(recovered).toMatchObject({
+        ok: true,
+        env: { OPENCODE_CONFIG_DIR: '/inherited-source' }
+      })
+    } finally {
+      if (previous === undefined) {
+        delete process.env.ORCA_OPENCODE_SOURCE_CONFIG_DIR
+      } else {
+        process.env.ORCA_OPENCODE_SOURCE_CONFIG_DIR = previous
+      }
+    }
+  })
 })

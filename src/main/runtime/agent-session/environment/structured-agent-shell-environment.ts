@@ -21,7 +21,7 @@ import {
   type NativeChatShellEnvironmentPolicy
 } from '../../../../shared/native-chat/settings/native-chat-shell-environment'
 import {
-  configuredProxyEnvUnder,
+  configuredProxyEnvForScrubbedOverride,
   overlayWithScrubbedProxyEnv,
   readExplicitAgentDefaultEnv,
   type StructuredAgentLaunchEnvSettings
@@ -214,7 +214,7 @@ export async function resolveHostAgentLaunchEnvironment(
   }
   const explicitEnv = readExplicitAgentDefaultEnv(agentId, settings)
   const overlay = overlayEnvironmentVariables(
-    configuredProxyEnvUnder(settings, [explicitEnv]),
+    configuredProxyEnvForScrubbedOverride(settings, [explicitEnv]),
     explicitEnv,
     process.platform
   )

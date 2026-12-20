@@ -301,8 +301,9 @@ export const TERMINAL_LIFECYCLE_METHODS = [
     name: 'agentTeams.prepareLaunch',
     ...notShared('workspace'),
     params: AgentTeamsPrepareLaunch,
-    handler: async ({ paneKey, env, prepareAuth }, { runtime }) => ({
-      launch: await runtime.prepareClaudeAgentTeamsLeader({ paneKey, baseEnv: env, prepareAuth })
+    // Keep host agentDefaultEnv secrets off paired remote RPC responses (`clientKind !== undefined`).
+    handler: async (params, { runtime, clientKind }) => ({
+      launch: await runtime.prepareClaudeAgentTeamsLeader(params, clientKind === undefined)
     })
   })
 ]

@@ -33,23 +33,23 @@ export async function splitTeammate<T>(
   const preAllocatedHandle = api.allocateTerminalHandle()
   team.startingHandles.add(preAllocatedHandle)
   try {
+    const env = paneEnv(team, opts.fakePaneId, opts.extraEnv)
     const caseInsensitive = process.platform === 'win32'
-    const explicitKeys = new Set(
-      Object.keys(opts.extraEnv ?? {}).map((key) => (caseInsensitive ? key.toUpperCase() : key))
-    )
-    const teamDeletions = (team.envToDelete ?? []).filter(
-      (key) => !explicitKeys.has(caseInsensitive ? key.toUpperCase() : key)
-    )
+    const norm = (key: string): string => (caseInsensitive ? key.toUpperCase() : key)
+    const presentKeys = new Set(Object.keys(env).map(norm))
     const extraProxyDeletions = overriddenGlobalProxyEnvKeys(
       opts.extraEnv,
       team.baseEnv,
       process.platform
     )
+    const filteredDeletions = [...(team.envToDelete ?? []), ...extraProxyDeletions].filter(
+      (key) => !presentKeys.has(norm(key))
+    )
     const split = await api.splitTerminal(fromHandle, {
       direction: opts.direction,
       command: opts.command,
-      env: paneEnv(team, opts.fakePaneId, opts.extraEnv),
-      envToDelete: [...new Set(['TERM_PROGRAM', ...teamDeletions, ...extraProxyDeletions])],
+      env,
+      envToDelete: [...new Set(['TERM_PROGRAM', ...filteredDeletions])],
       activate: false,
       preAllocatedHandle
     })

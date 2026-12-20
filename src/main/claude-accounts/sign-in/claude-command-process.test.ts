@@ -131,6 +131,93 @@ describe('runClaudeCommandProcess Windows interactive login', () => {
         ).rejects.toThrow(/Settings -> Agents -> Claude Code -> Command/)
       }
       expect(spawnProcess).toHaveBeenCalledTimes(1)
+
+      // Stock Claude lookup receives configured PATH, and Claude CLI option flags (e.g. --add-dir) are stripped before auth subcommands.
+      const claudeBin = join(dir, process.platform === 'win32' ? 'claude.cmd' : 'claude')
+      writeFileSync(claudeBin, '#!/bin/sh\n', { mode: 0o755 })
+      spawnProcess.mockImplementationOnce(() => {
+        const nextChild = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+          stderr: new EventEmitter(),
+          kill: vi.fn()
+        })
+        queueMicrotask(() => nextChild.emit('close', 0))
+        return nextChild
+      })
+      await runClaudeCommandProcess(
+        ['auth', 'status'],
+        { windowsPath: '/managed/claude-home', linuxPath: null, wslDistro: null },
+        60_000,
+        { agentCommandOverride: `"${claudeBin}" --add-dir ~/shared` }
+      )
+      const strippedCall = spawnProcess.mock.calls[1]?.[0]
+      if (process.platform !== 'win32') {
+        expect(strippedCall?.program).toBe(claudeBin)
+        expect(strippedCall?.args).toEqual(['auth', 'status'])
+      }
+
+      resolveClaudeCommand.mockReturnValueOnce('/custom/bin/claude')
+      spawnProcess.mockImplementationOnce(() => {
+        const nextChild = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+          stderr: new EventEmitter(),
+          kill: vi.fn()
+        })
+        queueMicrotask(() => nextChild.emit('close', 0))
+        return nextChild
+      })
+      await runClaudeCommandProcess(
+        ['auth', 'status'],
+        { windowsPath: '/managed/claude-home', linuxPath: null, wslDistro: null },
+        60_000,
+        { agentEnv: { PATH: '/custom/bin' } }
+      )
+      expect(resolveClaudeCommand).toHaveBeenCalledWith({ pathEnv: '/custom/bin' })
+
+      // Aborted signal cancels before spawning an override.
+      const aborted = new AbortController()
+      aborted.abort()
+      await expect(
+        runClaudeCommandProcess(
+          ['auth', 'status'],
+          { windowsPath: '/managed/claude-home', linuxPath: null, wslDistro: null },
+          60_000,
+          { agentCommandOverride: `"${wrapper}" run claude`, signal: aborted.signal }
+        )
+      ).rejects.toThrow('Claude sign-in was cancelled.')
+      expect(spawnProcess).toHaveBeenCalledTimes(3)
+
+      // WSL sign-in honors runnable Linux overrides + proxy env and rejects Windows/shell-syntax overrides.
+      spawnProcess.mockImplementationOnce(() => {
+        const nextChild = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+          stderr: new EventEmitter(),
+          kill: vi.fn()
+        })
+        queueMicrotask(() => nextChild.emit('close', 0))
+        return nextChild
+      })
+      await runClaudeCommandProcess(
+        ['auth', 'login'],
+        { windowsPath: 'C:\\config', linuxPath: '/home/u/.claude-b', wslDistro: 'Ubuntu' },
+        60_000,
+        {
+          agentCommandOverride: 'hicc run claude --add-dir ~/shared',
+          agentEnv: { HTTPS_PROXY: 'http://127.0.0.1:8787' }
+        }
+      )
+      const wslCall = spawnProcess.mock.calls[3]?.[0]
+      const wslCommand = (wslCall?.args.join(' ') ?? '').replaceAll("'\\''", "'")
+      expect(wslCommand).toContain("'hicc' 'run' 'claude' 'auth' 'login'")
+      expect(wslCommand).toContain("HTTPS_PROXY='http://127.0.0.1:8787'")
+      await expect(
+        runClaudeCommandProcess(
+          ['auth', 'login'],
+          { windowsPath: 'C:\\config', linuxPath: '/home/u/.claude-b', wslDistro: 'Ubuntu' },
+          60_000,
+          { agentCommandOverride: 'C:\\Tools\\hicc.exe run claude' }
+        )
+      ).rejects.toThrow(/Settings -> Agents -> Claude Code -> Command/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

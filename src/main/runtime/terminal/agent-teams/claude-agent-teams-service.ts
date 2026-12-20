@@ -6,6 +6,8 @@ import {
 import type { ClaudeAgentTeamsTmuxDispatcher } from './claude-agent-teams-tmux-dispatcher'
 import { resolvePathEnvKey } from '../../../pty/environment/windows-path-segment-merge'
 import { teammateMcpRelayEnv } from '../../../mcp-servers/terminal/agent-teams-teammate-mcp-env'
+import { applyClaudeLaunchPreparation } from '../../../claude-accounts/runtime-auth/environment'
+import type { ClaudeRuntimeAuthPreparation } from '../../../claude-accounts/runtime-auth/runtime-auth-types'
 import type {
   AgentTeam,
   AgentTeamsLaunchEnv,
@@ -139,16 +141,32 @@ export class ClaudeAgentTeamsService {
     return { teamId, token, leaderPane, env }
   }
 
-  /** A lead's spawn gave its terminal the host's MCP servers after its team was made (a plain
-   *  `claude --teammate-mode auto`): its teammates get the relay env they need from it too. */
-  shareLeadMcpRelayEnv(leadEnv: Readonly<Record<string, string | undefined>>): void {
+  /** A lead's spawn gave its terminal MCP relay and/or account routing after its team was made:
+   *  teammates inherit both so they share the leader's relay and prepared Claude account. */
+  shareLeadMcpRelayEnv(
+    leadEnv: Readonly<Record<string, string | undefined>>,
+    claudeAuth?: Pick<ClaudeRuntimeAuthPreparation, 'envPatch' | 'provenance'> | null
+  ): void {
     const team = this.teams.get(leadEnv.ORCA_AGENT_TEAMS_TEAM_ID ?? '')
     if (team && team.token === leadEnv.ORCA_AGENT_TEAMS_TOKEN) {
       const relayEnv = teammateMcpRelayEnv(leadEnv)
       Object.assign(team.baseEnv, relayEnv)
-      if (team.envToDelete && Object.keys(relayEnv).length > 0) {
-        const relayKeys = new Set(Object.keys(relayEnv))
-        team.envToDelete = team.envToDelete.filter((key) => !relayKeys.has(key))
+      const addedKeys = new Set(Object.keys(relayEnv))
+      const authDeletions: string[] = []
+      if (claudeAuth) {
+        authDeletions.push(...applyClaudeLaunchPreparation(team.baseEnv, claudeAuth))
+        for (const key of Object.keys(claudeAuth.envPatch)) {
+          addedKeys.add(key)
+        }
+        if (claudeAuth.provenance.startsWith('profile:')) {
+          authDeletions.push('CLAUDE_CODE_OAUTH_TOKEN')
+        }
+      }
+      if (team.envToDelete && addedKeys.size > 0) {
+        team.envToDelete = team.envToDelete.filter((key) => !addedKeys.has(key))
+      }
+      if (authDeletions.length > 0) {
+        team.envToDelete = [...new Set([...(team.envToDelete ?? []), ...authDeletions])]
       }
     }
   }

@@ -17,6 +17,7 @@ import { createCodexSessionResumeLaunchPreparation } from '../../codex/history/r
 import { prepareCodexAiVaultSessionResume } from '../../codex/history/resume/codex-ai-vault-session-resume'
 import { resolveHostCodexSessionSourceHome } from '../../codex/history/rollouts/codex-session-source-home'
 import { resolveHostAgentLaunchEnvironment } from '../../runtime/agent-session/environment/structured-agent-shell-environment'
+import { readExplicitAgentDefaultEnv } from '../../runtime/agent-session/environment/structured-agent-launch-env'
 import { isWslHostOrcadProcess } from '../../wsl/filesystem/wsl-guest-windows-drive-path'
 import type { BackendServiceCleanup } from '../../backend/service-composition'
 
@@ -135,7 +136,8 @@ export function createOrcadAccountServices(args: {
         prepareForCodexLaunch: prepareCodexHome,
         prepareForClaudeLaunch: prepareClaudeAuth,
         resolveBaseEnvironment: (agentId) =>
-          resolveHostAgentLaunchEnvironment(store.getSettings(), agentId)
+          resolveHostAgentLaunchEnvironment(store.getSettings(), agentId),
+        readExplicitAgentEnv: (agentId) => readExplicitAgentDefaultEnv(agentId, store.getSettings())
       })
     }
   }

@@ -78,6 +78,7 @@ export async function assemblePtyIpcSpawnEnv(ctx: PtyIpcSpawnState): Promise<voi
         runtime?.createPreAllocatedTerminalHandle() ??
         null)
       : null
+  let agentTeamsPreparedDeletions: string[] = []
   if (shouldRefreshAgentTeamsEnv && ctx.preAllocatedHandle && runtime) {
     // Agent Teams tokens are process-local; regenerate them for the new leader PTY.
     const prepared = await runtime.prepareClaudeAgentTeamsLeaderForHandle({
@@ -85,6 +86,7 @@ export async function assemblePtyIpcSpawnEnv(ctx: PtyIpcSpawnState): Promise<voi
       baseEnv: ctx.baseEnv ?? {}
     })
     ctx.agentTeamsLeaderHandle = ctx.preAllocatedHandle
+    agentTeamsPreparedDeletions = prepared.envToDelete
     ctx.baseEnv = {
       ...ctx.baseEnv,
       ...prepared.env
@@ -102,7 +104,9 @@ export async function assemblePtyIpcSpawnEnv(ctx: PtyIpcSpawnState): Promise<voi
   ctx.requestedAgentTeamsPath = ctx.baseEnv?.ORCA_AGENT_TEAMS_TEAM_ID
     ? ctx.baseEnv[resolvePathEnvKey(ctx.baseEnv, process.platform)]
     : undefined
-  ctx.agentTeamsEnvToDelete = shouldRefreshAgentTeamsEnv ? ['TERM_PROGRAM'] : undefined
+  ctx.agentTeamsEnvToDelete = shouldRefreshAgentTeamsEnv
+    ? [...new Set(['TERM_PROGRAM', ...agentTeamsPreparedDeletions])]
+    : undefined
   stampPtySpawnPaneEnv(ctx.baseEnv, {
     // Renderer keys select bookkeeping, while environment identity must name this spawn's actual pane.
     pane: ctx.stablePaneKey

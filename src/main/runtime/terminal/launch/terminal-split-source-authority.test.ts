@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { MCP_TOKEN_ENV } from '../../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { partialRuntimeStore } from '../../construction/test-context/runtime-store-partial-fixture'
 import { OrcaRuntimeService } from '../../orca-runtime'
 import type * as ShimEnv from './claude-agent-teams-shim-env'
@@ -99,7 +100,7 @@ describe('Claude Agent Teams leader auth', () => {
       expect(teamsLaunch.env.HTTPS_PROXY).toBeUndefined()
       expect(teamsLaunch.envToDelete).toContain('HTTPS_PROXY')
 
-      // Without per-agent proxy settings, leave manual terminal proxy state (unset / custom NO_PROXY) intact.
+      // Without per-agent proxy settings, carry explicit terminal proxy state (e.g. custom NO_PROXY / HTTPS_PROXY) to teammates.
       const noAgentProxyStore = partialRuntimeStore({
         getSettings: () => ({
           httpProxyUrl: 'http://127.0.0.1:8080',
@@ -113,8 +114,54 @@ describe('Claude Agent Teams leader auth', () => {
         prepareAuth: true
       })
       expect(untouchedLaunch.env.HTTPS_PROXY).toBeUndefined()
-      expect(untouchedLaunch.env.NO_PROXY).toBeUndefined()
-      expect(untouchedLaunch.envToDelete).toEqual([])
+      expect(untouchedLaunch.env.NO_PROXY).toBe('localhost,127.0.0.1')
+      expect(untouchedLaunch.envToDelete).toEqual(['no_proxy'])
+
+      // Agent Teams propagates merged agent env keys even when already present in the leader's terminal,
+      // keeps MCP relay loopback bypasses when agent settings define NO_PROXY, strips Claude CLI option flags,
+      // and withholds host launch settings when includeHostLaunchSettings is false (paired remote callers).
+      const claudeBin = join(dir, process.platform === 'win32' ? 'claude.cmd' : 'claude')
+      writeFileSync(claudeBin, '#!/bin/sh\n', { mode: 0o755 })
+      const relayAndFlagsStore = partialRuntimeStore({
+        getSettings: () => ({
+          agentCmdOverrides: { claude: `"${claudeBin}" --dangerously-skip-permissions` },
+          agentDefaultEnv: {
+            'claude-agent-teams': {
+              ANTHROPIC_AUTH_TOKEN: 'team-secret',
+              HTTPS_PROXY: 'http://127.0.0.1:8787',
+              NO_PROXY: 'corp.local',
+              no_proxy: 'corp.local'
+            }
+          }
+        })
+      })
+      const relayRuntime = new OrcaRuntimeService(relayAndFlagsStore)
+      const relayLaunch = await relayRuntime.prepareClaudeAgentTeamsLeaderForHandle({
+        handle: 'term-relay',
+        baseEnv: {
+          ANTHROPIC_AUTH_TOKEN: 'team-secret',
+          [MCP_TOKEN_ENV]: 'relay-tok',
+          NO_PROXY: '127.0.0.1,localhost,::1',
+          no_proxy: '127.0.0.1,localhost,::1'
+        },
+        prepareAuth: true
+      })
+      expect(relayLaunch.command).toBe(claudeBin)
+      expect(relayLaunch.prefixArgs).toEqual([])
+      expect(relayLaunch.env.ANTHROPIC_AUTH_TOKEN).toBe('team-secret')
+      expect(relayLaunch.env.NO_PROXY).toBe('corp.local,127.0.0.1,localhost,::1')
+      expect(relayLaunch.env.no_proxy).toBe('corp.local,127.0.0.1,localhost,::1')
+      expect(relayLaunch.envToDelete).not.toContain('NO_PROXY')
+      expect(relayLaunch.envToDelete).not.toContain('no_proxy')
+
+      const remoteLaunch = await relayRuntime.prepareClaudeAgentTeamsLeaderForHandle({
+        handle: 'term-remote',
+        baseEnv: {},
+        prepareAuth: true,
+        includeHostLaunchSettings: false
+      })
+      expect(remoteLaunch.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+      expect(remoteLaunch.command).toBeUndefined()
 
       // Both shell-syntax and unrunnable Command overrides fail closed before registering the leader handle.
       for (const invalidOverride of [

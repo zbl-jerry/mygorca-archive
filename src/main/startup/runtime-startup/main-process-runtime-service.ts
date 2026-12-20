@@ -29,6 +29,7 @@ import {
   canRecoverPersistentLocalPtys
 } from '../../daemon/providers/lifecycle/daemon-provider-state'
 import { resolveTuiAgentLaunchEnv } from '../../../shared/agent-launch/choices/tui-agent-launch-defaults'
+import { readExplicitAgentDefaultEnv } from '../../runtime/agent-session/environment/structured-agent-launch-env'
 import { createOrchestrationEnvironmentTransport } from '../../ipc/runtime-environments/requests/orchestration-environment-transport'
 import { createRemoteServerLayoutTransport } from '../../ipc/runtime-environments/workspace-layout/remote-server-layout-transport'
 import { trackRuntimeEnvironmentVerifiedTransitions } from '../../ipc/runtime-environments/status/runtime-environment-verified-transitions'
@@ -248,6 +249,7 @@ export function configureRuntimeServices(
       const { resolveHostAgentLaunchEnvironment } =
         await import('../../runtime/agent-session/environment/structured-agent-shell-environment')
       return resolveHostAgentLaunchEnvironment(store.getSettings(), agentId)
-    }
+    },
+    readExplicitAgentEnv: (agentId) => readExplicitAgentDefaultEnv(agentId, store.getSettings())
   })
 }

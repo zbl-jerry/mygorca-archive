@@ -2,7 +2,10 @@ import type { ClaudeAgentTeamsService } from '../agent-teams/claude-agent-teams-
 import type { PtySpawnOutcome } from '../../../ipc/pty/spawn/spawn-outcome'
 import { overriddenGlobalProxyEnvKeys } from '../../agent-session/environment/structured-agent-launch-env'
 import { buildRuntimeAgentTeamsLaunchPlan } from './agent-teams-launch-plan'
-import { extractExplicitProxyEnv } from './claude-agent-teams-launch-env'
+import {
+  extractExplicitClaudeAccountEnv,
+  extractExplicitProxyEnv
+} from './claude-agent-teams-launch-env'
 
 /** Only the exact allocation belongs to this start until the process accepts it. */
 export function terminalCreateTeamAllocation(teams: ClaudeAgentTeamsService) {
@@ -15,19 +18,24 @@ export function terminalCreateTeamAllocation(teams: ClaudeAgentTeamsService) {
   }
   return {
     release,
-    prepare: (
+    prepare: async (
       args: Omit<Parameters<typeof buildRuntimeAgentTeamsLaunchPlan>[0], 'createTeamEnv'>,
       leaderHandle: string
     ) => {
       release()
       const explicitProxyEnv = extractExplicitProxyEnv(args.baseEnv ?? args.launchConfig?.agentEnv)
+      const explicitTeamEnv: Record<string, string> = {
+        ...args.launchConfig?.agentEnv,
+        ...explicitProxyEnv,
+        ...extractExplicitClaudeAccountEnv(args.baseEnv)
+      }
       const proxyEnvToDelete = overriddenGlobalProxyEnvKeys(
         explicitProxyEnv,
         process.env,
         process.platform
       )
       const mergedBaseEnv = { ...process.env, ...args.baseEnv }
-      return buildRuntimeAgentTeamsLaunchPlan({
+      const built = await buildRuntimeAgentTeamsLaunchPlan({
         ...args,
         baseEnv: mergedBaseEnv,
         createTeamEnv: (shimDir, shimBin) => {
@@ -36,13 +44,23 @@ export function terminalCreateTeamAllocation(teams: ClaudeAgentTeamsService) {
             baseEnv: mergedBaseEnv,
             shimDir,
             shimBin,
-            ...(Object.keys(explicitProxyEnv).length > 0 ? { extraEnv: explicitProxyEnv } : {}),
+            ...(Object.keys(explicitTeamEnv).length > 0 ? { extraEnv: explicitTeamEnv } : {}),
             ...(proxyEnvToDelete.length > 0 ? { envToDelete: proxyEnvToDelete } : {})
           })
           teamId = allocation.teamId
           return allocation.env
         }
       })
+      if (built.plan && proxyEnvToDelete.length > 0) {
+        return {
+          ...built,
+          plan: {
+            ...built.plan,
+            envToDelete: [...new Set([...(built.plan.envToDelete ?? []), ...proxyEnvToDelete])]
+          }
+        }
+      }
+      return built
     },
     acceptOutcome: (outcome: PtySpawnOutcome) => {
       if (outcome.kind === 'committed' && !outcome.result.isReattach) {

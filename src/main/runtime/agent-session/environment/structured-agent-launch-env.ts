@@ -13,8 +13,23 @@ export type StructuredAgentLaunchEnvSettings = Pick<
   'agentDefaultEnv' | 'httpProxyUrl' | 'httpProxyBypassRules'
 >
 
-const HTTP_PROXY_UPPER_KEYS = new Set(['HTTP_PROXY', 'HTTPS_PROXY'])
+const HTTPS_PROXY_UPPER_KEY = 'HTTPS_PROXY'
 const ALL_PROXY_UPPER_KEYS = new Set(PROXY_ENVIRONMENT_KEYS.map((key) => key.toUpperCase()))
+
+/** Extracts explicit proxy-family variables from an environment record. */
+export function extractExplicitProxyEnv(
+  env: Readonly<Record<string, string | undefined>> | undefined
+): Record<string, string> {
+  if (!env) {
+    return {}
+  }
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      (entry): entry is [string, string] =>
+        typeof entry[1] === 'string' && ALL_PROXY_UPPER_KEYS.has(entry[0].toUpperCase())
+    )
+  )
+}
 
 function replacedProxyUpperKeys(
   overrides: readonly (Readonly<Record<string, string | undefined>> | undefined)[]
@@ -30,12 +45,10 @@ function replacedProxyUpperKeys(
       }
     }
   }
-  // Only HTTP(S) proxy overrides replace the entire proxy family; ALL_PROXY-only or NO_PROXY-only
-  // overrides drop only their own spellings so clients that ignore ALL_PROXY keep global HTTP(S) proxy.
-  for (const key of presentUpper) {
-    if (HTTP_PROXY_UPPER_KEYS.has(key)) {
-      return ALL_PROXY_UPPER_KEYS
-    }
+  // Only HTTPS_PROXY replaces the whole proxy family; HTTP_PROXY, ALL_PROXY, and NO_PROXY replace
+  // only their own spellings so HTTPS requests keep the global HTTPS_PROXY behind mandatory proxies.
+  if (presentUpper.has(HTTPS_PROXY_UPPER_KEY)) {
+    return ALL_PROXY_UPPER_KEYS
   }
   return new Set([...presentUpper].filter((key) => ALL_PROXY_UPPER_KEYS.has(key)))
 }
@@ -53,20 +66,22 @@ export function overriddenGlobalProxyEnvKeys(
   if (targetUpper.size === 0) {
     return []
   }
-  const presentExact = new Set(
+  const caseInsensitive = platform === 'win32'
+  const normalize = (key: string): string => (caseInsensitive ? key.toUpperCase() : key)
+  const present = new Set(
     Object.entries(override)
       .filter(([, value]) => value !== undefined)
-      .map(([key]) => key)
+      .map(([key]) => normalize(key))
   )
   const keys = new Set<string>()
   for (const candidate of PROXY_ENVIRONMENT_KEYS) {
-    if (targetUpper.has(candidate.toUpperCase()) && !presentExact.has(candidate)) {
+    if (targetUpper.has(candidate.toUpperCase()) && !present.has(normalize(candidate))) {
       keys.add(candidate)
     }
   }
-  if (platform === 'win32' && inheritedEnv) {
+  if (caseInsensitive && inheritedEnv) {
     for (const existing of Object.keys(inheritedEnv)) {
-      if (targetUpper.has(existing.toUpperCase()) && !presentExact.has(existing)) {
+      if (targetUpper.has(existing.toUpperCase()) && !present.has(existing.toUpperCase())) {
         keys.add(existing)
       }
     }
@@ -85,9 +100,8 @@ export function scrubOverriddenProxyEnv(
   }
 }
 
-/** The configured proxy minus global vars replaced by an override: an HTTP(S) proxy override drops
- * all global proxy vars, while ALL_PROXY-only or NO_PROXY-only overrides drop only their own keys. */
-export function configuredProxyEnvUnder(
+/** Configured proxy for auxiliary paths that also scrub inherited proxy aliases from the base env. */
+export function configuredProxyEnvForScrubbedOverride(
   settings: NetworkProxySettings | null | undefined,
   overrides: readonly (Readonly<Record<string, string | undefined>> | undefined)[]
 ): Record<string, string> {
@@ -98,6 +112,22 @@ export function configuredProxyEnvUnder(
   return Object.fromEntries(
     Object.entries(buildConfiguredProxyEnv(settings)).filter(
       ([key]) => !droppedUpper.has(key.toUpperCase())
+    )
+  )
+}
+
+/** The configured proxy minus every spelling of a variable an override sets; proxy readers prefer
+ * the lowercase name, so a leftover alias would mask the user's own value on any platform. */
+function configuredProxyEnvUnder(
+  settings: Partial<StructuredAgentLaunchEnvSettings>,
+  overrides: readonly Readonly<Record<string, string>>[]
+): Record<string, string> {
+  const overridden = new Set(
+    overrides.flatMap((env) => Object.keys(env).map((key) => key.toUpperCase()))
+  )
+  return Object.fromEntries(
+    Object.entries(buildConfiguredProxyEnv(settings)).filter(
+      ([key]) => !overridden.has(key.toUpperCase())
     )
   )
 }
@@ -127,26 +157,6 @@ export function overlayWithScrubbedProxyEnv(
   const cleaned: Record<string, string> = { ...base }
   scrubOverriddenProxyEnv(cleaned, override, platform)
   return overlayEnvironmentVariables(cleaned, overlay, platform)
-}
-
-/** Apply global configured proxy to a PTY host env while honoring explicit agent proxy overrides. */
-export function applyPtyConfiguredProxyEnv(
-  baseEnv: Record<string, string>,
-  settings: NetworkProxySettings | null | undefined,
-  explicitEnv: Readonly<Record<string, string>> | undefined,
-  platform: NodeJS.Platform = process.platform
-): void {
-  if (explicitEnv) {
-    scrubOverriddenProxyEnv(baseEnv, explicitEnv, platform)
-  }
-  Object.assign(baseEnv, configuredProxyEnvUnder(settings, [explicitEnv]))
-  if (explicitEnv) {
-    for (const [key, value] of Object.entries(explicitEnv)) {
-      if (ALL_PROXY_UPPER_KEYS.has(key.toUpperCase())) {
-        baseEnv[key] = value
-      }
-    }
-  }
 }
 
 /** Keep pushed CODEX_HOME only on Codex's own overlay; other chats get it at spawn composition. */

@@ -12,6 +12,7 @@ import {
   resolveClaudeAgentTeamsShimBin
 } from './claude-agent-teams-shim-env'
 import { prepareClaudeAgentTeamsLeaderLaunch } from './claude-agent-teams-launch-env'
+import type { ClaudeRuntimeAuthPreparation } from '../../../claude-accounts/runtime-auth/runtime-auth-types'
 import { worktreeIdsEqual } from '../../../../shared/worktree/id'
 import { splitPanePendingError } from './terminal-split-retry'
 import { TERMINAL_HANDLE_STALE_ERROR } from '../identity/terminal-identity-probe'
@@ -167,11 +168,16 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
     )
   }
 
-  async prepareClaudeAgentTeamsLeader(args: {
-    paneKey: string
-    baseEnv?: Record<string, string>
-    prepareAuth?: boolean
-  }): Promise<{
+  async prepareClaudeAgentTeamsLeader(
+    args: {
+      paneKey: string
+      baseEnv?: Record<string, string>
+      env?: Record<string, string>
+      prepareAuth?: boolean
+      includeHostLaunchSettings?: boolean
+    },
+    includeHostLaunchSettings = args.includeHostLaunchSettings
+  ): Promise<{
     env: Record<string, string>
     envToDelete: string[]
     command?: string
@@ -183,8 +189,9 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
     }
     return await this.prepareClaudeAgentTeamsLeaderForHandle({
       handle,
-      baseEnv: args.baseEnv,
-      prepareAuth: args.prepareAuth
+      baseEnv: args.baseEnv ?? args.env,
+      prepareAuth: args.prepareAuth,
+      includeHostLaunchSettings
     })
   }
 
@@ -192,6 +199,7 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
     handle: string
     baseEnv?: Record<string, string>
     prepareAuth?: boolean
+    includeHostLaunchSettings?: boolean
   }): Promise<{
     env: Record<string, string>
     envToDelete: string[]
@@ -201,7 +209,10 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
     // Resolve command before registering the team so an unrunnable override never leaks a held handle.
     const prepared = await prepareClaudeAgentTeamsLeaderLaunch({
       baseEnv: args.baseEnv,
-      settings: args.prepareAuth ? this.store?.getSettings() : undefined,
+      settings:
+        args.prepareAuth && args.includeHostLaunchSettings !== false
+          ? this.store?.getSettings()
+          : undefined,
       prepareAuth:
         args.prepareAuth && this.prepareClaudeAuth ? () => this.prepareClaudeAuth!() : undefined
     })
@@ -227,8 +238,11 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
     }
   }
 
-  shareClaudeAgentTeamsLeadMcpEnv(leadEnv: Readonly<Record<string, string>>): void {
-    this.claudeAgentTeams.shareLeadMcpRelayEnv(leadEnv)
+  shareClaudeAgentTeamsLeadMcpEnv(
+    leadEnv: Readonly<Record<string, string>>,
+    claudeAuth?: Pick<ClaudeRuntimeAuthPreparation, 'envPatch' | 'provenance'> | null
+  ): void {
+    this.claudeAgentTeams.shareLeadMcpRelayEnv(leadEnv, claudeAuth)
   }
 
   // Why: a leader handle that never binds to a PTY (lost pane race) has no exit

@@ -1,3 +1,5 @@
+import { MCP_TOKEN_ENV } from '../../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
+import { withLoopbackNoProxy } from '../../../mcp-servers/session-mcp-tools'
 import { overlayWithScrubbedProxyEnv } from '../../agent-session/environment/structured-agent-launch-env'
 import type { AgentTeam, TeamPane } from './claude-agent-teams-types'
 
@@ -8,8 +10,11 @@ export function paneEnv(
   fakePaneId: string,
   extraEnv?: Record<string, string>
 ): Record<string, string> {
+  const merged = overlayWithScrubbedProxyEnv(team.baseEnv, extraEnv, extraEnv, process.platform)
+  // Keep loopback bypass when the team relays MCP tools, even if a pane overrides HTTPS_PROXY.
+  const effective = merged[MCP_TOKEN_ENV] ? withLoopbackNoProxy(merged) : merged
   return {
-    ...overlayWithScrubbedProxyEnv(team.baseEnv, extraEnv, extraEnv, process.platform),
+    ...effective,
     TMUX_PANE: fakePaneId,
     ORCA_AGENT_TEAMS_LEADER_PANE: team.leaderPane
   }
