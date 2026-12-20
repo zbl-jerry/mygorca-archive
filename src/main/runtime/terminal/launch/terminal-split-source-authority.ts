@@ -198,6 +198,7 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
   async prepareClaudeAgentTeamsLeaderForHandle(args: {
     handle: string
     baseEnv?: Record<string, string>
+    launchAgentEnv?: Readonly<Record<string, string>>
     prepareAuth?: boolean
     includeHostLaunchSettings?: boolean
   }): Promise<{
@@ -219,6 +220,7 @@ export abstract class OrcaRuntimeWithResolveTerminalSplitSourceAuthority extends
     // Resolve command before registering the team so an unrunnable override never leaks a held handle.
     const prepared = await prepareClaudeAgentTeamsLeaderLaunch({
       baseEnv: args.baseEnv,
+      launchAgentEnv: args.launchAgentEnv,
       settings: args.includeHostLaunchSettings !== false ? hostSettings : undefined,
       prepareAuth:
         args.prepareAuth && this.prepareClaudeAuth ? () => this.prepareClaudeAuth!() : undefined

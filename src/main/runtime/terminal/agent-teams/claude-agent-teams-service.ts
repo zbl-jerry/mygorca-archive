@@ -114,7 +114,8 @@ export class ClaudeAgentTeamsService {
     }
     const relayEnv = teammateMcpRelayEnv(args.baseEnv)
     Object.assign(env, relayEnv)
-    const teamBaseEnv: Record<string, string> = { ...env, ...teamOnlyEnv, ...relayEnv }
+    // Spread teamOnlyEnv before env so freshly prepared auth.envPatch in extraEnv/env beats stale caller account vars.
+    const teamBaseEnv: Record<string, string> = { ...teamOnlyEnv, ...env, ...relayEnv }
     const relayKeys = new Set(Object.keys(relayEnv))
     const filteredEnvToDelete = args.envToDelete?.filter((key) => !relayKeys.has(key))
 

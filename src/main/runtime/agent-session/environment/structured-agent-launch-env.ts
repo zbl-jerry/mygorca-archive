@@ -31,7 +31,7 @@ export function extractExplicitProxyEnv(
   )
 }
 
-function replacedProxyUpperKeys(
+export function replacedProxyUpperKeys(
   overrides: readonly (Readonly<Record<string, string | undefined>> | undefined)[]
 ): Set<string> {
   const presentUpper = new Set<string>()

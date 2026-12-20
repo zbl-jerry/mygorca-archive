@@ -135,6 +135,36 @@ describe('Claude Agent Teams leader auth', () => {
         expect.arrayContaining(['HTTPS_PROXY', 'https_proxy', 'no_proxy'])
       )
       expect(untouchedLaunch.envToDelete).not.toContain('NO_PROXY')
+
+      // Per-key proxy ownership: NO_PROXY-only agent override preserves leader terminal's HTTPS_PROXY unset and explicit HTTPS_PROXY.
+      const noProxyOnlyRuntime = new OrcaRuntimeService(
+        partialRuntimeStore({
+          getSettings: () => ({
+            agentDefaultEnv: { claude: { NO_PROXY: 'internal.corp' } }
+          })
+        })
+      )
+      const unsetWithNoProxy = await noProxyOnlyRuntime.prepareClaudeAgentTeamsLeaderForHandle({
+        handle: 'term-noproxy-unset',
+        baseEnv: {},
+        prepareAuth: true
+      })
+      expect(unsetWithNoProxy.env.NO_PROXY).toBe('internal.corp')
+      expect(unsetWithNoProxy.env.HTTPS_PROXY).toBeUndefined()
+      expect(unsetWithNoProxy.envToDelete).toEqual(
+        expect.arrayContaining(['HTTPS_PROXY', 'https_proxy', 'no_proxy'])
+      )
+      expect(unsetWithNoProxy.envToDelete).not.toContain('NO_PROXY')
+
+      const explicitWithNoProxy = await noProxyOnlyRuntime.prepareClaudeAgentTeamsLeaderForHandle({
+        handle: 'term-noproxy-explicit',
+        baseEnv: { HTTPS_PROXY: 'http://127.0.0.1:8443' },
+        prepareAuth: true
+      })
+      expect(explicitWithNoProxy.env.HTTPS_PROXY).toBe('http://127.0.0.1:8443')
+      expect(explicitWithNoProxy.env.NO_PROXY).toBe('internal.corp')
+      expect(explicitWithNoProxy.envToDelete).not.toContain('HTTPS_PROXY')
+      expect(explicitWithNoProxy.envToDelete).not.toContain('NO_PROXY')
       vi.unstubAllEnvs()
 
       // Agent Teams propagates merged agent env keys even when already present in the leader's terminal,
@@ -202,11 +232,16 @@ describe('Claude Agent Teams leader auth', () => {
       expect(remoteLaunch.command).toBeUndefined()
 
       // Sleep -> switch account (Account B -> System default) -> wake: account-routing vars stay in team.baseEnv
-      // and never enter launch.env / saved launchConfig.agentEnv.
+      // and never enter launch.env / saved launchConfig.agentEnv, while non-account launchAgentEnv keys carry over on wake.
       const sleepRuntime = new InspectableRuntimeService(null)
-      const savedRecipeEnv: Record<string, string> = { FOO: '1' }
+      const savedRecipeEnv: Record<string, string> = {
+        FOO: '1',
+        ANTHROPIC_BASE_URL: 'https://gw.example',
+        ANTHROPIC_AUTH_TOKEN: 'gw-tok'
+      }
       const beforeSleep = await sleepRuntime.prepareClaudeAgentTeamsLeaderForHandle({
         handle: 'term-sleep',
+        launchAgentEnv: savedRecipeEnv,
         baseEnv: {
           ...savedRecipeEnv,
           CLAUDE_CONFIG_DIR: '/homes/account-b',
@@ -251,12 +286,16 @@ describe('Claude Agent Teams leader auth', () => {
         beforeCapture.api
       )
       expect(beforeCapture.splits[0]?.env?.CLAUDE_CONFIG_DIR).toBe('/homes/account-b')
+      expect(beforeCapture.splits[0]?.env?.ANTHROPIC_BASE_URL).toBe('https://gw.example')
+      expect(beforeCapture.splits[0]?.env?.ANTHROPIC_AUTH_TOKEN).toBe('gw-tok')
       const persistedAfterSleep = { ...savedRecipeEnv, ...beforeSleep.env }
       expect(persistedAfterSleep.CLAUDE_CONFIG_DIR).toBeUndefined()
-      // Verify teammate split after switching to System default gets no stale Account B config dir.
+      // Verify teammate split after switching to System default gets no stale Account B config dir
+      // while still inheriting non-account launchAgentEnv gateway keys.
       const wakeCapture = captureSplit('teammate-wake')
       const afterWake = await sleepRuntime.prepareClaudeAgentTeamsLeaderForHandle({
         handle: 'term-wake',
+        launchAgentEnv: persistedAfterSleep,
         baseEnv: {
           ...persistedAfterSleep,
           [CLAUDE_PROFILE_POINTER_ENV]: 'system'
@@ -273,6 +312,41 @@ describe('Claude Agent Teams leader auth', () => {
       )
       expect(wakeCapture.splits[0]?.env?.CLAUDE_CONFIG_DIR).toBeUndefined()
       expect(wakeCapture.splits[0]?.env?.[CLAUDE_PROFILE_POINTER_ENV]).toBe('system')
+      expect(wakeCapture.splits[0]?.env?.ANTHROPIC_BASE_URL).toBe('https://gw.example')
+      expect(wakeCapture.splits[0]?.env?.ANTHROPIC_AUTH_TOKEN).toBe('gw-tok')
+
+      // Paired prepareAuth with stale caller CLAUDE_CONFIG_DIR lets freshly prepared auth win in team.baseEnv.
+      const pairedAuthRuntime = new InspectableRuntimeService(
+        partialRuntimeStore({ getSettings: () => ({}) }),
+        undefined,
+        {
+          prepareClaudeAuth: async () => ({
+            configDir: '/homes/account-b',
+            envPatch: {
+              CLAUDE_CONFIG_DIR: '/homes/account-b',
+              [CLAUDE_PROFILE_POINTER_ENV]: 'profile:b'
+            },
+            provenance: 'profile:b'
+          })
+        }
+      )
+      const pairedAuthLaunch = await pairedAuthRuntime.prepareClaudeAgentTeamsLeaderForHandle({
+        handle: 'term-paired-auth',
+        baseEnv: { CLAUDE_CONFIG_DIR: '/homes/account-a' },
+        prepareAuth: true,
+        includeHostLaunchSettings: false
+      })
+      const pairedSplit = captureSplit('teammate-paired')
+      await pairedAuthRuntime.getTeamService().handleTmuxCompat(
+        {
+          teamId: pairedAuthLaunch.env.ORCA_AGENT_TEAMS_TEAM_ID!,
+          token: pairedAuthLaunch.env.ORCA_AGENT_TEAMS_TOKEN!,
+          envPane: '%1',
+          argv: ['split-window', '-h', '-P', '-F', '#{pane_id}']
+        },
+        pairedSplit.api
+      )
+      expect(pairedSplit.splits[0]?.env?.CLAUDE_CONFIG_DIR).toBe('/homes/account-b')
 
       // Native team allocation scrubs conflicting launchConfig.agentEnv proxy aliases and keeps account vars out of plan.env.
       vi.stubEnv('HOME', dir)

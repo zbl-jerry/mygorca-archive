@@ -3,7 +3,7 @@ import type { PtySpawnOutcome } from '../../../ipc/pty/spawn/spawn-outcome'
 import { PROXY_ENVIRONMENT_KEYS } from '../../../../shared/network/network-proxy'
 import {
   overriddenGlobalProxyEnvKeys,
-  overlayWithScrubbedProxyEnv
+  scrubOverriddenProxyEnv
 } from '../../agent-session/environment/structured-agent-launch-env'
 import { buildRuntimeAgentTeamsLaunchPlan } from './agent-teams-launch-plan'
 import {
@@ -24,25 +24,6 @@ function definedStringEntries(
   return Object.fromEntries(
     Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
   )
-}
-
-function deleteEnvKeys(
-  env: Record<string, string>,
-  keys: readonly string[],
-  platform: NodeJS.Platform
-): void {
-  if (platform === 'win32') {
-    const upper = new Set(keys.map((key) => key.toUpperCase()))
-    for (const existing of Object.keys(env)) {
-      if (upper.has(existing.toUpperCase())) {
-        delete env[existing]
-      }
-    }
-    return
-  }
-  for (const key of keys) {
-    delete env[key]
-  }
 }
 
 /** Only the exact allocation belongs to this start until the process accepts it. */
@@ -83,24 +64,25 @@ export function terminalCreateTeamAllocation(teams: ClaudeAgentTeamsService) {
         args.launchOpts?.claudeAgentTeamsSourceCommand ?? args.claudeAgentTeamsSourceCommand
       const callerEnvToDelete = args.launchOpts?.envToDelete ?? args.callerEnvToDelete ?? []
       const rawExplicit = definedStringEntries(args.explicitEnv)
-      // Scrub conflicting agentEnv proxy aliases when explicitEnv overrides them, then drop caller-deleted keys.
-      const combinedExplicit = overlayWithScrubbedProxyEnv(
-        launchConfig?.agentEnv ?? {},
-        rawExplicit,
-        rawExplicit,
-        process.platform
-      )
-      deleteEnvKeys(combinedExplicit, callerEnvToDelete, process.platform)
-      const cleanedAgentEnv = launchConfig?.agentEnv
-        ? overlayWithScrubbedProxyEnv(launchConfig.agentEnv, {}, rawExplicit, process.platform)
-        : undefined
+      const cleanedAgentEnv = launchConfig?.agentEnv ? { ...launchConfig.agentEnv } : undefined
       if (cleanedAgentEnv) {
-        deleteEnvKeys(cleanedAgentEnv, callerEnvToDelete, process.platform)
+        scrubOverriddenProxyEnv(cleanedAgentEnv, rawExplicit, process.platform)
+        for (const key of callerEnvToDelete) {
+          delete cleanedAgentEnv[key]
+        }
       }
       const cleanedLaunchConfig =
         launchConfig && cleanedAgentEnv
           ? { ...launchConfig, agentEnv: cleanedAgentEnv }
           : launchConfig
+      // Preserve exact overlay key casings (e.g. lowercase https_proxy on win32) and apply exact-key caller deletions.
+      const combinedExplicit: Record<string, string> = {
+        ...cleanedAgentEnv,
+        ...rawExplicit
+      }
+      for (const key of callerEnvToDelete) {
+        delete combinedExplicit[key]
+      }
       const explicitProxyEnv = extractExplicitProxyEnv(combinedExplicit)
       const explicitAccountEnv = extractExplicitClaudeAccountEnv(combinedExplicit)
       // Keep leader account-routing keys out of plan.env so saved launchConfig.agentEnv never captures them.
