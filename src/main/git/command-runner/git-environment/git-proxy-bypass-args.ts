@@ -4,6 +4,7 @@ import {
 } from '../../../../shared/network/network-proxy'
 import { readNetworkProxySettings } from '../../../browser/network/execution-routes/browser-network-proxy-settings-source'
 import { withSettingsProxyEnv } from '../../../network/configured-proxy-child-env'
+import type { ResolvedCommand } from '../host-routing/wsl-command-resolution'
 
 // Windows CreateProcess caps the whole command line at 32,767 characters.
 const MAX_BYPASS_ARGS_CHARS = 24_000
@@ -98,4 +99,20 @@ export function gitProxyBypassConfigArgs(
   platform: NodeJS.Platform = process.platform
 ): string[] {
   return buildBypassConfig(settings, platform, process.env).args
+}
+
+/** Adds the per-URL overrides in front of a resolved Git command. */
+export function withBypassArgs(
+  command: ResolvedCommand,
+  bypass: readonly string[]
+): ResolvedCommand {
+  return bypass.length > 0 ? { ...command, args: [...bypass, ...command.args] } : command
+}
+
+/** Null for WSL, whose guest cannot reach this computer's proxy. */
+export function gitProxyFor(
+  env: NodeJS.ProcessEnv | undefined,
+  wsl: unknown
+): ReturnType<typeof gitProxyEnvironment> | null {
+  return wsl ? null : gitProxyEnvironment(env)
 }
