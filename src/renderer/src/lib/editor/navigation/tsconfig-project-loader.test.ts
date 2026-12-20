@@ -573,4 +573,30 @@ describe('tsconfig project loader invariants', () => {
     })
     expect(reads).toBeGreaterThan(afterFirst)
   })
+
+  it('never falls back to merged worktree rules for a sibling-only alias even when complete', async () => {
+    const files: Record<string, string> = {
+      '/no-fallback/tsconfig.json': `{
+        "files": [],
+        "references": [{ "path": "./apps/web" }, { "path": "./apps/admin" }]
+      }`,
+      '/no-fallback/apps/web/tsconfig.json': `{
+        "include": ["src"],
+        "compilerOptions": { "paths": { "@shared/*": ["./shared/*"] } }
+      }`,
+      '/no-fallback/apps/admin/tsconfig.json': `{
+        "include": ["src"],
+        "compilerOptions": { "paths": { "@/*": ["./src/*"] } }
+      }`
+    }
+    const config = await loadWorktreeTsconfigPaths('/no-fallback', async (p) =>
+      p in files ? { content: files[p] } : null
+    )
+    expect(config.incomplete).toBeFalsy()
+    expect(buildTsconfigAliasCandidates('@shared/x', config, 'apps/web/src/page.ts')[0]).toBe(
+      'apps/web/shared/x.ts'
+    )
+    expect(buildTsconfigAliasCandidates('@shared/x', config, 'apps/admin/src/page.ts')).toEqual([])
+    expect(buildTsconfigAliasCandidates('@shared/x', config, 'tools/script.ts')).toEqual([])
+  })
 })

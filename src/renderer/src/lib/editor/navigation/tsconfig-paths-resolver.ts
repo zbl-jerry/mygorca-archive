@@ -280,7 +280,7 @@ function expandAliasBases(bases: readonly string[]): string[] {
   return candidates
 }
 
-/** Resolves a non-relative specifier against owning project `paths` (or merged worktree rules). */
+/** Resolves a non-relative specifier against the importing file's owning project `paths` (no merged fallback). */
 export function buildTsconfigAliasCandidates(
   specifier: string,
   config: TsconfigPathsConfig,
@@ -294,11 +294,12 @@ export function buildTsconfigAliasCandidates(
   ) {
     return []
   }
+  const hasProjects = config.projects !== undefined
   const owner =
-    importerRelativePath && config.projects && config.projects.length > 0
-      ? selectOwningProjectsForFile(config.projects, importerRelativePath)[0]
+    importerRelativePath && hasProjects
+      ? selectOwningProjectsForFile(config.projects ?? [], importerRelativePath)[0]
       : undefined
-  if (!owner && config.incomplete && importerRelativePath) {
+  if (importerRelativePath && !owner && (hasProjects || config.incomplete)) {
     return []
   }
   const source = owner ?? config
