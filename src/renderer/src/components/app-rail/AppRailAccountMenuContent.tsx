@@ -1,15 +1,13 @@
 import React from 'react'
-import { Loader2, LogIn, LogOut, Settings } from 'lucide-react'
+import { Loader2, LogIn, LogOut } from 'lucide-react'
 import { useAppStore } from '@/store/index'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { cn } from '@/lib/class-names'
 import { useTranslate } from '@/i18n/use-translate'
-import { useOptionalShortcutLabel } from '@/lib/keyboard/useShortcutLabel'
 import {
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut
+  DropdownMenuSeparator
 } from '@/components/ui/dropdown-menu'
 import {
   MilestonesMenuItem,
@@ -23,9 +21,6 @@ export type AppRailAccountMenuContentProps = {
   account: AppRailAccount | null
   help: HelpMenuController
   milestones: SetupMilestones | null
-  settingsActive: boolean
-  settingsLabel: string
-  onOpenSettings: () => void
   onRequestSignOut: () => void
   triggerRef: React.RefObject<HTMLButtonElement | null>
   viewAtOpenRef: React.RefObject<string | null>
@@ -35,9 +30,6 @@ export function AppRailAccountMenuContent({
   account,
   help,
   milestones,
-  settingsActive,
-  settingsLabel,
-  onOpenSettings,
   onRequestSignOut,
   triggerRef,
   viewAtOpenRef
@@ -54,7 +46,6 @@ export function AppRailAccountMenuContent({
   const signingIn = useAppStoreKey('orcaProfileSignInProgress', (orcaProfileSignInProgress) =>
     Boolean(orcaProfileSignInProgress)
   )
-  const settingsShortcut = useOptionalShortcutLabel('app.settings')
 
   return (
     <DropdownMenuContent
@@ -63,8 +54,8 @@ export function AppRailAccountMenuContent({
       sideOffset={8}
       className="w-52"
       onCloseAutoFocus={(event) => {
-        // Why: Settings and Keyboard Shortcuts open the settings page, which focuses its search (or the deep-linked
-        // pane). Radix refocuses the trigger in a timeout after closing, which could land after the page's own
+        // Why: Keyboard Shortcuts opens the settings page, which focuses its deep-linked pane.
+        // Radix refocuses the trigger in a timeout after closing, which could land after the page's own
         // focus; yielding lets the page keep it.
         if (
           useAppStore.getState().activeView === 'settings' &&
@@ -116,16 +107,12 @@ export function AppRailAccountMenuContent({
         </DropdownMenuItem>
       ) : null}
       {account || canSignIn ? <DropdownMenuSeparator /> : null}
-      {milestones ? <MilestonesMenuItem milestones={milestones} progress="badge" /> : null}
-      <DropdownMenuItem
-        onSelect={onOpenSettings}
-        aria-current={settingsActive ? 'page' : undefined}
-      >
-        <Settings className="size-3.5" />
-        {settingsLabel}
-        {settingsShortcut ? <DropdownMenuShortcut>{settingsShortcut}</DropdownMenuShortcut> : null}
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
+      {milestones ? (
+        <>
+          <MilestonesMenuItem milestones={milestones} progress="badge" />
+          <DropdownMenuSeparator />
+        </>
+      ) : null}
       {help.items}
       {account ? (
         <>
