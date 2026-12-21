@@ -37,6 +37,7 @@ type Scenario = {
       | 'agentLaunchChoices'
       | 'agentPermissionDefault'
       | 'agentPermissionOverrides'
+      | 'agentWorkerHonorAgentPermission'
     >
   >
   coordinatorPermission?: 'ask' | 'auto' | 'full-access'
@@ -286,6 +287,19 @@ it.each<Scenario>([
       agentPermissionOverrides: { codex: 'own' }
     },
     expected: { permissionMode: 'own' }
+  },
+  {
+    // Opt-in lets a cross-agent worker keep its explicit Full access row under Auto.
+    name: 'Antigravity worker honors Full access under Codex Auto when opted in',
+    agent: 'antigravity',
+    coordinatorAgent: 'codex',
+    coordinatorPermission: 'auto',
+    settings: {
+      agentPermissionDefault: 'auto',
+      agentPermissionOverrides: { antigravity: 'full-access' },
+      agentWorkerHonorAgentPermission: { antigravity: true }
+    },
+    expected: { permissionMode: 'full-access' }
   }
 ])('$name', async (scenario) => {
   const { db, runtime } = createWorkerReleaseFixture()
