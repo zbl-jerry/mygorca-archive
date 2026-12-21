@@ -5,8 +5,15 @@ import {
   type ProcessResult
 } from '@orca/process-host/process-spec'
 import { setSyncSpawnBoundary } from '@orca/process-host/spawn-observer'
-import { setDefaultWindowsTaskkillLauncher } from '@orca/process-host/windows-tree-kill'
+import {
+  setDefaultWindowsTaskkillLauncher,
+  WINDOWS_TASKKILL_DEADLINE_MS
+} from '@orca/process-host/windows-tree-kill'
 import { windowsSystem32Binary } from '@orca/process-host/windows-system-binary'
+import {
+  setTaskkillWorker,
+  WINDOWS_PROCESS_TREE_KILL_TIMEOUT_MS
+} from '../pty/process-retirement/windows-process-tree-kill'
 import { enterSyncCall, exitSyncCall } from '../diagnostics/main-sync-calls'
 import {
   launchPlainProcessSpecOnPosixWorker,
@@ -16,6 +23,7 @@ import { waitForSpawnWorkerReady } from '../git/command-runner/process-capture/s
 import {
   workerDisabled,
   WorkerThreadChildProcess,
+  WorkerThreadChildProcessHost,
   isAbandonedWorkerChildError,
   canSpawnOnWorkerThread,
   spawnProcessOnWorkerThread,
@@ -56,6 +64,83 @@ async function runVersion(spec: ProcessSpec): Promise<ProcessResult> {
   })
 }
 
+function workerUnavailable(error: unknown): boolean {
+  return (
+    isAbandonedWorkerChildError(error) ||
+    (error instanceof Error && 'code' in error && error.code === 'ERR_ORCA_WORKER_UNAVAILABLE')
+  )
+}
+
+function launchTaskkill(
+  treeRoot: NonNullable<WorkerThreadChildSpec['treeRoot']>,
+  host?: WorkerThreadChildProcessHost
+) {
+  const child = spawnProcessOnWorkerThread(
+    {
+      program: windowsSystem32Binary('taskkill.exe'),
+      args: ['/pid', String(treeRoot.pid), '/t', '/f'],
+      treeRoot
+    },
+    host
+  )
+  child.stdin.end()
+  child.discardOutput()
+  return child
+}
+
+function waitForTaskkill(child: WorkerThreadChildProcess): Promise<number | null | 'unavailable'> {
+  return new Promise((resolve) => {
+    function abandon(): void {
+      child.off('spawn', onSpawn)
+      // The worker withdraws a queued launch or stops an already started taskkill.
+      child.kill()
+      resolve(null)
+    }
+    function onSpawn(): void {
+      clearTimeout(timer)
+      timer = setTimeout(abandon, WINDOWS_PROCESS_TREE_KILL_TIMEOUT_MS).unref()
+    }
+    let timer = setTimeout(abandon, WINDOWS_TASKKILL_DEADLINE_MS).unref()
+    child.once('spawn', onSpawn)
+    child.once('close', (code) => {
+      clearTimeout(timer)
+      resolve(code)
+    })
+    child.once('error', (error) => {
+      clearTimeout(timer)
+      resolve(!child.pid && error.code === 'ERR_ORCA_WORKER_UNAVAILABLE' ? 'unavailable' : null)
+    })
+  })
+}
+
+export async function prepareWindowsTreeStops(): Promise<void> {
+  if (process.platform !== 'win32' || workerDisabled()) {
+    return
+  }
+  // Keep the native path unless the worker can identify a process before a queued stop.
+  const probe = await queryWindowsDiscovery({ kind: 'identity', pid: process.pid }).catch(
+    () => null
+  )
+  if (probe?.kind !== 'identity' || probe.born === null) {
+    return
+  }
+  // A blocked Git launch must not hold up Stop, or vice versa.
+  const stops = new WorkerThreadChildProcessHost()
+  setTaskkillWorker(async (pid, native) => {
+    if (!stops.available()) {
+      return native()
+    }
+    const target = { pid, createdBefore: Date.now() }
+    const code = await waitForTaskkill(launchTaskkill(target, stops))
+    // Only retry a launch the worker never accepted, with the original cutoff.
+    if (code !== 'unavailable') {
+      return code
+    }
+    const retry = await waitForTaskkill(launchTaskkill(target))
+    return retry === 'unavailable' ? null : retry
+  })
+}
+
 export function installMainProcessLaunchers(): void {
   setSyncSpawnBoundary({ enter: enterSyncCall, exit: exitSyncCall })
   if (process.platform !== 'win32') {
@@ -66,9 +151,7 @@ export function installMainProcessLaunchers(): void {
   }
   // Disabled discovery reports unavailable without moving a launch back onto main.
   setWindowsDiscovery({
-    abandoned: (error) =>
-      isAbandonedWorkerChildError(error) ||
-      (error instanceof Error && 'code' in error && error.code === 'ERR_ORCA_WORKER_UNAVAILABLE'),
+    abandoned: workerUnavailable,
     runVersion,
     query: queryWindowsDiscovery,
     spawnShell(spec) {
@@ -121,18 +204,10 @@ export function installMainProcessLaunchers(): void {
     // A native child still holds its PID at admission. Reject any process born since then.
     const creationTimeMs = owned?.creationTimeMs
     const createdBefore = owned ? undefined : Date.now()
-    const launch = (treeRoot: WorkerThreadChildSpec['treeRoot']) => {
-      const child = spawnProcessOnWorkerThread({
-        program: windowsSystem32Binary('taskkill.exe'),
-        args: ['/pid', String(pid), '/t', '/f'],
-        treeRoot
-      })
-      child.stdin.end()
-      child.discardOutput()
-      return Object.assign(child, {
+    const launch = (treeRoot: NonNullable<WorkerThreadChildSpec['treeRoot']>) =>
+      Object.assign(launchTaskkill(treeRoot), {
         fallback: () => killFallbackRoot(root, creationTimeMs == null)
       })
-    }
     const first = launch({ pid, id: owned?.id, creationTimeMs, createdBefore })
     return Object.assign(first, {
       async recover(error: unknown) {
