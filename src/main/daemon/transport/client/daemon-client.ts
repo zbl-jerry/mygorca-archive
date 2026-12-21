@@ -4,12 +4,9 @@ import { randomUUID } from 'node:crypto'
 import { encodeNdjson } from '../../../../shared/json-stream/main-process-ndjson-framer'
 import { PROTOCOL_VERSION } from '../../protocol/daemon-protocol-version'
 import { NOTIFY_PREFIX } from '../../protocol/daemon-rpc-contract'
-import { DaemonConnectionLostError, DaemonProtocolError } from '../../protocol/daemon-errors'
+import { DaemonProtocolError, DaemonRequestNotWrittenError } from '../../protocol/daemon-errors'
 import type { DaemonEndpointIdentity } from '../../protocol/daemon-hello-protocol'
-import {
-  writeRefused,
-  type WriteSettlement
-} from '../../../../shared/terminal/pty/lifecycle/pty-write-settlement'
+import * as ptyWrite from '../../../../shared/terminal/pty/lifecycle/pty-write-settlement'
 import * as sock from './daemon-client-socket-connect'
 import { DaemonClientListeners } from './daemon-client-listener-registry'
 import { sameDaemonIdentity, sendDaemonHello } from './daemon-client-hello-handshake'
@@ -86,6 +83,9 @@ export class DaemonClient {
   getAuthenticatedConnectionGeneration(): number | null {
     return this.daemonIdentity ? this.connectionGeneration : null
   }
+
+  getLastAuthenticatedConnectionGeneration = (): number | null =>
+    this.lastHelloDaemonIdentity ? this.connectionGeneration : null
 
   /** Purpose-separated key bound to this connection's authenticated daemon start. */
   deriveStartKey(purpose: string): { launchNonce: string; key: Buffer } | null {
@@ -231,8 +231,8 @@ export class DaemonClient {
     signal?: AbortSignal
   ): Promise<T> {
     if (!this.connected || !this.controlSocket) {
-      // No socket is a transport failure, distinct from a daemon refusing the request.
-      throw new DaemonConnectionLostError('Not connected')
+      // No socket is a request-entry no-write failure, distinct from a daemon refusing the request.
+      throw new DaemonRequestNotWrittenError('no-control-socket')
     }
     const generation = this.connectionGeneration
 
@@ -276,9 +276,9 @@ export class DaemonClient {
     type: string,
     payload: unknown,
     timeoutMs = NOTIFY_SETTLEMENT_TIMEOUT_MS
-  ): Promise<WriteSettlement> {
+  ): Promise<ptyWrite.WriteSettlement> {
     if (!this.connected || !this.controlSocket) {
-      return writeRefused('endpoint_disconnected')
+      return ptyWrite.writeRefused('endpoint_disconnected')
     }
 
     const id = `${NOTIFY_PREFIX}${++this.requestCounter}`
