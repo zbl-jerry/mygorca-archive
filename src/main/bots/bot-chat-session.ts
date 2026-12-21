@@ -254,7 +254,7 @@ export async function startBotSession(
   bot: Bot,
   input: BotSessionStart
 ): Promise<string> {
-  const sessionId = input.sessionId ?? randomUUID()
+  const sessionId = reserveNewBotChat(input.sessionId ?? randomUUID(), input.alwaysNew)
   if (input.actsFor) {
     runtime.getOrchestrationDb().recordBotConversationActsFor(sessionId, input.actsFor)
   }
@@ -320,7 +320,7 @@ export async function startBotSession(
   if (!created.ok && (input.message || !(await host()).deps.store.getConversation(sessionId))) {
     throw new BotSessionRefusedError(bot.agent, created.refusal)
   }
-  return reserveNewBotChat(sessionId, input.alwaysNew)
+  return sessionId
 }
 
 export function runtimeBotChats(runtime: OrcaRuntimeService) {

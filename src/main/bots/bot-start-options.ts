@@ -19,9 +19,20 @@ import { supportedStructuredSeedOptions } from '../runtime/agent-session/install
  *  its first message into. In memory only, so a host restart releases the claim. */
 const claimedNewChats = new Set<string>()
 
+/** Bounds the claim set on hosts whose callers only ever start `alwaysNew` chats, so the
+ *  empty-chat reuse scan cannot be their only cleanup. The oldest claims go first. */
+const MAX_CLAIMED_NEW_CHATS = 512
+
 export function reserveNewBotChat(sessionId: string, alwaysNew?: boolean): string {
   if (alwaysNew === true) {
     claimedNewChats.add(sessionId)
+    while (claimedNewChats.size > MAX_CLAIMED_NEW_CHATS) {
+      const oldest = claimedNewChats.values().next().value
+      if (oldest === undefined) {
+        break
+      }
+      claimedNewChats.delete(oldest)
+    }
   }
   return sessionId
 }
