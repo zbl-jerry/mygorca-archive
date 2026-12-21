@@ -8,7 +8,7 @@ import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execu
 import { isFloatingWorkspaceId } from '../../../../shared/workspace/identity/floating-workspace-worktree'
 import { isLocalBotHomeDirectory } from '../../../workspaces/cleanup/chat-history/deleted-bot-home-paths'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
-import { WORKSPACE_SELECTOR_NOT_FOUND } from '../../workspaces/catalog/workspace-selector-candidates'
+import { isWorkspaceSelectorNotFoundError } from '../../workspaces/catalog/missing-git-selector-error'
 
 /** Resuming a missing floating launch directory elsewhere would change the conversation. */
 export function agentSessionLaunchFolderMissing(
@@ -55,8 +55,7 @@ export async function resolveAgentSessionLaunchDirectory(
   const { workspaceId, executionHostId } = record.location
   const resolved = await deps.resolveWorkspacePath(workspaceId).catch((error) => {
     // A failed scan can miss a live checkout too, so the saved catalog must also say it is gone.
-    throw error instanceof Error &&
-      error.message === WORKSPACE_SELECTOR_NOT_FOUND &&
+    throw isWorkspaceSelectorNotFoundError(error) &&
       getStructuredAgentSessionHost()?.deps.isWorkspaceGone?.(workspaceId, executionHostId) === true
       ? agentSessionLaunchFolderMissing(workspaceId)
       : error

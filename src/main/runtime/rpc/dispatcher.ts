@@ -16,10 +16,10 @@ import type { OrcaRuntimeService } from '../orca-runtime'
 import type { OrchestrationEntryCaller } from '../orchestration/addressing/orchestration-caller-identity'
 import { OrchestrationDispatchRouting } from './orchestration/orchestration-dispatch-routing'
 import type { RpcDispatchStreamingOptions } from './dispatch/dispatcher-stream-options'
-import { mapDispatcherError } from './responses/dispatcher-error-response'
+import { mapDispatcherErrorForCaller } from './responses/dispatcher-error-response'
 import { createDispatcherStreamingFeatureEmitter } from './dispatch/dispatcher-streaming-feature-emitter'
 import { recordRuntimeFeatureInteraction } from './dispatch/runtime-feature-interaction'
-import type { RpcCallerScope } from './callers/rpc-caller-scope'
+import { OWNER_RPC_CALLER_SCOPE, type RpcCallerScope } from './callers/rpc-caller-scope'
 import { runWithActiveRpcCaller } from './callers/active-call'
 import { admitRpcRequest } from './dispatch/rpc-request-admission-prologue'
 import { resolveOrcadFeatureRequirement, rpcMethodFeatureWait } from './startup/orcad-readiness'
@@ -104,7 +104,7 @@ export class RpcDispatcher {
       if (probeEmulator) {
         emulatorProbeError(`rpc ${request.method}`, error, { params: request.params })
       }
-      return mapDispatcherError(request, meta, error)
+      return this.mapScopedError(request, meta, error, options)
     }
   }
 
@@ -145,7 +145,7 @@ export class RpcDispatcher {
       try {
         await featureWait
       } catch (error) {
-        reply(mapDispatcherError(request, meta, error))
+        reply(await this.mapScopedError(request, meta, error, options))
         return
       }
     }
@@ -155,7 +155,7 @@ export class RpcDispatcher {
         const result = await this.invokeUnary({ method, request, params, caller }, options)
         reply(successResponse(request.id, meta, result))
       } catch (error) {
-        reply(mapDispatcherError(request, meta, error))
+        reply(await this.mapScopedError(request, meta, error, options))
       }
       return
     }
@@ -180,7 +180,7 @@ export class RpcDispatcher {
         request.params
       )
     } catch (error) {
-      reply(mapDispatcherError(request, meta, error))
+      reply(await this.mapScopedError(request, meta, error, options))
     }
   }
 
@@ -305,6 +305,16 @@ export class RpcDispatcher {
     }
     recordRuntimeFeatureInteraction(runtime, request.method, result, undefined, request.params)
     return result
+  }
+
+  private mapScopedError(
+    request: RpcRequest,
+    meta: RpcEnvelopeMeta,
+    error: unknown,
+    options: RpcDispatchStreamingOptions | undefined
+  ): Promise<RpcResponse> {
+    const callerScope = this.pinnedCallerScope ?? options?.callerScope ?? OWNER_RPC_CALLER_SCOPE
+    return mapDispatcherErrorForCaller(this.runtime, callerScope, request, meta, error)
   }
 
   private meta(): RpcEnvelopeMeta {

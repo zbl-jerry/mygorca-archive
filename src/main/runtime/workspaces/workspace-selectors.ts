@@ -10,6 +10,7 @@ import {
   type ExecutionHostId
 } from '../../../shared/execution-host/execution-host'
 import {
+  filterReposBySelector,
   runtimeRepoSelectorHostId,
   runtimeRepoSelectorText,
   type RuntimeRepoSelector
@@ -36,11 +37,11 @@ import {
   folderCatalogOf,
   matchFolderWorkspaceRows,
   resolveKeyedFolderWorkspace,
-  selectSingleWorktreeCandidate,
   selectWorkspaceCandidate,
   type WorkspaceSelectorCandidate,
   type WorkspaceSelectorOptions
 } from './catalog/workspace-selector-candidates'
+import { selectSingleWorktreeOrThrowMissingGit } from './catalog/missing-git-selector-error'
 export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchContext {
   protected abstract hasFreshResolvedWorktreeCache(
     ...args: Parameters<RuntimeWorkspaceCatalog['hasFreshResolvedWorktreeCache']>
@@ -79,7 +80,12 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
       const indexed = this.resolvedWorktrees.matchById(allWorktrees, worktreeId, requiredHostId)
       if (indexed !== null) {
         const candidates = indexed.length ? indexed : this.sshIdFallback(worktreeId, requiredHostId)
-        return selectSingleWorktreeCandidate(candidates)
+        return selectSingleWorktreeOrThrowMissingGit(
+          this.store,
+          selector,
+          candidates,
+          requiredHostId
+        )
       }
     }
     return this.matchWorktreeSelector(
@@ -108,8 +114,11 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
     explicitWorktreeId = this.getValidatedExplicitWorktreeIdSelector(selector),
     requiredHostId?: ExecutionHostId
   ): ResolvedWorktree {
-    return selectSingleWorktreeCandidate(
-      this.matchWorktreeCandidates(selector, worktrees, explicitWorktreeId, requiredHostId)
+    return selectSingleWorktreeOrThrowMissingGit(
+      this.store,
+      selector,
+      this.matchWorktreeCandidates(selector, worktrees, explicitWorktreeId, requiredHostId),
+      requiredHostId
     )
   }
 
@@ -247,24 +256,7 @@ export abstract class RuntimeWorkspaceSelectors extends RuntimeProjectLaunchCont
 
   // Reuse the selector grammar when narrowing connection scope so matching cannot diverge.
   protected selectReposBySelector(selector: string): Repo[] {
-    const repos = this.store?.getRepos() ?? []
-    if (selector.startsWith('id:')) {
-      return repos.filter((repo) => repo.id === selector.slice(3))
-    }
-    if (selector.startsWith('path:')) {
-      return repos.filter((repo) => runtimePathsEqual(repo.path, selector.slice(5)))
-    }
-    if (selector.startsWith('name:')) {
-      const matchesName = storedNameMatcher(selector.slice(5))
-      return repos.filter((repo) => matchesName(repo.displayName))
-    }
-    const matchesName = storedNameMatcher(selector)
-    return repos.filter(
-      (repo) =>
-        repo.id === selector ||
-        runtimePathsEqual(repo.path, selector) ||
-        matchesName(repo.displayName)
-    )
+    return filterReposBySelector(this.store?.getRepos() ?? [], selector)
   }
 
   protected async resolveRepoSelector(selector: RuntimeRepoSelector): Promise<Repo> {
