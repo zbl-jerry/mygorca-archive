@@ -1,15 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { isDefinitiveAbsence } from '../../../shared/errors/definitive-filesystem-absence'
 import { parseJsonWithoutByteOrderMark } from '../../../shared/text/byte-order-mark'
-import {
-  getGuardedOperationHeldPath,
-  recoverInterruptedGuardedFileOperation,
-  writeFileAtomicallyIfUnchanged
-} from '../../filesystem/atomic-file-publication'
+import { writeFileAtomically } from '../../filesystem/atomic-file-publication'
 import { createAgentTrustOwnershipLedger } from './agent-trust-ownership-ledger'
-
-const TRUST_REMOVE_ATTEMPTS = 3
 
 /**
  * Worker-only: removes the `trustedWorkspaces` entries Orca appended for `workspacePath`, keeping
@@ -25,11 +18,8 @@ export function removeOrcaCreatedAntigravityTrust(ledgerPath: string, workspaceP
   for (const settingsPath of ownership.listConfigFiles(workspacePath)) {
     try {
       const entry = ownership.getWritten(settingsPath, workspacePath)
-      if (entry !== null) {
-        recoverInterruptedGuardedFileOperation(settingsPath)
-        if (existsSync(settingsPath) || existsSync(getGuardedOperationHeldPath(settingsPath))) {
-          removeEntry(settingsPath, entry)
-        }
+      if (entry !== null && existsSync(settingsPath)) {
+        removeEntry(settingsPath, entry)
       }
       ownership.forget(settingsPath, workspacePath)
     } catch (error) {
@@ -40,34 +30,15 @@ export function removeOrcaCreatedAntigravityTrust(ledgerPath: string, workspaceP
 }
 
 function removeEntry(settingsPath: string, entry: string): void {
-  for (let attempt = 0; attempt < TRUST_REMOVE_ATTEMPTS; attempt++) {
-    let raw: string
-    try {
-      raw = readFileSync(settingsPath, 'utf-8')
-    } catch (error) {
-      if (isDefinitiveAbsence(error)) {
-        recoverInterruptedGuardedFileOperation(settingsPath)
-        if (existsSync(settingsPath) || existsSync(getGuardedOperationHeldPath(settingsPath))) {
-          continue
-        }
-        return
-      }
-      throw error
-    }
-    const parsed = parseJsonWithoutByteOrderMark(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return
-    }
-    const config: Record<string, unknown> = { ...parsed }
-    const trusted = Array.isArray(config.trustedWorkspaces) ? config.trustedWorkspaces : []
-    const remaining = trusted.filter((existing) => existing !== entry)
-    if (remaining.length === trusted.length) {
-      return
-    }
-    config.trustedWorkspaces = remaining
-    if (writeFileAtomicallyIfUnchanged(settingsPath, raw, `${JSON.stringify(config, null, 2)}\n`)) {
-      return
-    }
+  const parsed = parseJsonWithoutByteOrderMark(readFileSync(settingsPath, 'utf-8'))
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return
   }
-  throw new Error(`${settingsPath} kept changing while Orca removed its workspace trust`)
+  const config: Record<string, unknown> = { ...parsed }
+  const trusted = Array.isArray(config.trustedWorkspaces) ? config.trustedWorkspaces : []
+  const remaining = trusted.filter((existing) => existing !== entry)
+  if (remaining.length !== trusted.length) {
+    config.trustedWorkspaces = remaining
+    writeFileAtomically(settingsPath, `${JSON.stringify(config, null, 2)}\n`)
+  }
 }

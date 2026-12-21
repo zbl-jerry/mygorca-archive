@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   isPlainObject,
-  readHooksJsonWithRaw
+  readHooksJson
 } from '../agent-hooks/installation/configuration/hooks-json-read'
 import { writeHooksJson } from '../agent-hooks/installation/configuration/hooks-json-write'
 import { qoderUserConfigDir } from './qoder-config-dir'
@@ -42,17 +42,12 @@ export function markQoderWorkspaceTrusted(
     // Missing paths retain their supplied spelling.
   }
   const configPath = join(qoderUserConfigDir(env, home, configDirName), 'settings.json')
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const { raw, config } = readHooksJsonWithRaw(configPath)
-    if (!config) {
-      return
-    }
-    const updated = withTrustDirectory(config, canonicalPath)
-    if (!updated || updated === config) {
-      return
-    }
-    if (writeHooksJson(configPath, updated, { computedFrom: raw })) {
-      return
-    }
+  const config = readHooksJson(configPath)
+  if (!config) {
+    return
+  }
+  const updated = withTrustDirectory(config, canonicalPath)
+  if (updated && updated !== config) {
+    writeHooksJson(configPath, updated)
   }
 }
