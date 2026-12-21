@@ -42,7 +42,7 @@ import {
 } from './bot-chat-replacement'
 export { botOnAgent, botWorkspaceSelector, closeBotSession } from './bot-chat-replacement'
 import type { QueuedCarryHost } from './bot-chat-queued-carry'
-import { botStartOptions, claimedBotChatEmpty, reserveNewBotChat } from './bot-start-options'
+import { botStartOptions, currentBotChatEmpty, reserveNewBotChat } from './bot-start-options'
 import { BotSessionRefusedError } from './bot-session-refused-error'
 import {
   showBotSessionTab,
@@ -257,7 +257,7 @@ export async function startBotSession(
   const sessionId = reserveNewBotChat(
     input.sessionId ?? randomUUID(),
     input.alwaysNew,
-    claimedBotChatEmpty
+    currentBotChatEmpty
   )
   if (input.actsFor) {
     runtime.getOrchestrationDb().recordBotConversationActsFor(sessionId, input.actsFor)

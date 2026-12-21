@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentChatPermissionMode } from '../../shared/agent-launch/permissions/agent-chat-permission-values'
+import type { StructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-host'
+import { setStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import {
   botEffectivePermissionMode,
   findReusableEmptyBotChat,
@@ -72,5 +74,33 @@ describe('findReusableEmptyBotChat permissionMode matching', () => {
         { launchOptions: () => ({}), permissionMode: () => undefined }
       )
     ).toBeNull()
+  })
+
+  it('skips a chat whose first turn landed after the chat list was read', () => {
+    const conversation = (chatId: string) => ({
+      lastTurn: chatId === 'now-active' ? { id: 't1' } : undefined,
+      providerHandleChain: [],
+      conversationName: undefined,
+      forkedFrom: undefined
+    })
+    setStructuredAgentSessionHost({
+      deps: { store: { getConversation: conversation } }
+    } as unknown as StructuredAgentSessionHost)
+    try {
+      const pick = (chatIds: string[]) =>
+        findReusableEmptyBotChat(
+          // Both rows still say empty, as the list read before the tab lookup did.
+          chatIds.map((chatId) => ({ chatId, empty: true })),
+          new Set(chatIds),
+          { getRecord: () => ({ provider: 'claude' }) },
+          { agent: 'claude', permissionMode: undefined },
+          () => true,
+          { launchOptions: () => ({}), permissionMode: () => undefined }
+        )
+      expect(pick(['now-active', 'still-empty'])).toBe('still-empty')
+      expect(pick(['now-active'])).toBeNull()
+    } finally {
+      setStructuredAgentSessionHost(null)
+    }
   })
 })

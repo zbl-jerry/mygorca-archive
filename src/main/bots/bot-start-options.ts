@@ -24,9 +24,9 @@ const claimedNewChats = new Set<string>()
  *  empty-chat reuse scan cannot be their only cleanup. The oldest claims go first. */
 const MAX_CLAIMED_NEW_CHATS = 512
 
-/** Whether a claimed chat is still empty, by the same fields `botChatRecordEmpty` reads.
+/** Whether a chat is empty right now, by the same fields `botChatRecordEmpty` reads.
  *  Undefined while its record is not there yet, so a start still creating it keeps its claim. */
-export function claimedBotChatEmpty(chatId: string): boolean | undefined {
+export function currentBotChatEmpty(chatId: string): boolean | undefined {
   const record = getStructuredAgentSessionHost()?.deps.store.getConversation(chatId)
   if (!record) {
     return undefined
@@ -177,6 +177,8 @@ export function findReusableEmptyBotChat(
         reusablePermissionMode(expectedPermissionMode, record.permissionMode) &&
         botLaunchOptionsMatch(bot.agent, record.options, expected) &&
         !claimedNewChats.has(c.chatId) &&
+        // The chat list was read before the tab lookup awaited, so a first turn may have landed since.
+        currentBotChatEmpty(c.chatId) !== false &&
         reusable(c.chatId)
       )
     })?.chatId ?? null
