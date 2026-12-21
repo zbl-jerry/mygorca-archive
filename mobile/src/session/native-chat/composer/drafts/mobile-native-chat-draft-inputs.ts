@@ -4,6 +4,8 @@ import { pickedSkillsInText } from '../../../../../../src/shared/agent-session/r
 import type { AgentJournalSkillRef } from '../../../../../../src/shared/agent-session/journal/agent-session-journal-types'
 import type { PendingNativeChatImage } from '../attachments/mobile-native-chat-image-attachment'
 import type { PendingNativeChatFile } from '../attachments/mobile-native-chat-file-attachment'
+import type { MobileNativeChatDraftAnnotation } from '../annotations/mobile-native-chat-annotations'
+import { saveMobileNativeChatAnnotations } from '../annotations/mobile-native-chat-annotations-persistence'
 import { saveMobileNativeChatDraft } from './mobile-native-chat-draft-persistence'
 import type { MobileNativeChatSavedTargetSelection } from './mobile-native-chat-saved-drafts'
 import { MobileNativeChatDraftDestination } from './mobile-native-chat-draft-destination'
@@ -17,11 +19,12 @@ export type MobileNativeChatDraftInputs = {
   images: readonly PendingNativeChatImage[]
   files: readonly PendingNativeChatFile[]
   skills: readonly AgentJournalSkillRef[]
+  annotations: readonly MobileNativeChatDraftAnnotation[]
   pending?: number
   targetSelection?: MobileNativeChatSavedTargetSelection
   targetSelectionTouched?: true
 }
-const empty: MobileNativeChatDraftInputs = { images: [], files: [], skills: [] }
+const empty: MobileNativeChatDraftInputs = { images: [], files: [], skills: [], annotations: [] }
 const drafts = new Map<string, MobileNativeChatDraftInputs>()
 const listeners = new Map<string, Set<() => void>>()
 const destinations = new Map<string, MobileNativeChatDraftDestination>()
@@ -42,7 +45,8 @@ export function mobileNativeChatDraftInputScopes(): string[] {
 }
 export function updateMobileNativeChatDraftInputs(
   target: string | MobileNativeChatDraftDestination,
-  update: (current: MobileNativeChatDraftInputs) => MobileNativeChatDraftInputs
+  update: (current: MobileNativeChatDraftInputs) => MobileNativeChatDraftInputs,
+  persist: 'draft' | 'annotations' | 'both' | 'none' = 'draft'
 ): void {
   const destination = typeof target === 'string' ? mobileNativeChatDraftDestination(target) : target
   if (!destination.active) {
@@ -50,8 +54,13 @@ export function updateMobileNativeChatDraftInputs(
   }
   drafts.set(destination.scope, update(readMobileNativeChatDraftInputs(destination.scope)))
   listeners.get(destination.scope)?.forEach((listener) => listener())
-  // Chips and picks are saved with the text; a sent chip must not come back, so save at once.
-  saveMobileNativeChatDraft(destination.scope, 'immediate')
+  // Chips and picks save to the main draft row; annotations save to their own isolated slot.
+  if (persist === 'draft' || persist === 'both') {
+    saveMobileNativeChatDraft(destination.scope, 'immediate')
+  }
+  if (persist === 'annotations' || persist === 'both') {
+    saveMobileNativeChatAnnotations(destination.scope, 'immediate')
+  }
 }
 /** Adds uploaded images to the draft they were picked for, each under a fresh chip id. */
 export function addMobileNativeChatDraftImages(
@@ -149,6 +158,7 @@ export function closeMobileNativeChatEditInputs(
       ],
       files: [...current.files, ...(clean ? [] : input.files)],
       skills: [...current.skills, ...(clean ? [] : input.skills)],
+      annotations: current.annotations,
       pending: (current.pending ?? 0) + (input.pending ?? 0)
     }))
     destination.redirect(target)
