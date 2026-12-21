@@ -2,7 +2,11 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isDefinitiveAbsence } from '../../../shared/errors/definitive-filesystem-absence'
 import { parseJsonWithoutByteOrderMark } from '../../../shared/text/byte-order-mark'
-import { writeFileAtomicallyIfUnchanged } from '../../filesystem/atomic-file-publication'
+import {
+  getGuardedOperationHeldPath,
+  recoverInterruptedGuardedFileOperation,
+  writeFileAtomicallyIfUnchanged
+} from '../../filesystem/atomic-file-publication'
 import { createAgentTrustOwnershipLedger } from './agent-trust-ownership-ledger'
 
 const TRUST_REMOVE_ATTEMPTS = 3
@@ -21,8 +25,11 @@ export function removeOrcaCreatedAntigravityTrust(ledgerPath: string, workspaceP
   for (const settingsPath of ownership.listConfigFiles(workspacePath)) {
     try {
       const entry = ownership.getWritten(settingsPath, workspacePath)
-      if (entry !== null && existsSync(settingsPath)) {
-        removeEntry(settingsPath, entry)
+      if (entry !== null) {
+        recoverInterruptedGuardedFileOperation(settingsPath)
+        if (existsSync(settingsPath) || existsSync(getGuardedOperationHeldPath(settingsPath))) {
+          removeEntry(settingsPath, entry)
+        }
       }
       ownership.forget(settingsPath, workspacePath)
     } catch (error) {
@@ -39,6 +46,10 @@ function removeEntry(settingsPath: string, entry: string): void {
       raw = readFileSync(settingsPath, 'utf-8')
     } catch (error) {
       if (isDefinitiveAbsence(error)) {
+        recoverInterruptedGuardedFileOperation(settingsPath)
+        if (existsSync(settingsPath) || existsSync(getGuardedOperationHeldPath(settingsPath))) {
+          continue
+        }
         return
       }
       throw error

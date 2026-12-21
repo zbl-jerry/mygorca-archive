@@ -70,6 +70,11 @@ vi.mock('../../agent-hooks/installation/configuration/hooks-json-write', async (
 })
 
 import { ClaudeHookService } from '../../claude/hook-service'
+import {
+  CLAUDE_HOOK_SETTINGS,
+  getStatusLineInstallMarkerPath
+} from '../../claude/hooks/hook-settings'
+import { getGuardedOperationHeldPath } from '../../filesystem/atomic-file-publication'
 import { markQoderWorkspaceTrusted } from '../../qoder/workspace-trust'
 import { markQwenWorkspaceTrusted } from '../../qwen-code/workspace-trust'
 import { createAgentTrustOwnershipLedger } from './agent-trust-ownership-ledger'
@@ -299,6 +304,17 @@ describe('preflightTrust and Claude hook CAS retries (#18092)', () => {
     }
     expect(counter).toBe(3)
     expect(ownership.listConfigFiles(ws2)).toEqual([settingsPath])
+
+    const wsHeld = join(root, 'workspace-held')
+    const heldPath = getGuardedOperationHeldPath(settingsPath)
+    rmSync(settingsPath, { force: true })
+    writeFileSync(heldPath, JSON.stringify({ trustedWorkspaces: ['/user/kept', wsHeld] }))
+    ownership.record(settingsPath, wsHeld, wsHeld)
+    hooksState.beforeAtomicWrite = null
+    removeOrcaCreatedAntigravityTrust(ledgerPath, wsHeld)
+    expect(readJson(settingsPath)).toEqual({ trustedWorkspaces: ['/user/kept'] })
+    expect(existsSync(heldPath)).toBe(false)
+    expect(ownership.listConfigFiles(wsHeld)).toEqual([])
   })
 
   it('preserves concurrent changes for Qoder and Qwen Code trust writers', () => {
@@ -345,19 +361,25 @@ describe('preflightTrust and Claude hook CAS retries (#18092)', () => {
     mkdirSync(dirname(configPath), { recursive: true })
     writeFileSync(configPath, '{"existing":true}\n')
 
+    const markerPath = getStatusLineInstallMarkerPath(CLAUDE_HOOK_SETTINGS)
     let installInjected = false
+    let markerExistedOnFailedAttempt = false
     hooksState.beforeHooksWrite = (target) => {
       if (target === configPath && !installInjected) {
         installInjected = true
+        markerExistedOnFailedAttempt = existsSync(markerPath)
         injectSentinel(configPath)
       }
     }
-    expect(service.install().state).toBe('installed')
+    expect(service.install({ claudeVersion: '2.1.300' }).state).toBe('installed')
     expect(installInjected).toBe(true)
+    expect(markerExistedOnFailedAttempt).toBe(false)
+    expect(existsSync(markerPath)).toBe(true)
     const installed = readJson(configPath)
     expect(installed.sentinel_race).toBe('kept')
     expect(installed.existing).toBe(true)
     expect(installed.hooks).toBeTruthy()
+    expect(installed.statusLine).toBeTruthy()
 
     let removeInjected = false
     hooksState.beforeHooksWrite = (target) => {

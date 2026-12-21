@@ -131,6 +131,7 @@ export function writeHooksJson(
         }
       }
     }
+    // Checked right before every rename attempt; POSIX rename has no content-compare precondition.
     renamed = renameFileWithWindowsRetry(tmpPath, writePath, stillCurrent)
     if (!renamed) {
       return false

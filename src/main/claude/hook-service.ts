@@ -208,13 +208,23 @@ export class ClaudeHookService {
         plan,
         process.platform !== 'win32'
       )
+      let commitStatusLineMarker: () => void = () => {}
       // Profiles inherit statusLine from the default-home settings copy.
       if (options.configDir === undefined && plan.statusLine === 'install') {
-        nextConfig = installClaudeManagedStatusLine(nextConfig, this.options.settings)
+        nextConfig = installClaudeManagedStatusLine(nextConfig, this.options.settings, {
+          onCommitMarker: (commit) => {
+            commitStatusLineMarker = commit
+          }
+        })
       } else if (options.configDir === undefined && plan.statusLine === 'retire') {
-        nextConfig = retireClaudeManagedStatusLine(nextConfig, this.options.settings)
+        nextConfig = retireClaudeManagedStatusLine(nextConfig, this.options.settings, {
+          onCommitMarker: (commit) => {
+            commitStatusLineMarker = commit
+          }
+        })
       }
       if (writeHooksJson(configPath, nextConfig, { computedFrom: raw })) {
+        commitStatusLineMarker()
         if (options.configDir === undefined) {
           const merged = nextConfig.hooks ?? {}
           // applyManagedHooks appends Orca's entry last per event; reuse it so a user's async choice carries over.
