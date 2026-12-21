@@ -7,7 +7,11 @@ import {
 } from '@/runtime/files/workspace-file-host-routing'
 import { getRuntimeTargetForWorktreeOwner } from '@/lib/files/access/file-owner-runtime-target'
 import type { RuntimeFileOperationArgs } from '@/runtime/files/runtime-file-client-types'
-import { parseExecutionHostId } from '../../../../../shared/execution-host/execution-host'
+import {
+  LOCAL_EXECUTION_HOST_ID,
+  parseExecutionHostId,
+  type ExecutionHostId
+} from '../../../../../shared/execution-host/execution-host'
 import { parseWslUncPath, toWindowsWslPath } from '../../../../../shared/file-access/wsl-paths'
 import { msysDrivePathToWindows } from '../../../../../shared/file-access/cross-platform-path'
 import { terminalFileSourceHost } from '../links/files/terminal-worktree-path-link'
@@ -15,6 +19,8 @@ import { terminalFileSourceHost } from '../links/files/terminal-worktree-path-li
 export type TerminalFileContext = RuntimeFileOperationArgs & {
   /** False when no single owner names the terminal's host; file operations must refuse, not go local. */
   sourceHostResolved: boolean
+  /** The host the caller selected, which wins over the workspace's own route. */
+  selectedHostId?: ExecutionHostId
 }
 
 export function shouldOpenTerminalFileWithSystemDefault(fileContext: TerminalFileContext): boolean {
@@ -26,9 +32,19 @@ export function shouldOpenTerminalFileWithSystemDefault(fileContext: TerminalFil
 export function getTerminalFileContext(
   worktreeId: string,
   worktreePath: string,
-  runtimeEnvironmentId?: string | null
+  runtimeEnvironmentId?: string | null,
+  /** The host the caller selected for these files; this computer's is never given the active SSH host's connection. */
+  hostId?: ExecutionHostId
 ): TerminalFileContext {
   const state = useAppStore.getState()
+  if (hostId === LOCAL_EXECUTION_HOST_ID) {
+    return {
+      ...buildWorkspaceFileContext(worktreeId, worktreePath, runtimeEnvironmentId ?? null),
+      connectionId: undefined,
+      sourceHostResolved: true,
+      selectedHostId: LOCAL_EXECUTION_HOST_ID
+    }
+  }
   if (
     runtimeEnvironmentId === undefined &&
     worktreeId &&

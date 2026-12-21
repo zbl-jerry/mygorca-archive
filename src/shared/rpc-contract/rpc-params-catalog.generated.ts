@@ -861,6 +861,15 @@ import {
 import { WorkerStartParams } from './orchestration/orchestration-worker-start-params'
 import { WorkerDispatchParams as WorkerDispatchParamsOfOrchestrationWorkerStopParams } from './orchestration/orchestration-worker-stop-params'
 import {
+  InboxOwnerAnswer,
+  InboxOwnerDismiss,
+  InboxOwnerList,
+  QuestionsAdd,
+  QuestionsList,
+  QuestionsRemove,
+  QuestionsUpdate
+} from './owner-inbox-params'
+import {
   PairedServerAskDecideParams,
   PairedServerAskListParams,
   PairedServerServersParams,
@@ -2119,6 +2128,10 @@ export const RPC_PARAMS_BY_METHOD = {
   'hostedReview.detectProvider': HostedReviewDetectProvider,
   'hostedReview.forBranch': HostedReviewForBranch,
   'hostedReview.getCreationEligibility': HostedReviewCreationEligibility,
+  'inbox.owner.answer': InboxOwnerAnswer,
+  'inbox.owner.counts': null,
+  'inbox.owner.dismiss': InboxOwnerDismiss,
+  'inbox.owner.list': InboxOwnerList,
   'jira.addIssueComment': IssueCommentOfJiraParams,
   'jira.attachmentImage': AttachmentImage,
   'jira.cancelGenerateIssueSummary': CancelGenerateIssueSummary,
@@ -2411,6 +2424,10 @@ export const RPC_PARAMS_BY_METHOD = {
   'projectHostSetup.list': null,
   'projectHostSetup.setupExistingFolder': ProjectHostSetupExistingFolder,
   'projectHostSetup.update': ProjectHostSetupUpdate,
+  'questions.add': QuestionsAdd,
+  'questions.list': QuestionsList,
+  'questions.remove': QuestionsRemove,
+  'questions.update': QuestionsUpdate,
   'reference.find': ReferenceFind,
   'reference.list': ReferenceList,
   'repo.add': RepoPath,
