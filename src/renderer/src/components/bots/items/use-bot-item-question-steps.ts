@@ -40,7 +40,11 @@ import {
 } from '../../../../../shared/bots/bot-item-reply-target'
 import type { BotItemPendingComment } from '../../../../../shared/bots/bot-item-pending-comments'
 import { botItemSentAnswers } from '../../../../../shared/bots/bot-item-sent-answers'
-import { botItemCommentDraftScope, botItemReplyTargetDrafts } from './bot-item-comment-draft'
+import {
+  botItemCommentDraftScope,
+  botItemReplyTargetDrafts,
+  useBotItemCommentDraftEmpty
+} from './bot-item-comment-draft'
 import { botItemHeldAnswersScope, useBotItemHeldAnswers } from './bot-item-held-answers'
 import { useBotItemReopenedLine } from './bot-item-other-drafts'
 import type {
@@ -48,10 +52,6 @@ import type {
   BotItemQuickReplyActions,
   StepsOverride
 } from './bot-item-question-steps-types'
-import {
-  readNativeChatComposerDraft,
-  subscribeToNativeChatComposerDraft
-} from '../../native-chat/drafts/native-chat-composer-draft-store'
 
 const NO_ASK: BotItemQuestionShape = { body: '', decisions: [] }
 
@@ -92,15 +92,7 @@ export function useBotItemQuestionSteps(
   const skipping = pending.find(
     (entry) => entry.intent?.askId === askId && !entry.failed && entry.skipped?.length
   )?.skipped
-  const subscribeBox = useCallback(
-    (listener: () => void) => subscribeToNativeChatComposerDraft(boxScope, listener),
-    [boxScope]
-  )
-  // Words or an attachment alike start a draft.
-  const boxEmpty = useSyncExternalStore(subscribeBox, () => {
-    const box = readNativeChatComposerDraft(boxScope)
-    return box.text.trim() === '' && box.images.length === 0
-  })
+  const boxEmpty = useBotItemCommentDraftEmpty(boxScope)
   // Open to a pick: no comment answered it (a plain comment read by order gives way to a pick), and
   // no send of it is on its way.
   const lines = shape.decisions.flatMap((_, index) =>
@@ -196,13 +188,16 @@ export function useBotItemQuestionSteps(
       return over
     }
   )
-  const reopen = useLatestHandler((index: number) => {
-    setReopenedAt({ askId, index })
-    // A draft keeps the line it started on; an empty box names the reopened line, "Replying to" shown.
+  const bindEmptyBox = (index: number): void => {
     if (boxEmpty) {
       target.bind(`${askId}:${index}`)
       target.show()
     }
+  }
+  const reopen = useLatestHandler((index: number) => {
+    setReopenedAt({ askId, index })
+    // A draft keeps the line it started on; an empty box names the reopened line, "Replying to" shown.
+    bindEmptyBox(index)
   })
   const bind = useLatestHandler((index: number) => {
     setReopenedAt(null)
@@ -216,6 +211,9 @@ export function useBotItemQuestionSteps(
   const skip = (index: number, on: boolean): void => {
     if (on && !boxEmpty && target.line?.id === `${askId}:${index}`) {
       target.none()
+    } else if (!on) {
+      setReopenedAt(null)
+      bindEmptyBox(index)
     }
     setSkipped(index, on)
   }
