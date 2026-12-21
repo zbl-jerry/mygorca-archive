@@ -40,7 +40,8 @@ export async function startBotShareSession(
           // In the owner's workspace the same id opens a chat apart from their own list's.
           ...(scope.viewsOwnerList ? { list: 'owner' } : {})
         },
-    () => startNewBotShareSession(runtime, bot, scope, alwaysNew === true)
+    // The ledger already gives one chat per id, so reuse is the retry-after-crash recovery here.
+    () => startNewBotShareSession(runtime, bot, scope, false)
   )
 }
 
@@ -53,7 +54,8 @@ async function startNewBotShareSession(
   if (scope.viewsOwnerList) {
     // Their chat beside the owner's: theirs, listed with his; no one's empty chat is reused.
     return await startBotSession(runtime, bot, {
-      actsFor: { actsFor: [botShareAsker(bot, scope)], listHolder: 'owner' }
+      actsFor: { actsFor: [botShareAsker(bot, scope)], listHolder: 'owner' },
+      alwaysNew
     })
   }
   const viewer = scope.viewedBy
@@ -64,7 +66,8 @@ async function startNewBotShareSession(
         actsFor:
           viewer === 'owner' ? [...OWNER_ACTS_FOR] : [botShareAsker(bot, { ...scope, ...viewer })],
         listHolder: teammateTabListKey(scope)
-      }
+      },
+      alwaysNew
     })
   }
   const empty = alwaysNew
@@ -79,6 +82,9 @@ async function startNewBotShareSession(
       })
   return (
     empty ??
-    (await startBotSession(runtime, bot, { actsFor: { actsFor: [botShareAsker(bot, scope)] } }))
+    (await startBotSession(runtime, bot, {
+      actsFor: { actsFor: [botShareAsker(bot, scope)] },
+      alwaysNew
+    }))
   )
 }

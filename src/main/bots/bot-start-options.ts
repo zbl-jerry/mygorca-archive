@@ -14,6 +14,18 @@ import {
 import { unpickedFastModeIsOff } from '../../shared/agent-session/options/model-catalog/agent-model-catalog-ownership'
 import { supportedStructuredSeedOptions } from '../runtime/agent-session/installation/structured-agent-runtime-metadata'
 
+/** Chats an `alwaysNew` start opened for a caller that sends next: kept out of empty-chat reuse
+ *  while still empty, so a plain New Chat cannot adopt the conversation a caller is about to write
+ *  its first message into. In memory only, so a host restart releases the claim. */
+const claimedNewChats = new Set<string>()
+
+export function reserveNewBotChat(sessionId: string, alwaysNew?: boolean): string {
+  if (alwaysNew === true) {
+    claimedNewChats.add(sessionId)
+  }
+  return sessionId
+}
+
 type LaunchSettings = Parameters<typeof explicitStructuredLaunchSeedOptions>[0]
 
 /**
@@ -109,6 +121,11 @@ export function findReusableEmptyBotChat(
   reusable: (chatId: string) => boolean,
   { launchOptions, permissionMode }: BotNewChatOptions
 ): string | null {
+  for (const chat of chats) {
+    if (!chat.empty) {
+      claimedNewChats.delete(chat.chatId)
+    }
+  }
   const expected = launchOptions(bot)
   const expectedPermissionMode = permissionMode(bot)
   return (
@@ -119,6 +136,7 @@ export function findReusableEmptyBotChat(
         record?.provider === bot.agent &&
         reusablePermissionMode(expectedPermissionMode, record.permissionMode) &&
         botLaunchOptionsMatch(bot.agent, record.options, expected) &&
+        !claimedNewChats.has(c.chatId) &&
         reusable(c.chatId)
       )
     })?.chatId ?? null

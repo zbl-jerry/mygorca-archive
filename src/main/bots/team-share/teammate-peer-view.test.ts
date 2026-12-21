@@ -295,6 +295,23 @@ it('alwaysNew starts get their own chats instead of reopening the empty one', as
   const first = await start({ alwaysNew: true })
   const second = await start({ alwaysNew: true })
   expect(second).not.toBe(first)
+  // A plain start must not adopt a chat an alwaysNew caller opened and has not written to yet.
+  const plain = await start({})
+  expect(plain).not.toBe(first)
+  expect(plain).not.toBe(second)
+  expect(await start({})).toBe(plain)
+})
+
+it('alwaysNew with the same newChatId reopens the one chat for that id', async () => {
+  const r = await rig()
+  stubUserData()
+  const Started = z.object({ sessionId: z.string() })
+  const start = async (params: Record<string, unknown>) =>
+    Started.parse(
+      await r.call('other-desk', 'bots.session.start', { botId: TEAMMATE.botId, ...params })
+    ).sessionId
+  const first = await start({ alwaysNew: true, newChatId: 'n1' })
+  expect(await start({ alwaysNew: true, newChatId: 'n1' })).toBe(first)
 })
 
 it('opens a new chat in the owner’s workspace apart from the same id in the teammate’s own', async () => {

@@ -42,7 +42,7 @@ import {
 } from './bot-chat-replacement'
 export { botOnAgent, botWorkspaceSelector, closeBotSession } from './bot-chat-replacement'
 import type { QueuedCarryHost } from './bot-chat-queued-carry'
-import { botStartOptions } from './bot-start-options'
+import { botStartOptions, reserveNewBotChat } from './bot-start-options'
 import { BotSessionRefusedError } from './bot-session-refused-error'
 import {
   showBotSessionTab,
@@ -320,7 +320,7 @@ export async function startBotSession(
   if (!created.ok && (input.message || !(await host()).deps.store.getConversation(sessionId))) {
     throw new BotSessionRefusedError(bot.agent, created.refusal)
   }
-  return sessionId
+  return reserveNewBotChat(sessionId, input.alwaysNew)
 }
 
 export function runtimeBotChats(runtime: OrcaRuntimeService) {
