@@ -336,6 +336,7 @@ export function MobileBotItemCommentBox({
               ref={input}
               value={menu.display.text}
               skillToken={menu.skillToken}
+              dictating={micActive || Boolean(mic?.micStarting) || Boolean(mic?.micProcessing)}
               mentionBots={mentionBots}
               draftScopeKey={scope}
               dictationPreview={dictationPreview}
