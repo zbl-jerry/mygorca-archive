@@ -15,17 +15,17 @@ import {
 import { retainNotificationUntilRelease } from '../ipc/notifications/native-notification-lifecycle'
 import {
   type OwnerNoticeClickTarget,
+  openBotItemNoticeClickRoute,
   openNotificationClickRoute,
+  resolveBotItemNoticeClickRoute,
   resolveOwnerNoticeClickTarget
 } from '../ipc/notifications/notification-click-route'
 import { routeBotOpenInMain } from '../window/ownership/bot-open-routing'
 
-function openOnClick(notification: Notification, target: OwnerNoticeClickTarget): void {
+function openOnClick(notification: Notification, open: () => void): void {
   const click = (): void => {
     release()
-    void (target.kind === 'bot'
-      ? routeBotOpenInMain(target.request)
-      : openNotificationClickRoute(target.route))
+    open()
   }
   // Retained so the click listener outlives garbage collection until the banner leaves.
   const release = retainNotificationUntilRelease(notification, () => {
@@ -39,15 +39,28 @@ function openOnClick(notification: Notification, target: OwnerNoticeClickTarget)
 export const electronRuntimeDesktopSurface: RuntimeDesktopSurface = {
   translateNotification: translateMain,
   isAwayForMobileNotifications: () => readDesktopAwayState(powerMonitor),
-  showNotification: ({ title, body, sound, worktreeId, paneKey, botId }) => {
+  showNotification: ({ title, body, sound, worktreeId, paneKey, botId, executionHost }) => {
     if (!Notification.isSupported()) {
       return false
     }
-    const clickTarget = resolveOwnerNoticeClickTarget({ worktreeId, paneKey, botId })
+    const clickTarget: OwnerNoticeClickTarget | null = executionHost
+      ? null
+      : resolveOwnerNoticeClickTarget({ worktreeId, paneKey, botId })
+    const itemRoute = clickTarget
+      ? null
+      : resolveBotItemNoticeClickRoute(worktreeId, paneKey, executionHost)
+    const open = clickTarget
+      ? () =>
+          void (clickTarget.kind === 'bot'
+            ? routeBotOpenInMain(clickTarget.request)
+            : openNotificationClickRoute(clickTarget.route))
+      : itemRoute
+        ? () => openBotItemNoticeClickRoute(itemRoute)
+        : null
     const show = ({ silent, play }: ChosenNotificationSound): void => {
       const notification = new Notification({ title, body, silent })
-      if (clickTarget) {
-        openOnClick(notification, clickTarget)
+      if (open) {
+        openOnClick(notification, open)
       }
       showDesktopNotification(notification)
       play?.()
