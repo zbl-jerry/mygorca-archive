@@ -60,6 +60,8 @@ export type PtyIpcSpawnState = {
   startupFollowup?: TerminalCreateOptions['startupFollowup']
   launchSessionOptions?: Readonly<Record<string, SessionOptionValue>>
   isClaudeLaunch: boolean
+  /** Whether the spawn lays the Claude account pin its env carries over the selection. */
+  pinsHostClaude: boolean
   claudeAuth: ClaudeRuntimeAuthPreparation | null
   terminalRuntimeOptions: {
     shellOverride?: string
@@ -154,6 +156,7 @@ export function createPtyIpcSpawnState(
       ? { launchSessionOptions: readLaunchSessionOptions(args.launchSessionOptions) }
       : {}),
     isClaudeLaunch: false,
+    pinsHostClaude: false,
     claudeAuth: null,
     terminalRuntimeOptions: {},
     isDaemonHostSpawn: false,
