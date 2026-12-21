@@ -9,7 +9,10 @@ import type { PendingSmartGitHubSubmitResolution } from './linked-work-items/sou
 import type { SmartWorkspaceNameSelection } from '@/components/new-workspace/name-field/smart-workspace-name-field-model'
 export type ComposerSourceModel = {
   addComposerAttachments: (paths: string[]) => void
-  applyLinkedGitLabWorkItem: (item: GitLabWorkItem) => void
+  applyLinkedGitLabWorkItem: (
+    item: GitLabWorkItem,
+    options?: { preserveBranchNameOverride?: boolean | undefined }
+  ) => void
   applyLinkedWorkItem: (
     item: GitHubWorkItem,
     options?: { preserveBranchNameOverride?: boolean | undefined }
@@ -24,8 +27,9 @@ export type ComposerSourceModel = {
     nextBaseBranch: string,
     item: GitLabWorkItem,
     nextPushTarget?: GitPushTarget | undefined,
+    nextBranchNameOverride?: string | undefined,
     nextCompareBaseRef?: string | undefined,
-    options?: { sourceAlreadyLinked?: boolean }
+    options?: { sourceAlreadyLinked?: boolean; preserveBranchOverride?: boolean }
   ) => void
   handleBaseBranchPrSelect: (
     nextBaseBranch: string,

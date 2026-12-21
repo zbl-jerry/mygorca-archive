@@ -1,6 +1,15 @@
-import type { GitHubPrStartPoint, GitPushTarget } from '../../../../../shared/worktree/types'
+import type {
+  GitHubPrStartPoint,
+  GitLabMrStartPoint,
+  GitPushTarget
+} from '../../../../../shared/worktree/types'
 import type { GitHubWorkItem } from '../../../../../shared/github/work-items/work-item-types'
 import type { GitLabWorkItem } from '../../../../../shared/gitlab/gitlab-types'
+import {
+  getRepoExecutionHostId,
+  normalizeExecutionHostId
+} from '../../../../../shared/execution-host/execution-host'
+import type { Repo } from '../../../../../shared/repository/repo-types'
 import { getWorkspaceSourceProvider } from '../../../../../shared/new-workspace/workspace-source'
 import type { LinkedWorkItemSummary } from '@/lib/workspace/creation/new-workspace'
 import type { SmartGitHubSubmitResolution } from '@/lib/work-items/github/smart-github-submit'
@@ -19,6 +28,13 @@ export type PendingSmartGitHubSubmitResolution =
       pushTarget?: GitPushTarget
       branchNameOverride?: string
     })
+  | {
+      kind: 'gitlab-mr-start-point'
+      baseBranch: string
+      compareBaseRef?: string
+      pushTarget?: GitPushTarget
+      branchNameOverride?: string
+    }
 
 export type SmartGitHubPrStartPointSelection = {
   kind: 'github-pr'
@@ -27,9 +43,35 @@ export type SmartGitHubPrStartPointSelection = {
   resolved?: GitHubPrStartPoint
 }
 
+export type SmartGitLabMrStartPointSelection = {
+  kind: 'gitlab-mr'
+  repoId: string
+  item: GitLabWorkItem
+  resolved?: GitLabMrStartPoint
+  resolvedRepoHostId?: string | null
+  branchOverrideEdited?: boolean
+  editedBranchNameOverride?: string | undefined
+  retargeted?: boolean
+}
+
+export function requiresGitLabMrProjectVerification(
+  item: Pick<GitLabWorkItem, 'repoId' | 'repoHostId'>,
+  targetRepo: Repo,
+  retargeted?: boolean
+): boolean {
+  if (retargeted === true || item.repoId !== targetRepo.id) {
+    return true
+  }
+  return (
+    item.repoHostId !== undefined &&
+    normalizeExecutionHostId(item.repoHostId) !==
+      normalizeExecutionHostId(getRepoExecutionHostId(targetRepo))
+  )
+}
+
 export type SmartSourceSelection =
   | SmartGitHubPrStartPointSelection
-  | { kind: 'gitlab-mr'; repoId: string; item: GitLabWorkItem }
+  | SmartGitLabMrStartPointSelection
   | { kind: 'github-submit-lookup'; query: string }
 
 export function getGitHubLinkedWorkItemIdentity(

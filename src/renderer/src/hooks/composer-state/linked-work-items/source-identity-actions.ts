@@ -76,7 +76,7 @@ export function useSourceIdentityActions(input: SourceIdentityActionsInput) {
 
   // Clear the other provider’s hidden slots so stale identity cannot win review routing.
   const applyLinkedGitLabWorkItem = useCallback(
-    (item: GitLabWorkItem): void => {
+    (item: GitLabWorkItem, options: { preserveBranchNameOverride?: boolean } = {}): void => {
       smartSourceSelectionRef.current = null
       if (item.type === 'issue') {
         setLinkedGitLabIssue(item.number)
@@ -112,9 +112,11 @@ export function useSourceIdentityActions(input: SourceIdentityActionsInput) {
         setName(nextName)
         lastAutoNameRef.current = nextName
       }
-      setBranchNameOverride(undefined)
-      setBranchNameOverridePreservesNameEdits(false)
-      branchAutoNameRef.current = ''
+      if (!options.preserveBranchNameOverride) {
+        setBranchNameOverride(undefined)
+        setBranchNameOverridePreservesNameEdits(false)
+        branchAutoNameRef.current = ''
+      }
     },
     [
       name,
@@ -172,6 +174,8 @@ export function useSourceIdentityActions(input: SourceIdentityActionsInput) {
     setLinkedTaskSourceContext(null)
     setLinkedIssue('')
     setLinkedPR(null)
+    setLinkedGitLabIssue(null)
+    setLinkedGitLabMR(null)
     setForkPushWarning(null)
     if (name === lastAutoNameRef.current) {
       lastAutoNameRef.current = ''
@@ -190,6 +194,8 @@ export function useSourceIdentityActions(input: SourceIdentityActionsInput) {
     setBranchNameOverride,
     setBranchNameOverridePreservesNameEdits,
     setForkPushWarning,
+    setLinkedGitLabIssue,
+    setLinkedGitLabMR,
     setLinkedIssue,
     setLinkedPR,
     setLinkedTaskSourceContext,
@@ -234,14 +240,17 @@ export function useSourceIdentityActions(input: SourceIdentityActionsInput) {
 
   const handleBranchNameOverrideChange = useCallback(
     (value: string | undefined): void => {
-      if (smartSourceSelectionRef.current?.kind === 'github-submit-lookup') {
-        smartSourceSelectionRef.current = null
-      }
       const next = resolveComposerManualBranchNameChange({
         value,
         pushTarget,
         forkPushWarning
       })
+      if (smartSourceSelectionRef.current?.kind === 'github-submit-lookup') {
+        smartSourceSelectionRef.current = null
+      } else if (smartSourceSelectionRef.current?.kind === 'gitlab-mr') {
+        smartSourceSelectionRef.current.branchOverrideEdited = true
+        smartSourceSelectionRef.current.editedBranchNameOverride = next.branchNameOverride
+      }
       setBranchNameOverride(next.branchNameOverride)
       if (branchIntent === 'create-new') {
         setBranchIntent('create-new')

@@ -1,4 +1,6 @@
-import type { GitPushTarget } from '../../../../shared/worktree/types'
+import type { GitLabProjectRef } from '../../../../shared/gitlab/gitlab-types'
+import type { GitLabMrStartPoint } from '../../../../shared/worktree/types'
+import { isMissingRemoteRefGitError } from '../../../../shared/git/refs/git-missing-remote-ref'
 import type { Repo } from '../../../../shared/repository/repo-types'
 import { isFolderRepo } from '../../../../shared/repository/repo-kind'
 import { requireRepoLocalGitRoute } from '../../../workspaces/execution-host/repo-execution-host'
@@ -6,7 +8,10 @@ import { fetchReviewHead } from '../../../git/remotes/compare-base-ref-fetch'
 import { gitExecFileAsync } from '../../../git/command-runner/git-exec-file'
 import { getProjectRefForRemote } from '../../../gitlab/projects/gitlab-project-ref-resolution'
 import { getWorkItemByProjectRef } from '../../../gitlab/work-items/work-item-queries'
-import { getGlabKnownHosts } from '../../../gitlab/projects/gitlab-known-host-probe'
+import {
+  getGlabHostSubfolder,
+  getGlabKnownHosts
+} from '../../../gitlab/projects/gitlab-known-host-probe'
 import {
   getLocalProjectGitExecOptions,
   getLocalProjectWorktreeGitOptions
@@ -23,13 +28,53 @@ export type RuntimeGitLabWorktreeBaseArgs = {
   sourceBranch?: string
   targetBranch?: string
   isCrossRepository?: boolean
+  expectedProjectRef?: GitLabProjectRef
   /** The user creating from the MR: it may start a stopped WSL distro. */
   wakeWslDistro?: boolean
 }
 
-type RuntimeGitLabWorktreeBaseResult =
-  | { baseBranch: string; compareBaseRef?: string; pushTarget?: GitPushTarget }
-  | { error: string }
+function normalizeGitLabPathSegment(value: string | undefined): string {
+  return (value ?? '')
+    .trim()
+    .replace(/^\/+|\/+$/g, '')
+    .toLowerCase()
+}
+
+function canonicalizeGitLabProjectRef(
+  ref: GitLabProjectRef,
+  localWorktreeGitOptions: ReturnType<typeof getLocalProjectWorktreeGitOptions>,
+  allowConfiguredSubfolderFallback: boolean
+): { host: string; path: string; subfolder: string } {
+  const host = ref.host.trim().toLowerCase()
+  const subfolder =
+    ref.subfolder !== undefined
+      ? normalizeGitLabPathSegment(ref.subfolder)
+      : allowConfiguredSubfolderFallback
+        ? normalizeGitLabPathSegment(getGlabHostSubfolder(ref.host, null, localWorktreeGitOptions))
+        : ''
+  return {
+    host,
+    path: normalizeGitLabPathSegment(ref.path),
+    subfolder
+  }
+}
+
+function sameGitLabProjectRef(
+  left: GitLabProjectRef,
+  right: GitLabProjectRef,
+  localWorktreeGitOptions: ReturnType<typeof getLocalProjectWorktreeGitOptions>,
+  leftAllowConfiguredSubfolderFallback: boolean
+): boolean {
+  const a = canonicalizeGitLabProjectRef(
+    left,
+    localWorktreeGitOptions,
+    leftAllowConfiguredSubfolderFallback
+  )
+  const b = canonicalizeGitLabProjectRef(right, localWorktreeGitOptions, true)
+  return a.host === b.host && a.path === b.path && a.subfolder === b.subfolder
+}
+
+type RuntimeGitLabWorktreeBaseResult = GitLabMrStartPoint | { error: string }
 
 export async function resolveRuntimeGitLabWorktreeBase(
   args: RuntimeGitLabWorktreeBaseArgs,
@@ -72,48 +117,6 @@ async function resolveGitLabMrBaseInRepo(
   let sourceBranch = args.sourceBranch?.trim() ?? ''
   let targetBranch = args.targetBranch?.trim() ?? ''
   let isCrossRepository = args.isCrossRepository === true
-  if (!sourceBranch) {
-    let discoveryRemote: string
-    try {
-      discoveryRemote = await resolveRuntimeGitLabIssueSourceRemote(
-        repo.path,
-        repo.issueSourcePreference,
-        localWorktreeGitOptions
-      )
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : 'Could not resolve git remote.' }
-    }
-    const knownHosts = await getGlabKnownHosts(null, localWorktreeGitOptions)
-    const projectRef = await getProjectRefForRemote(
-      repo.path,
-      discoveryRemote,
-      knownHosts,
-      null,
-      localWorktreeGitOptions
-    )
-    if (!projectRef) {
-      return reviewStartPointFailure('gitlab.projectNotFound')
-    }
-    const item = await getWorkItemByProjectRef(
-      repo.path,
-      projectRef,
-      args.mrIid,
-      'mr',
-      null,
-      localWorktreeGitOptions
-    )
-    if (!item || item.type !== 'mr') {
-      return reviewStartPointFailure('gitlab.mrNotFound', { number: args.mrIid })
-    }
-    sourceBranch = (item.branchName ?? '').trim()
-    targetBranch = (item.baseRefName ?? '').trim()
-    if (!sourceBranch) {
-      return reviewStartPointFailure('gitlab.mrSourceBranchMissing', { number: args.mrIid })
-    }
-    if (item.isCrossRepository === true) {
-      isCrossRepository = true
-    }
-  }
   let remote: string
   try {
     remote = await resolveRuntimeGitLabIssueSourceRemote(
@@ -124,8 +127,59 @@ async function resolveGitLabMrBaseInRepo(
   } catch (error) {
     return { error: error instanceof Error ? error.message : 'Could not resolve git remote.' }
   }
+  if (!sourceBranch || args.expectedProjectRef) {
+    const knownHosts = await getGlabKnownHosts(null, localWorktreeGitOptions)
+    const projectRef = await getProjectRefForRemote(
+      repo.path,
+      remote,
+      knownHosts,
+      null,
+      localWorktreeGitOptions
+    )
+    if (!projectRef) {
+      return reviewStartPointFailure('gitlab.projectNotFound')
+    }
+    if (args.expectedProjectRef) {
+      const remoteUrl = await gitExec(['remote', 'get-url', remote]).then(
+        ({ stdout }) => stdout.trim(),
+        () => ''
+      )
+      const destinationIsHttp = /^https?:\/\//i.test(remoteUrl)
+      if (
+        !sameGitLabProjectRef(
+          projectRef,
+          args.expectedProjectRef,
+          localWorktreeGitOptions,
+          !destinationIsHttp
+        )
+      ) {
+        return reviewStartPointFailure('gitlab.projectMismatch')
+      }
+    }
+    if (!sourceBranch) {
+      const item = await getWorkItemByProjectRef(
+        repo.path,
+        projectRef,
+        args.mrIid,
+        'mr',
+        null,
+        localWorktreeGitOptions
+      )
+      if (!item || item.type !== 'mr') {
+        return reviewStartPointFailure('gitlab.mrNotFound', { number: args.mrIid })
+      }
+      sourceBranch = (item.branchName ?? '').trim()
+      targetBranch = (item.baseRefName ?? '').trim()
+      if (!sourceBranch) {
+        return reviewStartPointFailure('gitlab.mrSourceBranchMissing', { number: args.mrIid })
+      }
+      if (item.isCrossRepository === true) {
+        isCrossRepository = true
+      }
+    }
+  }
   if (isCrossRepository) {
-    return resolveRuntimeGitLabForkMrBase({
+    const forkResult = await resolveRuntimeGitLabForkMrBase({
       repo,
       remote,
       mrIid: args.mrIid,
@@ -133,6 +187,13 @@ async function resolveGitLabMrBaseInRepo(
       gitExec,
       targetBranch
     })
+    if ('error' in forkResult) {
+      return forkResult
+    }
+    return {
+      ...forkResult,
+      ...(sourceBranch ? { branchNameOverride: sourceBranch } : {})
+    }
   }
   let compareBaseRef: string | undefined
   try {
@@ -144,6 +205,23 @@ async function resolveGitLabMrBaseInRepo(
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    if (isMissingRemoteRefGitError(error)) {
+      const forkResult = await resolveRuntimeGitLabForkMrBase({
+        repo,
+        remote,
+        mrIid: args.mrIid,
+        localGitExecOptions,
+        gitExec,
+        targetBranch
+      })
+      if (!('error' in forkResult)) {
+        return {
+          ...forkResult,
+          ...(sourceBranch ? { branchNameOverride: sourceBranch } : {})
+        }
+      }
+      return forkResult
+    }
     return reviewStartPointFailure('fetchFailed', {
       ref: `${remote}/${sourceBranch}`,
       detail: message.split('\n')[0]
@@ -158,6 +236,7 @@ async function resolveGitLabMrBaseInRepo(
   return {
     baseBranch: remoteRef,
     ...(compareBaseRef ? { compareBaseRef } : {}),
-    pushTarget: { remoteName: remote, branchName: sourceBranch }
+    pushTarget: { remoteName: remote, branchName: sourceBranch },
+    branchNameOverride: sourceBranch
   }
 }

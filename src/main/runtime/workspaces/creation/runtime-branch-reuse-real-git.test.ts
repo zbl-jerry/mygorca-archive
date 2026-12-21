@@ -288,6 +288,106 @@ describe('explicit branch reuse with real Git', () => {
     expect(picked.worktreePath).toBe(join(f.workspaceRoot, 'My-workspace-2'))
     expect(picked.branchName).toBe(f.branch)
   })
+
+  it('never implicitly adopts an idle local branch for a commit-SHA base', async () => {
+    const f = await fixture()
+    const mrHeadSha = await git(f.repoPath, 'rev-parse', 'HEAD')
+    await git(f.repoPath, 'branch', 'TASK-123', mrHeadSha)
+    const pathClaim = openWorktreeCreatePathClaim()
+    let picked: Awaited<ReturnType<typeof resolveRuntimeLocalWorktreeCreateCandidate>>
+    try {
+      picked = await resolveRuntimeLocalWorktreeCreateCandidate({
+        request: {
+          repoSelector: 'repo',
+          name: 'MR 42',
+          baseBranch: mrHeadSha,
+          branchNameOverride: 'TASK-123'
+        },
+        repo: { id: 'repo', path: f.repoPath, displayName: 'Repo', badgeColor: '', addedAt: 0 },
+        settings: { workspaceDir: f.workspaceRoot, nestWorkspaces: false, branchPrefix: '' },
+        worktreePathSettings: { workspaceDir: f.workspaceRoot, nestWorkspaces: false },
+        workspaceRoot: f.workspaceRoot,
+        username: '',
+        baseBranch: mrHeadSha,
+        remoteTrackingBase: null,
+        localWorktreeGitOptions: {},
+        pathClaim
+      })
+    } finally {
+      pathClaim.release()
+    }
+    expect(picked.checkoutExistingBranch).toBe(false)
+    expect(picked.branchName).toBe('TASK-123-2')
+
+    await git(f.repoPath, 'checkout', '--quiet', 'TASK-123')
+    await git(f.repoPath, 'commit', '--quiet', '--allow-empty', '-m', 'concurrent move')
+    await git(f.repoPath, 'checkout', '--quiet', 'main')
+    await addWorktree(f.repoPath, picked.worktreePath, picked.branchName, mrHeadSha, false, false)
+    expect(await git(picked.worktreePath, 'rev-parse', 'HEAD')).toBe(mrHeadSha)
+  })
+
+  it('preserves implicit local-branch reuse for same-repo GitHub PRs while blocking fork PR collisions', async () => {
+    const f = await fixture()
+    const prHeadSha = await git(f.repoPath, 'rev-parse', 'HEAD')
+    await git(f.repoPath, 'branch', 'feat/same-repo', prHeadSha)
+    await git(f.repoPath, 'branch', 'feat/fork-pr', prHeadSha)
+    await git(f.repoPath, 'branch', 'feat/fork-no-target', prHeadSha)
+
+    const resolvePrCandidate = async (request: Partial<CreateWorktreeArgs>) => {
+      const pathClaim = openWorktreeCreatePathClaim()
+      try {
+        return await resolveRuntimeLocalWorktreeCreateCandidate({
+          request: {
+            repoSelector: 'repo',
+            name: 'PR workspace',
+            baseBranch: prHeadSha,
+            ...request
+          },
+          repo: { id: 'repo', path: f.repoPath, displayName: 'Repo', badgeColor: '', addedAt: 0 },
+          settings: { workspaceDir: f.workspaceRoot, nestWorkspaces: false, branchPrefix: '' },
+          worktreePathSettings: { workspaceDir: f.workspaceRoot, nestWorkspaces: false },
+          workspaceRoot: f.workspaceRoot,
+          username: '',
+          baseBranch: prHeadSha,
+          remoteTrackingBase: null,
+          localWorktreeGitOptions: {},
+          pathClaim
+        })
+      } finally {
+        pathClaim.release()
+      }
+    }
+
+    const sameRepo = await resolvePrCandidate({
+      name: 'PR 77',
+      linkedPR: 77,
+      branchNameOverride: 'feat/same-repo',
+      pushTarget: { remoteName: 'origin', branchName: 'feat/same-repo' }
+    })
+    expect(sameRepo.checkoutExistingBranch).toBe(true)
+    expect(sameRepo.branchName).toBe('feat/same-repo')
+
+    const forkWithRemoteUrl = await resolvePrCandidate({
+      name: 'PR 78',
+      linkedPR: 78,
+      branchNameOverride: 'feat/fork-pr',
+      pushTarget: {
+        remoteName: 'pr-alice-repo',
+        branchName: 'feat/fork-pr',
+        remoteUrl: 'https://github.com/alice/repo.git'
+      }
+    })
+    expect(forkWithRemoteUrl.checkoutExistingBranch).toBe(false)
+    expect(forkWithRemoteUrl.branchName).toBe('feat/fork-pr-2')
+
+    const forkWithoutPushTarget = await resolvePrCandidate({
+      name: 'PR 79',
+      linkedPR: 79,
+      branchNameOverride: 'feat/fork-no-target'
+    })
+    expect(forkWithoutPushTarget.checkoutExistingBranch).toBe(false)
+    expect(forkWithoutPushTarget.branchName).toBe('feat/fork-no-target-2')
+  })
 })
 
 describe('cleanup ownership before candidate fallbacks', () => {
