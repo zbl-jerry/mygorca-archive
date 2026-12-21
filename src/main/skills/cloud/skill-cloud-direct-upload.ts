@@ -87,7 +87,7 @@ export async function uploadSkillPackageToSignedPolicy(input: {
     })
     await cancelUnreadResponseBody(response)
     if (!response.ok) {
-      throw new Error('skill-cloud-upload-failed')
+      throw Object.assign(new Error('skill-cloud-upload-failed'), { statusCode: response.status })
     }
   } finally {
     deadline.cleanup()
