@@ -22,7 +22,11 @@ import {
 function reviewLinkForProvider(
   input: Parameters<typeof readHostedReviewForBranch>[0],
   provider: ForgeProviderId
-): { linkedReviewNumber?: number | null; fallbackReviewNumber?: number | null } {
+): {
+  linkedReviewNumber?: number | null
+  fallbackReviewNumber?: number | null
+  linkedReviewUrl?: string
+} {
   switch (provider) {
     case 'github':
       return {
@@ -37,6 +41,8 @@ function reviewLinkForProvider(
       return { linkedReviewNumber: input.linkedAzureDevOpsPR ?? null }
     case 'gitea':
       return { linkedReviewNumber: input.linkedGiteaPR ?? null }
+    case 'gitcode':
+      return { linkedReviewUrl: input.linkedGitCodePRUrl }
   }
 }
 
@@ -58,6 +64,7 @@ export async function readHostedReviewForBranch(
     linkedBitbucketPR?: number | null
     linkedAzureDevOpsPR?: number | null
     linkedGiteaPR?: number | null
+    linkedGitCodePRUrl?: string
     currentHeadOid?: string | null
     /** Selected-worktree surfaces earn per-minute pacing (#11532). */
     active?: boolean
@@ -66,7 +73,7 @@ export async function readHostedReviewForBranch(
     requireFreshAbsence?: boolean
   } & HostedReviewExecutionOptions
 ): Promise<HostedReviewForBranchOutcome> {
-  const branchName = input.branch.replace(/^refs\/heads\//, '')
+  const branchName = input.branch.trim().replace(/^refs\/heads\//, '')
   // Detached HEAD skips branch lookup but still permits exact provider ids.
   if (
     !branchName &&
@@ -75,7 +82,8 @@ export async function readHostedReviewForBranch(
     input.linkedGitLabMR == null &&
     input.linkedBitbucketPR == null &&
     input.linkedAzureDevOpsPR == null &&
-    input.linkedGiteaPR == null
+    input.linkedGiteaPR == null &&
+    !input.linkedGitCodePRUrl
   ) {
     return cachedHostedReviewOutcome(null)
   }

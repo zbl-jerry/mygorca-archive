@@ -26935,8 +26935,7 @@
           "botWorkActiveBlocker": "Trabalho do bot em andamento",
           "botWorkspaceSharedBlocker": "Necessário para um bot",
           "botStorageUnverifiedBlocker": "Estado do bot não verificado",
-          "openPrBlocker": "Pull request aberto",
-          "wslStoppedBlocker": "Distribuição WSL indisponível"
+          "openPrBlocker": "Pull request aberto"
         },
         "confirm": {
           "title_one": "Excluir {{count}} espaço de trabalho?",
@@ -26973,8 +26972,7 @@
           "uncommittedFiles_other": "{{count}} arquivos não confirmados",
           "uncommittedFiles_many": "{{count}} arquivos não confirmados",
           "couldntCheck": "Não foi possível verificar alterações",
-          "unreachableReconnectOnly": "Não é possível alcançar {{host}}. Reconecte para excluir.",
-          "wslStopped": "Não é possível verificar o estado do Git enquanto a distribuição WSL estiver indisponível."
+          "unreachableReconnectOnly": "Não é possível alcançar {{host}}. Reconecte para excluir."
         },
         "group": {
           "nothingLocal": "Nada local"
@@ -36728,8 +36726,26 @@
     "timestamp": "Horário da última atividade",
     "status": "Indicador de status"
   },
-  "repoBaseRefPicker": {
-    "wslDistroStopped": "A distribuição WSL '{{distro}}' não está em execução.",
-    "startAndRetry": "Iniciar e tentar novamente"
+  "gitcode": {
+    "test": "Testar conexão",
+    "readable": "Repositório legível",
+    "selectRepo": "Selecionar um repositório GitCode",
+    "forbidden": "O GitCode negou o acesso ao repositório.",
+    "notFound": "O repositório está ausente ou oculto para esta conta.",
+    "unavailable": "Conexão do GitCode indisponível",
+    "ciFailed": "CI falhou",
+    "ciPassed": "CI passou",
+    "ciPending": "CI pendente",
+    "ciUnknown": "Status da CI desconhecido",
+    "conflicts": "Conflitos de mesclagem",
+    "clean": "Sem conflitos de mesclagem",
+    "conflictUnknown": "Status dos conflitos desconhecido",
+    "integration": "Integração do GitCode",
+    "viaCli": "Via CLI gc",
+    "installCli": "Instale a CLI do GitCode (gc) neste host.",
+    "loginCli": "Execute gc auth login neste host.",
+    "shortLabel": "PR",
+    "reviewLabel": "pull request",
+    "titleLabel": "Pull Request"
   }
 }

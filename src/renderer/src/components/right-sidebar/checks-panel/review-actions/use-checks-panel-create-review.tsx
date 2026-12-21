@@ -178,7 +178,8 @@ export function useChecksPanelCreateReview(model: ChecksPanelCreateReviewInput) 
           body: fields.body,
           draft: fields.draft && hostedReviewProviderSupportsDraft(hostedReviewCreateProvider),
           worktreePath,
-          useTemplate: prCreationDefaults.useTemplate
+          useTemplate: prCreationDefaults.useTemplate,
+          repositoryRoute: hostedReviewCreation?.repositoryRoute
         }
         if (prImageUploadPendingRef.current) {
           return
@@ -289,6 +290,7 @@ export function useChecksPanelCreateReview(model: ChecksPanelCreateReviewInput) 
       hostedReviewCreateCopy.titleLabel,
       hostedReviewCreateProvider,
       hostedReviewCreation?.blockedReason,
+      hostedReviewCreation?.repositoryRoute,
       model.mountedRef,
       panelContextKey,
       prBase,

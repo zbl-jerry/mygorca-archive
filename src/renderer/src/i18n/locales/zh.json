@@ -24386,8 +24386,7 @@
           "botWorkActiveBlocker": "bot 工作进行中",
           "botWorkspaceSharedBlocker": "bot 需要使用",
           "botStorageUnverifiedBlocker": "bot 状态未验证",
-          "openPrBlocker": "未关闭的拉取请求",
-          "wslStoppedBlocker": "WSL 发行版不可用"
+          "openPrBlocker": "未关闭的拉取请求"
         },
         "confirm": {
           "title_other": "删除 {{count}} 个工作区？",
@@ -24421,8 +24420,7 @@
           "uncommittedFiles_other": "{{count}} 个未提交的文件",
           "couldntCheck": "无法检查更改",
           "unreachableReconnectOnly": "无法连接到 {{host}}。请重新连接后再删除。",
-          "uncommittedFiles_one": "{{count}} 个未提交的文件",
-          "wslStopped": "WSL 发行版不可用时，无法检查其 Git 状态。"
+          "uncommittedFiles_one": "{{count}} 个未提交的文件"
         },
         "group": {
           "nothingLocal": "无本地内容"
@@ -36055,8 +36053,26 @@
     "timestamp": "最后活动时间",
     "status": "状态指示器"
   },
-  "repoBaseRefPicker": {
-    "wslDistroStopped": "WSL 发行版“{{distro}}”未运行。",
-    "startAndRetry": "启动并重试"
+  "gitcode": {
+    "test": "测试连接",
+    "readable": "仓库可读取",
+    "selectRepo": "选择 GitCode 仓库",
+    "forbidden": "GitCode 拒绝了仓库访问。",
+    "notFound": "仓库不存在或对此账户隐藏。",
+    "unavailable": "无法连接 GitCode",
+    "ciFailed": "CI 失败",
+    "ciPassed": "CI 通过",
+    "ciPending": "CI 等待中",
+    "ciUnknown": "CI 状态未知",
+    "conflicts": "合并冲突",
+    "clean": "无合并冲突",
+    "conflictUnknown": "冲突状态未知",
+    "integration": "GitCode 集成",
+    "viaCli": "通过 gc CLI",
+    "installCli": "请在此主机安装 GitCode CLI（gc）。",
+    "loginCli": "请在此主机运行 gc auth login。",
+    "shortLabel": "PR",
+    "reviewLabel": "拉取请求",
+    "titleLabel": "拉取请求"
   }
 }

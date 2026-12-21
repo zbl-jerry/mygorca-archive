@@ -1,8 +1,10 @@
 import { readTaskFolderReview } from '../../../../../source-control/task-folder-review'
+import { getLocalProjectWorktreeGitOptions } from '../../../../../workspaces/execution-host/project-runtime-git-options'
 import { defineMethod } from '../../../core'
 import { supportsHostedReviewCreation } from '../../../../../../shared/source-control/hosted-review/hosted-review-creation-providers'
-import { UNSUPPORTED_HOSTED_REVIEW_PROVIDER } from '../../../../../source-control/hosted-review-creation'
+import { UNSUPPORTED_HOSTED_REVIEW_PROVIDER } from '../../../../../source-control/hosted-review-creation-blocking'
 import {
+  GitCodeConnection,
   HostedReviewCreate,
   HostedReviewCreationEligibility,
   HostedReviewDetectProvider,
@@ -10,6 +12,22 @@ import {
 } from '../../../../../../shared/rpc-contract/source-control/hosted-review-params'
 
 export const HOSTED_REVIEW_METHODS = [
+  defineMethod({
+    name: 'gitcode.testConnection',
+    permission: 'workspace',
+    share: 'not-shared',
+    params: GitCodeConnection,
+    handler: async ({ repoId }, { runtime }) => {
+      const repo = repoId ? runtime.listRepos().find((item) => item.id === repoId) : undefined
+      if (repoId && !repo) {
+        throw new Error('Repository unavailable on this host')
+      }
+      return (await import('../../../../../gitcode/connection-status')).gitCodeConnectionStatus(
+        repo,
+        repo ? getLocalProjectWorktreeGitOptions(runtime.requireStore(), repo) : undefined
+      )
+    }
+  }),
   defineMethod({
     name: 'hostedReview.detectProvider',
     permission: 'workspace',
@@ -40,6 +58,7 @@ export const HOSTED_REVIEW_METHODS = [
         ...(params.force === true ? { force: true } : {}),
         ...(params.userRefresh === true ? { userRefresh: true } : {}),
         ...(params.reportReadOutcome === true ? { reportReadOutcome: true } : {}),
+        ...(params.linkedGitCodePRUrl ? { linkedGitCodePRUrl: params.linkedGitCodePRUrl } : {}),
         linkedGitHubPR: params.linkedGitHubPR ?? null,
         ...(fallbackGitHubPR !== null ? { fallbackGitHubPR } : {}),
         linkedGitLabMR: params.linkedGitLabMR ?? null,
@@ -61,6 +80,7 @@ export const HOSTED_REVIEW_METHODS = [
       return runtime.getHostedReviewCreationEligibility({
         repoSelector: params.repo,
         worktreeSelector: params.worktree,
+        repositoryRoute: params.repositoryRoute,
         branch: params.branch,
         base: params.base ?? null,
         hasUncommittedChanges: params.hasUncommittedChanges,
@@ -73,6 +93,7 @@ export const HOSTED_REVIEW_METHODS = [
         linkedBitbucketPR: params.linkedBitbucketPR ?? null,
         linkedAzureDevOpsPR: params.linkedAzureDevOpsPR ?? null,
         linkedGiteaPR: params.linkedGiteaPR ?? null,
+        ...(params.linkedGitCodePRUrl ? { linkedGitCodePRUrl: params.linkedGitCodePRUrl } : {}),
         currentHeadOid: params.currentHeadOid ?? null,
         wakeWslDistro: params.wakeWslDistro
       })
@@ -97,7 +118,8 @@ export const HOSTED_REVIEW_METHODS = [
         title: params.title,
         body: params.body,
         draft: params.draft,
-        useTemplate: params.useTemplate
+        useTemplate: params.useTemplate,
+        repositoryRoute: params.repositoryRoute
       })
     }
   }),

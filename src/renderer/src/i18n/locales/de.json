@@ -7554,7 +7554,10 @@
             "claudeUseMultiKindTooltip_one": "Verbraucht 1 Zurücksetzung von insgesamt {{count}}",
             "claudeUseMultiKindTooltip_other": "Verbraucht 1 Zurücksetzung von insgesamt {{count}}",
             "claudeLimitResetsAvailable_one": "{{count}} Zurücksetzung verfügbar",
-            "claudeLimitResetsAvailable_other": "{{count}} Zurücksetzungen verfügbar"
+            "claudeLimitResetsAvailable_other": "{{count}} Zurücksetzungen verfügbar",
+            "resetMinuteSuffix": "Min.",
+            "resetHourSuffix": "Std.",
+            "resetDaySuffix": "Tg."
           },
           "StatusBarUsageEmptyCta": {
             "828c764a79": "Konto verbinden",
@@ -25588,8 +25591,7 @@
           "botWorkActiveBlocker": "Bot-Arbeit aktiv",
           "botWorkspaceSharedBlocker": "Von einem Bot benötigt",
           "botStorageUnverifiedBlocker": "Bot-Status nicht überprüft",
-          "openPrBlocker": "Offener Pull Request",
-          "wslStoppedBlocker": "WSL-Distribution nicht verfügbar"
+          "openPrBlocker": "Offener Pull Request"
         },
         "confirm": {
           "title_one": "{{count}} Arbeitsbereich löschen?",
@@ -25623,8 +25625,7 @@
           "uncommittedFiles_one": "{{count}} nicht committete Datei",
           "uncommittedFiles_other": "{{count}} nicht committete Dateien",
           "couldntCheck": "Änderungen konnten nicht geprüft werden",
-          "unreachableReconnectOnly": "{{host}} ist nicht erreichbar. Zum Löschen erneut verbinden.",
-          "wslStopped": "Der Git-Status kann nicht geprüft werden, solange die WSL-Distribution nicht verfügbar ist."
+          "unreachableReconnectOnly": "{{host}} ist nicht erreichbar. Zum Löschen erneut verbinden."
         },
         "group": {
           "nothingLocal": "Nichts lokal"
@@ -36052,8 +36053,26 @@
     "timestamp": "Letzte Aktivität",
     "status": "Statusanzeige"
   },
-  "repoBaseRefPicker": {
-    "wslDistroStopped": "WSL-Distribution '{{distro}}' läuft nicht.",
-    "startAndRetry": "Starten und erneut versuchen"
+  "gitcode": {
+    "test": "Verbindung testen",
+    "readable": "Repository lesbar",
+    "selectRepo": "GitCode-Repository auswählen",
+    "forbidden": "GitCode hat den Repositoryzugriff verweigert.",
+    "notFound": "Repository fehlt oder ist für dieses Konto verborgen.",
+    "unavailable": "GitCode-Verbindung nicht verfügbar",
+    "ciFailed": "CI fehlgeschlagen",
+    "ciPassed": "CI erfolgreich",
+    "ciPending": "CI ausstehend",
+    "ciUnknown": "CI-Status unbekannt",
+    "conflicts": "Zusammenführungskonflikte",
+    "clean": "Keine Zusammenführungskonflikte",
+    "conflictUnknown": "Konfliktstatus unbekannt",
+    "integration": "GitCode-Integration",
+    "viaCli": "Über die gc-CLI",
+    "installCli": "GitCode-CLI (gc) auf diesem Host installieren.",
+    "loginCli": "Auf diesem Host gc auth login ausführen.",
+    "shortLabel": "PR",
+    "reviewLabel": "Pull Request",
+    "titleLabel": "Pull Request"
   }
 }

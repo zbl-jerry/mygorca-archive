@@ -57,6 +57,14 @@ export function localizedHostedReviewCopy(
       providerName: 'Bitbucket'
     }
   }
+  if (provider === 'gitcode') {
+    return {
+      shortLabel: t('gitcode.shortLabel', 'PR'),
+      reviewLabel: t('gitcode.reviewLabel', 'pull request'),
+      titleLabel: t('gitcode.titleLabel', 'Pull Request'),
+      providerName: t('gitcode.integration', 'GitCode integration')
+    }
+  }
   return {
     shortLabel: t('auto.i18n.hostedReview.copy.f0a4b8c2d1', 'PR'),
     reviewLabel: t('auto.i18n.hostedReview.copy.e9f3a7b1c0', 'pull request'),

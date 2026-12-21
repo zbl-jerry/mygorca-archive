@@ -12979,10 +12979,10 @@
                 "aic": "ai credits"
               }
             },
-            "mistralVibeUsage": "Mistral Vibe usage",
-            "mistralVibeUsageDescription": "Show the Mistral Vibe monthly budget in the status bar.",
             "mistral": "mistral",
-            "vibe": "vibe"
+            "vibe": "vibe",
+            "mistralVibeUsage": "Mistral Vibe usage",
+            "mistralVibeUsageDescription": "Show the Mistral Vibe monthly budget in the status bar."
           }
         },
         "auto": {
@@ -28607,25 +28607,25 @@
       "notReadInactive": "Updates when this account is active"
     },
     "mistralVibe": {
+      "source": {
+        "env": "API key from MISTRAL_API_KEY",
+        "dotenv": "API key from the Vibe .env file",
+        "keyring": "API key saved by Vibe in the system keyring",
+        "oidc": "Vibe browser sign-in"
+      },
       "title": "Mistral Vibe",
       "description": "Shows your monthly Vibe Code budget using the same sign-in as the vibe CLI.",
       "docs": "Vibe CLI docs",
       "loading": "Loading…",
-      "signedIn": "Signed in",
       "disabled": "Usage tracking is off. Enable Mistral Vibe and its status bar item to see usage.",
+      "signedIn": "Signed in",
       "notSignedIn": "Not signed in to Mistral Vibe",
       "signInHint": "Run vibe and sign in or set MISTRAL_API_KEY on the host, then refresh usage.",
       "refresh": "Refresh usage",
       "monthlyTitle": "Monthly budget used",
       "resets": "Resets {{when}}",
       "searchTitle": "Mistral Vibe Usage",
-      "searchDescription": "Monthly Vibe Code budget from the vibe CLI sign-in or MISTRAL_API_KEY.",
-      "source": {
-        "env": "API key from MISTRAL_API_KEY",
-        "dotenv": "API key from the Vibe .env file",
-        "keyring": "API key saved by Vibe in the system keyring",
-        "oidc": "Vibe browser sign-in"
-      }
+      "searchDescription": "Monthly Vibe Code budget from the vibe CLI sign-in or MISTRAL_API_KEY."
     }
   },
   "fileSearch": {
@@ -36088,6 +36088,28 @@
     "agentIcon": "Agent icon",
     "timestamp": "Last activity time",
     "status": "Status indicator"
+  },
+  "gitcode": {
+    "test": "Test connection",
+    "readable": "Repository readable",
+    "selectRepo": "Select a GitCode repository",
+    "forbidden": "GitCode denied repository access.",
+    "notFound": "Repository is missing or hidden from this account.",
+    "unavailable": "GitCode connection unavailable",
+    "ciFailed": "CI failed",
+    "ciPassed": "CI passed",
+    "ciPending": "CI pending",
+    "ciUnknown": "CI status unknown",
+    "conflicts": "Merge conflicts",
+    "clean": "No merge conflicts",
+    "conflictUnknown": "Conflict status unknown",
+    "integration": "GitCode integration",
+    "viaCli": "Via gc CLI",
+    "installCli": "Install the GitCode CLI (gc) on this host.",
+    "loginCli": "Run gc auth login on this host.",
+    "shortLabel": "PR",
+    "reviewLabel": "pull request",
+    "titleLabel": "Pull Request"
   },
   "repoBaseRefPicker": {
     "wslDistroStopped": "WSL distro '{{distro}}' is not running.",

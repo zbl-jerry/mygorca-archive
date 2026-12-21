@@ -10,6 +10,7 @@ import type {
 import type { Repo } from '../../../../shared/repository/repo-types'
 import type { HostPROutcomeRecorder } from '../../../github/pull-requests/refresh/host-pr-cache-backfill'
 import type { DeviceScope } from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
+import { getRepoSlug, getRepoUpstream } from '../../../github/client/fetch/repo-slug-upstream'
 import {
   admissionTierForRefreshReason,
   bypassesFreshnessDelay
@@ -20,19 +21,20 @@ import {
   runHostedPRSnapshot
 } from '../../../github/pull-requests/refresh/pr-refresh-coordinator'
 import { HOSTED_PR_COMPLETION_WAIT_MS } from '../../../github/pull-requests/refresh/hosted-pr-read-jobs'
-import type {
-  CreateHostedReviewInput,
-  CreateHostedReviewResult,
-  CreateStackedHostedReviewInput,
-  CreateStackedHostedReviewResult,
-  HostedReviewCreationEligibility,
-  HostedReviewCreationEligibilityArgs,
-  HostedReviewForBranchReply,
-  HostedReviewProvider
+import {
+  type CreateHostedReviewInput,
+  type CreateHostedReviewResult,
+  type CreateStackedHostedReviewInput,
+  type CreateStackedHostedReviewResult,
+  type HostedReviewCreationEligibility,
+  type HostedReviewCreationEligibilityArgs,
+  type HostedReviewForBranchReply,
+  type HostedReviewProvider,
+  hostedReviewForBranchReply
 } from '../../../../shared/source-control/hosted-review/hosted-review-contracts'
 import type { GitAdmissionTier } from '../../../../shared/rpc-contract/source-control/git-admission-tier-params'
-
 import { detectHostedReviewProvider } from '../../../source-control/forge-provider-detection'
+import { readHostedReviewForBranch } from '../../../source-control/hosted-review'
 import { getStoredRepoExecutionHostId } from '../../../workspaces/execution-host/repo-execution-host'
 import { hostedReviewSshConnectionId } from '../../../source-control/hosted-review-execution-host'
 import {
@@ -40,21 +42,11 @@ import {
   getHostedReviewCreationEligibility
 } from '../../../source-control/hosted-review-creation'
 import type { HostedReviewExecutionOptions } from '../../../source-control/hosted-review-git-options'
-import { createStackedHostedReview } from '../../../source-control/stacked-hosted-review-creation'
+import { runCreateStackedHostedReview } from './create-stacked-hosted-review-command'
 import { guardWslUncPathAccess } from '../../../wsl/filesystem/wsl-unc-access-gate'
-import {
-  readRuntimeRepoIdentity,
-  type RepoIdentityReadOptions
-} from './runtime-repo-identity-reads'
-import {
-  readRuntimeHostedReviewForBranch,
-  type RuntimeHostedReviewForBranchArgs
-} from './runtime-hosted-review-for-branch'
 import { readGitHubRepoPathUnlessWslStopped } from '../../../ipc/source-control/github-repo-routing'
-
-type HostedReviewTargetArgs = { repoSelector: string; worktreeSelector?: string }
-
-type RuntimeHostedReviewCommandsDeps = {
+export type HostedReviewTargetArgs = { repoSelector: string; worktreeSelector?: string }
+export type RuntimeHostedReviewCommandsDeps = {
   resolveRepo: (selector: string) => Promise<Repo>
   resolveTarget: (args: HostedReviewTargetArgs) => Promise<{ repo: Repo; repoPath: string }>
   getExecutionOptions: (
@@ -70,18 +62,26 @@ export class RuntimeHostedReviewCommands {
 
   async getRepoSlug(
     repoSelector: string,
-    readOptions?: RepoIdentityReadOptions
+    _options?: { wakeWslDistro?: boolean }
   ): Promise<GitHubOwnerRepo | null> {
     const repo = await this.deps.resolveRepo(repoSelector)
-    return readRuntimeRepoIdentity('slug', repo, this.deps, readOptions)
+    const options = this.deps.getExecutionOptions(repo)
+    const connectionId = hostedReviewSshConnectionId(getStoredRepoExecutionHostId(repo))
+    return options
+      ? getRepoSlug(repo.path, connectionId, options)
+      : getRepoSlug(repo.path, connectionId)
   }
 
   async getRepoUpstream(
     repoSelector: string,
-    readOptions?: RepoIdentityReadOptions
+    _options?: { wakeWslDistro?: boolean }
   ): Promise<GitHubOwnerRepo | null> {
     const repo = await this.deps.resolveRepo(repoSelector)
-    return readRuntimeRepoIdentity('upstream', repo, this.deps, readOptions)
+    const options = this.deps.getExecutionOptions(repo)
+    const connectionId = hostedReviewSshConnectionId(getStoredRepoExecutionHostId(repo))
+    return options
+      ? getRepoUpstream(repo.path, connectionId, options)
+      : getRepoUpstream(repo.path, connectionId)
   }
 
   async getRepoPRForBranch(
@@ -98,7 +98,7 @@ export class RuntimeHostedReviewCommands {
     acceptRevalidationOnly = false,
     selected = false,
     linkedPRUrl?: string,
-    wakeWslDistro = false
+    _wakeWslDistro = false
   ): Promise<PRSnapshotReply> {
     const deadline = Date.now() + HOSTED_PR_COMPLETION_WAIT_MS
     const repo = await this.deps.resolveRepo(repoSelector)
@@ -131,7 +131,6 @@ export class RuntimeHostedReviewCommands {
       lookupOptions.linkedPRUrl = linkedPRUrl
     }
     const connectionId = hostedReviewSshConnectionId(getStoredRepoExecutionHostId(repo))
-    // Legacy phone reads retain their narrower thirty-second reuse contract.
     if (clientKind === 'mobile' && reason === undefined) {
       const recent = await readRecentPhonePROutcome(
         repo.path,
@@ -159,7 +158,6 @@ export class RuntimeHostedReviewCommands {
       localGitOptions: lookupOptions.localGitExecOptions,
       isSelected: reason === 'swr' && userRefresh !== true && selected
     }
-    // Sidebar cards and phones poll this; only an explicit wake may start a stopped distro (E9).
     const outcome = await readGitHubRepoPathUnlessWslStopped(
       repo.path,
       lookupOptions.localGitExecOptions?.wslDistro,
@@ -176,7 +174,7 @@ export class RuntimeHostedReviewCommands {
           ? runHostedPRSnapshot(candidate, prepared, deadline, signal, acceptRevalidationOnly)
           : runHostedPRRead(candidate, prepared)
       },
-      wakeWslDistro ? { wake: true } : {}
+      _wakeWslDistro ? { wake: true } : {}
     )
     return recordOutcome(outcome)
   }
@@ -184,7 +182,6 @@ export class RuntimeHostedReviewCommands {
   async detectHostedReviewProvider(repoSelector: string): Promise<HostedReviewProvider> {
     const repo = await this.deps.resolveRepo(repoSelector)
     const executionOptions = this.deps.getExecutionOptions(repo)
-    // Mobile probes on mount; do not wake a stopped WSL distro just to detect the forge.
     return guardWslUncPathAccess(
       repo.path,
       () =>
@@ -197,11 +194,46 @@ export class RuntimeHostedReviewCommands {
     )
   }
 
-  async getHostedReviewForBranch(
-    args: RuntimeHostedReviewForBranchArgs
-  ): Promise<HostedReviewForBranchReply> {
+  async getHostedReviewForBranch(args: {
+    repoSelector: string
+    branch: string
+    admissionTier?: GitAdmissionTier
+    currentHeadOid?: string | null
+    active?: boolean
+    force?: boolean
+    userRefresh?: boolean
+    reportReadOutcome?: boolean
+    linkedGitCodePRUrl?: string
+    linkedGitHubPR?: number | null
+    fallbackGitHubPR?: number | null
+    linkedGitLabMR?: number | null
+    linkedBitbucketPR?: number | null
+    linkedAzureDevOpsPR?: number | null
+    linkedGiteaPR?: number | null
+  }): Promise<HostedReviewForBranchReply> {
     const repo = await this.deps.resolveRepo(args.repoSelector)
-    return readRuntimeHostedReviewForBranch(repo, args, this.deps)
+    const executionOptions = this.deps.getExecutionOptions(repo, args.admissionTier ?? 'background')
+    const read = await readHostedReviewForBranch({
+      repoPath: repo.path,
+      executionHostId: getStoredRepoExecutionHostId(repo),
+      branch: args.branch,
+      ...(args.linkedGitCodePRUrl ? { linkedGitCodePRUrl: args.linkedGitCodePRUrl } : {}),
+      currentHeadOid: args.currentHeadOid ?? null,
+      ...(args.active === true ? { active: true } : {}),
+      ...(args.force === true ? { force: true } : {}),
+      ...(args.userRefresh === true ? { userRefresh: true } : {}),
+      linkedGitHubPR: args.linkedGitHubPR ?? null,
+      fallbackGitHubPR: args.linkedGitHubPR == null ? (args.fallbackGitHubPR ?? null) : null,
+      linkedGitLabMR: args.linkedGitLabMR ?? null,
+      linkedBitbucketPR: args.linkedBitbucketPR ?? null,
+      linkedAzureDevOpsPR: args.linkedAzureDevOpsPR ?? null,
+      linkedGiteaPR: args.linkedGiteaPR ?? null,
+      ...executionOptions
+    })
+    if (read.review?.provider === 'github') {
+      this.deps.recordCreated(repo.id, read.review.number, read.review.url)
+    }
+    return hostedReviewForBranchReply(read, args.reportReadOutcome)
   }
 
   async getHostedReviewCreationEligibility(
@@ -209,7 +241,6 @@ export class RuntimeHostedReviewCommands {
   ): Promise<HostedReviewCreationEligibility> {
     const { repo, repoPath } = await this.deps.resolveTarget(args)
     const executionOptions = this.deps.getExecutionOptions(repo, 'interactive')
-    // A paired client's Source Control asks on mount; it must not start a stopped distro (E9).
     return guardWslUncPathAccess(
       repo.path,
       () =>
@@ -217,11 +248,13 @@ export class RuntimeHostedReviewCommands {
           repoPath,
           executionHostId: getStoredRepoExecutionHostId(repo),
           branch: args.branch,
+          repositoryRoute: args.repositoryRoute,
           base: args.base ?? null,
           hasUncommittedChanges: args.hasUncommittedChanges,
           hasUpstream: args.hasUpstream,
           ahead: args.ahead,
           behind: args.behind,
+          ...(args.linkedGitCodePRUrl ? { linkedGitCodePRUrl: args.linkedGitCodePRUrl } : {}),
           linkedGitHubPR: args.linkedGitHubPR ?? null,
           fallbackGitHubPR: args.linkedGitHubPR == null ? (args.fallbackGitHubPR ?? null) : null,
           linkedGitLabMR: args.linkedGitLabMR ?? null,
@@ -244,6 +277,7 @@ export class RuntimeHostedReviewCommands {
     const { repo, repoPath } = await this.deps.resolveTarget(args)
     const executionOptions = this.deps.getExecutionOptions(repo, 'interactive')
     const input = {
+      repositoryRoute: args.repositoryRoute,
       provider: args.provider,
       base: args.base,
       head: args.head,
@@ -252,38 +286,22 @@ export class RuntimeHostedReviewCommands {
       draft: args.draft,
       ...(args.useTemplate !== undefined ? { useTemplate: args.useTemplate } : {})
     }
-    const executionHostId = getStoredRepoExecutionHostId(repo)
     const result = executionOptions
-      ? await createHostedReview(repoPath, input, executionHostId, executionOptions)
-      : await createHostedReview(repoPath, input, executionHostId)
-    if (result.ok) {
-      this.deps.recordCreated(repo.id, result.number, result.url)
-    }
-    return result
+      ? await createHostedReview(
+          repoPath,
+          input,
+          getStoredRepoExecutionHostId(repo),
+          executionOptions
+        )
+      : await createHostedReview(repoPath, input, getStoredRepoExecutionHostId(repo))
+    return result.ok
+      ? (this.deps.recordCreated(repo.id, result.number, result.url), result)
+      : result
   }
 
-  async createStackedHostedReview(
+  createStackedHostedReview(
     args: CreateStackedHostedReviewInput & HostedReviewTargetArgs
   ): Promise<CreateStackedHostedReviewResult> {
-    const { repo, repoPath } = await this.deps.resolveTarget(args)
-    const executionOptions = this.deps.getExecutionOptions(repo, 'interactive')
-    const result = await createStackedHostedReview(
-      repoPath,
-      {
-        provider: args.provider,
-        base: args.base,
-        head: args.head,
-        title: args.title,
-        body: args.body,
-        draft: args.draft,
-        ...(args.useTemplate !== undefined ? { useTemplate: args.useTemplate } : {})
-      },
-      getStoredRepoExecutionHostId(repo),
-      executionOptions ?? {}
-    )
-    if (result.ok) {
-      this.deps.recordCreated(repo.id, result.number, result.url)
-    }
-    return result
+    return runCreateStackedHostedReview(this.deps, args)
   }
 }

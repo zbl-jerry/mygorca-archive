@@ -7,6 +7,7 @@ import type { ChecksPanelContextState } from '../review-state/use-checks-panel-c
 import type { ChecksPanelPollingState } from '../refresh/use-checks-panel-polling'
 import type { ChecksPanelCheckAndReviewActionsState } from './use-checks-panel-check-and-review-actions'
 import { createdReviewIsForeground } from '../../hosted-review/creation/created-review-foreground'
+import { getWorkspaceAttachments } from '../../../../../../shared/workspace-attachments/workspace-attachments'
 
 export type ChecksPanelCreatedReviewInput = Pick<
   ChecksPanelControllerState,
@@ -70,7 +71,12 @@ export function useChecksPanelCreatedReview(model: ChecksPanelCreatedReviewInput
         setRightSidebarTab('checks')
       }
       try {
-        const createdLink = resolveCreatedHostedReviewLink(result.provider, result.number)
+        const createdLink = resolveCreatedHostedReviewLink(
+          result.provider,
+          result.number,
+          result.url,
+          getWorkspaceAttachments(activeWorktree)
+        )
         if (activeWorktreeId && result.provider !== 'unsupported') {
           await updateWorktreeMeta(activeWorktreeId, createdLink.worktree)
         }
@@ -121,6 +127,7 @@ export function useChecksPanelCreatedReview(model: ChecksPanelCreatedReviewInput
     },
     [
       currentHeadOid,
+      activeWorktree,
       activeWorktreeId,
       branch,
       fallbackGitHubPRNumber,

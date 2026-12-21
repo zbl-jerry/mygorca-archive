@@ -25469,8 +25469,7 @@
           "botWorkActiveBlocker": "Travail du bot en cours",
           "botWorkspaceSharedBlocker": "Nécessaire à un bot",
           "botStorageUnverifiedBlocker": "État du bot non vérifié",
-          "openPrBlocker": "Pull request ouverte",
-          "wslStoppedBlocker": "Distribution WSL indisponible"
+          "openPrBlocker": "Pull request ouverte"
         },
         "confirm": {
           "title_one": "Supprimer {{count}} espace de travail ?",
@@ -25507,8 +25506,7 @@
           "uncommittedFiles_other": "{{count}} fichiers non commités",
           "uncommittedFiles_many": "{{count}} fichiers non commités",
           "couldntCheck": "Impossible de vérifier les modifications",
-          "unreachableReconnectOnly": "Impossible de joindre {{host}}. Reconnectez-vous pour supprimer.",
-          "wslStopped": "Impossible de vérifier son état Git tant que sa distribution WSL est indisponible."
+          "unreachableReconnectOnly": "Impossible de joindre {{host}}. Reconnectez-vous pour supprimer."
         },
         "group": {
           "nothingLocal": "Rien en local"
@@ -36718,8 +36716,26 @@
     "timestamp": "Heure de la dernière activité",
     "status": "Indicateur d’état"
   },
-  "repoBaseRefPicker": {
-    "wslDistroStopped": "La distribution WSL « {{distro}} » n’est pas en cours d’exécution.",
-    "startAndRetry": "Démarrer et réessayer"
+  "gitcode": {
+    "test": "Tester la connexion",
+    "readable": "Dépôt lisible",
+    "selectRepo": "Sélectionner un dépôt GitCode",
+    "forbidden": "GitCode a refusé l’accès au dépôt.",
+    "notFound": "Le dépôt est absent ou masqué pour ce compte.",
+    "unavailable": "Connexion GitCode indisponible",
+    "ciFailed": "CI échouée",
+    "ciPassed": "CI réussie",
+    "ciPending": "CI en attente",
+    "ciUnknown": "État de la CI inconnu",
+    "conflicts": "Conflits de fusion",
+    "clean": "Aucun conflit de fusion",
+    "conflictUnknown": "État des conflits inconnu",
+    "integration": "Intégration GitCode",
+    "viaCli": "Via la CLI gc",
+    "installCli": "Installer la CLI GitCode (gc) sur cet hôte.",
+    "loginCli": "Exécuter gc auth login sur cet hôte.",
+    "shortLabel": "PR",
+    "reviewLabel": "demande de fusion",
+    "titleLabel": "Demande de fusion"
   }
 }

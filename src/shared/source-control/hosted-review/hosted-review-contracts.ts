@@ -14,6 +14,7 @@ export type HostedReviewProvider =
   | 'gitlab'
   | 'bitbucket'
   | 'azure-devops'
+  | 'gitcode'
   | 'gitea'
   | 'unsupported'
 
@@ -56,6 +57,10 @@ export type HostedReviewInfo = {
   conflictSummary?: PRConflictSummary
 }
 
+export function isTerminalGitCodeReview(review: HostedReviewInfo | null): boolean {
+  return review?.provider === 'gitcode' && (review.state === 'closed' || review.state === 'merged')
+}
+
 export type HostedReviewForBranchArgs = {
   taskFolderWorktreeId?: string
   force?: boolean
@@ -67,6 +72,7 @@ export type HostedReviewForBranchArgs = {
   /** Desktop IPC-only owner guard; runtime RPC callers omit this field. */
   repoOwnerExecutionHostId?: string
   branch: string
+  linkedGitCodePRUrl?: string
   linkedGitHubPR?: number | null
   fallbackGitHubPR?: number | null
   linkedGitLabMR?: number | null
@@ -117,7 +123,10 @@ export type HostedReviewSummary = {
   url: string
 }
 
+export type HostedReviewRepositoryRoute = { source: string; target: string }
+
 export type CreateHostedReviewInput = {
+  repositoryRoute?: HostedReviewRepositoryRoute
   provider: HostedReviewProvider
   base: string
   head?: string
@@ -135,6 +144,20 @@ export type CreateHostedReviewArgs = CreateHostedReviewInput & {
 }
 
 export type CreateStackedHostedReviewInput = CreateHostedReviewInput
+
+export type GitCodeConnectionStatus = {
+  host: string
+  account: string | null
+  repository: string | null
+  access:
+    | 'not-installed'
+    | 'no-repository'
+    | 'readable'
+    | 'unauthorized'
+    | 'forbidden'
+    | 'not-found'
+    | 'unavailable'
+}
 
 export type CreateStackedHostedReviewArgs = CreateStackedHostedReviewInput & {
   repoPath: string
@@ -232,6 +255,8 @@ export type HostedReviewCreationNextAction =
 export type HostedReviewLookupOutcome = 'found' | 'not_found' | 'unavailable'
 
 export type HostedReviewCreationEligibility = {
+  repositoryRoute?: HostedReviewRepositoryRoute
+  gitCodeAccessFailure?: GitCodeConnectionStatus['access']
   provider: HostedReviewProvider
   review: HostedReviewSummary | null
   canCreate: boolean
@@ -253,6 +278,8 @@ export type HostedReviewCreationEligibilityArgs = {
   worktreePath?: string
   connectionId?: string | null
   branch: string
+  linkedGitCodePRUrl?: string
+  repositoryRoute?: HostedReviewRepositoryRoute
   base?: string | null
   hasUncommittedChanges?: boolean
   hasUpstream?: boolean

@@ -25591,8 +25591,7 @@
           "botWorkActiveBlocker": "Botun işi sürüyor",
           "botWorkspaceSharedBlocker": "Bir bot için gerekli",
           "botStorageUnverifiedBlocker": "Bot durumu doğrulanmadı",
-          "openPrBlocker": "Açık pull request",
-          "wslStoppedBlocker": "WSL dağıtımı kullanılamıyor"
+          "openPrBlocker": "Açık pull request"
         },
         "confirm": {
           "title_one": "{{count}} çalışma alanı silinsin mi?",
@@ -25626,8 +25625,7 @@
           "uncommittedFiles_one": "{{count}} commit edilmemiş dosya",
           "uncommittedFiles_other": "{{count}} commit edilmemiş dosya",
           "couldntCheck": "Değişiklikler kontrol edilemedi",
-          "unreachableReconnectOnly": "{{host}} ile bağlantı kurulamıyor. Silmek için yeniden bağlanın.",
-          "wslStopped": "WSL dağıtımı kullanılamadığı sürece Git durumu kontrol edilemez."
+          "unreachableReconnectOnly": "{{host}} ile bağlantı kurulamıyor. Silmek için yeniden bağlanın."
         },
         "group": {
           "nothingLocal": "Yerel bir şey yok"
@@ -36055,8 +36053,26 @@
     "timestamp": "Son etkinlik zamanı",
     "status": "Durum göstergesi"
   },
-  "repoBaseRefPicker": {
-    "wslDistroStopped": "WSL dağıtımı '{{distro}}' çalışmıyor.",
-    "startAndRetry": "Başlat ve yeniden dene"
+  "gitcode": {
+    "test": "Bağlantıyı test et",
+    "readable": "Depo okunabilir",
+    "selectRepo": "Bir GitCode deposu seçin",
+    "forbidden": "GitCode depo erişimini reddetti.",
+    "notFound": "Depo eksik veya bu hesaptan gizli.",
+    "unavailable": "GitCode bağlantısı kullanılamıyor",
+    "ciFailed": "CI başarısız",
+    "ciPassed": "CI başarılı",
+    "ciPending": "CI bekliyor",
+    "ciUnknown": "CI durumu bilinmiyor",
+    "conflicts": "Birleştirme çakışmaları",
+    "clean": "Birleştirme çakışması yok",
+    "conflictUnknown": "Çakışma durumu bilinmiyor",
+    "integration": "GitCode entegrasyonu",
+    "viaCli": "gc CLI ile",
+    "installCli": "GitCode CLI (gc) aracını bu ana bilgisayara yükleyin.",
+    "loginCli": "Bu ana bilgisayarda gc auth login çalıştırın.",
+    "shortLabel": "PR",
+    "reviewLabel": "çekme isteği",
+    "titleLabel": "Çekme İsteği"
   }
 }
