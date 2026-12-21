@@ -13,6 +13,7 @@ import {
   pairedSenderName,
   savedPairedSender
 } from '../../shared/orchestration/mailbox/paired-sender-name'
+import { offersReplyHint } from '../../shared/orchestration/mailbox/background-wake-sender'
 import { selfNamedSenderName } from '../../shared/orchestration/mailbox/sender-address-name'
 import { AUTOMATION_EVENT_SOURCE_NAMES } from '../automations/automation-event-prompt'
 import { BOT_REQUEST_UNREAD_NOTE } from './bot-request-pending-view'
@@ -116,8 +117,6 @@ export function botRequestSenderName(
   return record.fromWorker ? `${record.fromBotName}'s worker` : record.fromBotName
 }
 
-const senderOf = botRequestSenderName
-
 /** 'Slack message from "Carol" in "#orca"', from the host's record of the event; names are quoted
  *  so one never reads as the view's own words. */
 export function botRequestOriginLabel(origin: AutomationTriggeredBy): string {
@@ -195,7 +194,7 @@ export function botRequestChatTitle(
   if (record.fromBotId === botId) {
     return clipAtWord(subject, TITLE_MAX)
   }
-  const sender = `${clipAtWord(senderOf(record, from), TITLE_SENDER_MAX)}: `
+  const sender = `${clipAtWord(botRequestSenderName(record, from), TITLE_SENDER_MAX)}: `
   return `${sender}${clipAtWord(subject, TITLE_MAX - sender.length)}`
 }
 
@@ -206,13 +205,11 @@ export function botRequestView(
   from: string,
   questionLinked = false
 ): Record<string, string> {
-  const sender = senderOf(record, from)
-  const askers = askersOf(record)
+  const sender = botRequestSenderName(record, from)
+  const origin = { from: sender, for: askersOf(record), ...originLine(record) }
   if (record.purpose === 'status') {
     return {
-      from: sender,
-      for: askers,
-      ...originLine(record),
+      ...origin,
       kind: 'status: for your information; there is no job to take and nothing to answer',
       next: `Use it in your own work if it bears on it. If it needs nothing from you, stay silent with ${BOT_QUIET_MARKER}.`
     }
@@ -222,13 +219,16 @@ export function botRequestView(
     record.purpose === 'handoff'
       ? 'handoff: the job is yours now'
       : 'question: answer it; the job stays theirs'
-  const base = { from: sender, for: askers, ...originLine(record), kind }
+  const base = { ...origin, kind }
+  if (!offersReplyHint(from, record.purpose)) {
+    return base
+  }
   const ref = questionLinked ? null : botRequestAnswerRef(record)
   if (ref) {
     return {
       ...base,
       answer: `orca slack post ${ref} '<your answer>', then ${reply('Posted in the thread.')}`,
-      answerAppears: `the Slack thread where ${askers} asked, as you`,
+      answerAppears: `the Slack thread where ${origin.for} asked, as you`,
       ifThePostIsRefused: `${reply('<your answer>')}; ${sender} passes it on`
     }
   }
@@ -240,7 +240,7 @@ export function botRequestView(
         ? `${sender}'s conversation, waking it to finish the job`
         : answerStaysOnCard(record)
           ? `${sender}'s conversation, where your owner reads it`
-          : `${sender}'s conversation, which passes it on to ${askers}`
+          : `${sender}'s conversation, which passes it on to ${origin.for}`
   }
 }
 
