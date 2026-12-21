@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentChatPermissionMode } from '../../shared/agent-launch/permissions/agent-chat-permission-values'
-import { botEffectivePermissionMode, findReusableEmptyBotChat } from './bot-start-options'
+import {
+  botEffectivePermissionMode,
+  findReusableEmptyBotChat,
+  reserveNewBotChat
+} from './bot-start-options'
 
 describe('findReusableEmptyBotChat permissionMode matching', () => {
   it('never reuses a broader-access empty chat, only the expected mode or Ask after the Auto fallback', () => {
@@ -37,5 +41,36 @@ describe('findReusableEmptyBotChat permissionMode matching', () => {
     expect(reuse(['empty-full'], 'auto')).toBeNull()
     expect(reuse(['empty-full'], 'ask')).toBeNull()
     expect(reuse(['empty-ask'], undefined, 'full-access')).toBeNull()
+  })
+
+  it('releases a claim once its chat has a turn, without an ordinary start in between', () => {
+    const reusable = (chatIds: string[]) =>
+      findReusableEmptyBotChat(
+        chatIds.map((chatId) => ({ chatId, empty: true })),
+        new Set(chatIds),
+        { getRecord: () => ({ provider: 'claude' }) },
+        { agent: 'claude', permissionMode: undefined },
+        () => true,
+        { launchOptions: () => ({}), permissionMode: () => undefined }
+      )
+    reserveNewBotChat('prune-finished', true, () => true)
+    expect(reusable(['prune-finished'])).toBeNull()
+    reserveNewBotChat('prune-next', true, (id) => id !== 'prune-finished')
+    expect(reusable(['prune-finished'])).toBe('prune-finished')
+    expect(reusable(['prune-next'])).toBeNull()
+  })
+
+  it('keeps a claim while its chat has no record yet', () => {
+    reserveNewBotChat('prune-pending', true, () => undefined)
+    expect(
+      findReusableEmptyBotChat(
+        [{ chatId: 'prune-pending', empty: true }],
+        new Set(['prune-pending']),
+        { getRecord: () => ({ provider: 'claude' }) },
+        { agent: 'claude', permissionMode: undefined },
+        () => true,
+        { launchOptions: () => ({}), permissionMode: () => undefined }
+      )
+    ).toBeNull()
   })
 })

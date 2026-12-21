@@ -13,6 +13,7 @@ import {
 } from '../../shared/native-chat/input/session-options/native-chat-session-option-defaults'
 import { unpickedFastModeIsOff } from '../../shared/agent-session/options/model-catalog/agent-model-catalog-ownership'
 import { supportedStructuredSeedOptions } from '../runtime/agent-session/installation/structured-agent-runtime-metadata'
+import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 
 /** Chats an `alwaysNew` start opened for a caller that sends next: kept out of empty-chat reuse
  *  while still empty, so a plain New Chat cannot adopt the conversation a caller is about to write
@@ -23,7 +24,35 @@ const claimedNewChats = new Set<string>()
  *  empty-chat reuse scan cannot be their only cleanup. The oldest claims go first. */
 const MAX_CLAIMED_NEW_CHATS = 512
 
-export function reserveNewBotChat(sessionId: string, alwaysNew?: boolean): string {
+/** Whether a claimed chat is still empty, by the same fields `botChatRecordEmpty` reads.
+ *  Undefined while its record is not there yet, so a start still creating it keeps its claim. */
+export function claimedBotChatEmpty(chatId: string): boolean | undefined {
+  const record = getStructuredAgentSessionHost()?.deps.store.getConversation(chatId)
+  if (!record) {
+    return undefined
+  }
+  return (
+    !record.lastTurn &&
+    record.providerHandleChain.length === 0 &&
+    !record.conversationName &&
+    !record.forkedFrom
+  )
+}
+
+export function reserveNewBotChat(
+  sessionId: string,
+  alwaysNew?: boolean,
+  claimedChatEmpty?: (chatId: string) => boolean | undefined
+): string {
+  // Every start prunes claims whose chats received a turn, so hosts whose callers only ever
+  // start `alwaysNew` chats still release them without waiting for a plain start to scan.
+  if (claimedChatEmpty) {
+    for (const claimedId of claimedNewChats) {
+      if (claimedChatEmpty(claimedId) === false) {
+        claimedNewChats.delete(claimedId)
+      }
+    }
+  }
   if (alwaysNew === true) {
     claimedNewChats.add(sessionId)
     while (claimedNewChats.size > MAX_CLAIMED_NEW_CHATS) {
