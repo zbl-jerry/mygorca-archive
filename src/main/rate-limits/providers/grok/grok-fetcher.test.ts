@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { formatRateLimitUserFacingError } from '../../../../shared/agent-usage/status-copy/rate-limit-user-facing-error'
-import { resetGrokCliUsageCachesForTests } from './grok-cli-usage'
+import { refreshGrokCliSession, resetGrokCliUsageCachesForTests } from './grok-cli-usage'
 import { fetchGrokRateLimits } from './grok-fetcher'
 
 const fetchMock = vi.hoisted(() => vi.fn())
@@ -293,4 +293,116 @@ it('does not synthesize 0% weekly usage for free Grok accounts while preserving 
   expect(paidResult.status).toBe('ok')
   expect(paidResult.weekly?.usedPercent).toBe(0)
   expect(paidResult.usageMetadata?.authProvenance).toContain('SUBSCRIPTION_TIER_SUPERGROK')
+})
+
+it('records cooldown and fences overlapping Grok session refreshes after worker abandonment', async () => {
+  const baseSession = {
+    userId: null,
+    email: null,
+    teamId: null,
+    expiresAtMs: NOW - 1_000,
+    oidcClientId: null
+  }
+  const sessionA = { ...baseSession, accessToken: 'token-a' }
+  const sessionB = { ...baseSession, accessToken: 'token-b' }
+  let sessionsCalls = 0
+  let releaseAbandoned: (() => void) | undefined
+  const runCommand = vi.fn(
+    async (spec: { args?: readonly string[]; onChildTerminated?: () => void }) => {
+      if (spec.args?.[0] === '--help') {
+        return {
+          code: 0,
+          signal: null,
+          stdout: GROK_HELP_WITH_USAGE_AND_SESSIONS,
+          stderr: '',
+          timedOut: false
+        }
+      }
+      sessionsCalls += 1
+      if (sessionsCalls === 1) {
+        releaseAbandoned = spec.onChildTerminated
+        throw Object.assign(new Error('worker died'), { code: 'ERR_ORCA_WORKER_CHILD_ABANDONED' })
+      }
+      spec.onChildTerminated?.()
+      return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false }
+    }
+  )
+  const opts = {
+    resolveEnvironment: async () => ({}),
+    resolveCommand: async () => '/usr/local/bin/grok',
+    resolveCwd: () => grokHome,
+    runCommand
+  }
+
+  expect(await refreshGrokCliSession(sessionA, opts)).toBe(false)
+  expect(sessionsCalls).toBe(1)
+  expect(releaseAbandoned).toBeDefined()
+
+  // Same token hits the recorded cooldown without launching again.
+  expect(await refreshGrokCliSession(sessionA, opts)).toBe(false)
+  expect(sessionsCalls).toBe(1)
+
+  // A different token returns false immediately without stalling or launching while termination is unverified.
+  expect(await refreshGrokCliSession(sessionB, opts)).toBe(false)
+  expect(sessionsCalls).toBe(1)
+
+  releaseAbandoned?.()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  expect(await refreshGrokCliSession(sessionB, opts)).toBe(true)
+  expect(sessionsCalls).toBe(2)
+})
+
+it('records cooldown and fences overlapping Grok session refreshes after an unsettled stop return', async () => {
+  const baseSession = {
+    userId: null,
+    email: null,
+    teamId: null,
+    expiresAtMs: NOW - 1_000,
+    oidcClientId: null
+  }
+  const sessionA = { ...baseSession, accessToken: 'token-unsettled-a' }
+  const sessionB = { ...baseSession, accessToken: 'token-unsettled-b' }
+  let sessionsCalls = 0
+  let releaseUnsettled: (() => void) | undefined
+  const runCommand = vi.fn(
+    async (spec: { args?: readonly string[]; onChildTerminated?: () => void }) => {
+      if (spec.args?.[0] === '--help') {
+        return {
+          code: 0,
+          signal: null,
+          stdout: GROK_HELP_WITH_USAGE_AND_SESSIONS,
+          stderr: '',
+          timedOut: false
+        }
+      }
+      sessionsCalls += 1
+      if (sessionsCalls === 1) {
+        releaseUnsettled = spec.onChildTerminated
+        return { code: null, signal: null, stdout: '', stderr: '', timedOut: true }
+      }
+      spec.onChildTerminated?.()
+      return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false }
+    }
+  )
+  const opts = {
+    resolveEnvironment: async () => ({}),
+    resolveCommand: async () => '/usr/local/bin/grok',
+    resolveCwd: () => grokHome,
+    runCommand
+  }
+
+  expect(await refreshGrokCliSession(sessionA, opts)).toBe(false)
+  expect(sessionsCalls).toBe(1)
+  expect(releaseUnsettled).toBeDefined()
+
+  expect(await refreshGrokCliSession(sessionB, opts)).toBe(false)
+  expect(sessionsCalls).toBe(1)
+
+  releaseUnsettled?.()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  expect(await refreshGrokCliSession(sessionA, opts)).toBe(false)
+  expect(sessionsCalls).toBe(1)
+
+  expect(await refreshGrokCliSession(sessionB, opts)).toBe(true)
+  expect(sessionsCalls).toBe(2)
 })

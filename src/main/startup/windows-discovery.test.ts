@@ -1,12 +1,33 @@
 import { launchProcessSpecOnWindowsWorker } from '../git/command-runner/process-capture/process-spec-worker-launch'
 import { buildLocalPreflightEnv } from '../ipc/preflight/preflight-local-env'
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest'
 import { setSyncSpawnBoundary } from '@orca/process-host/spawn-observer'
 import { setDefaultWindowsTaskkillLauncher } from '@orca/process-host/windows-tree-kill'
 import { readAgentCliVersion } from '../agent-launch/preflight/agent-cli-version-probe'
-import { setWindowsDiscovery } from '../worker-thread-child-process/windows-discovery'
-import { queryWindowsDiscovery } from '../worker-thread-child-process/worker-thread-child-process'
+import {
+  setWindowsDiscovery,
+  windowsDiscovery
+} from '../worker-thread-child-process/windows-discovery'
+import { createAcpAgentConnection } from '../acp/process/acp-agent-connection'
+import {
+  grokUpdateCheckRelease,
+  invalidateGrokUpdateChecks
+} from '../agent-cli-update/grok-update-check'
+import { invalidateMiseTools, miseShimTarget } from '../agent-cli-update/agent-cli-mise-tool'
+import { initializeAntigravityAcp } from '../antigravity/antigravity-acp-runtime-probe'
+import { AgentModelCatalogProbeError } from '../native-chat/agent-model-catalog/agent-model-catalog-probe-runner'
+import * as windowsTreeKill from '../pty/process-retirement/windows-process-tree-kill'
+import { terminateProviderProcessTree } from '../provider-process/provider-process-teardown'
+import { runWindowsAntigravityProbe } from '../rate-limits/providers/antigravity/antigravity-usage-windows'
+import {
+  queryWindowsDiscovery,
+  spawnProcessOnWorkerThread
+} from '../worker-thread-child-process/worker-thread-child-process'
+import { wrapWorkerThreadChildAsPipedChildProcess } from '../worker-thread-child-process/worker-thread-piped-child'
 import type * as protocol from '../worker-thread-child-process/worker-thread-child-process-protocol'
 import * as registry from '../pty/environment/windows-environment-path'
 import { installMainProcessLaunchers } from './main-process-launchers'
@@ -61,6 +82,8 @@ afterEach(() => {
   setSyncSpawnBoundary()
   registry.invalidatePersistedWindowsPathCache()
   shellPath._resetHydrateShellPathCache()
+  invalidateGrokUpdateChecks()
+  invalidateMiseTools()
   Object.defineProperty(process, 'platform', { value: platform })
   vi.unstubAllEnvs()
   vi.useRealTimers()
@@ -272,4 +295,351 @@ it('decodes split multi-byte UTF-8 PATH bytes across worker stdout chunks', asyn
     segments: ['C:\\Users\\café\\bin', 'C:\\tools\\bin'],
     failureReason: 'none'
   })
+})
+
+it('forwards tail capture through windowsDiscovery.runVersion without discarding output', async () => {
+  const read = windowsDiscovery!.runVersion(
+    { program, args: ['update', '--check', '--json'], maxOutputBytes: 64 },
+    'tail'
+  )
+  await tick()
+  send({ type: 'ready' })
+  await tick()
+  const { id } = latest('spawn')
+  const noise = `${'x'.repeat(80)}\n`
+  const tailLine = '{"latestVersion":"2.0.5"}\n'
+  send({ type: 'stdout', id, chunk: Buffer.from(noise) })
+  send({ type: 'stdout', id, chunk: Buffer.from(tailLine) })
+  send({ type: 'close', id, code: 0, signal: null })
+  const result = await read
+  expect(messages.some((m) => m.type === 'discard-output')).toBe(false)
+  expect(result.stdout.endsWith(tailLine)).toBe(true)
+  expect(result.stdoutTruncated).toBe(true)
+})
+
+it('routes grokUpdateCheckRelease through windowsDiscovery.runVersion with tail capture', async () => {
+  vi.useRealTimers()
+  const check = grokUpdateCheckRelease(
+    {
+      program: 'C:\\tools\\grok.exe',
+      installed: '1.0.0',
+      env: { USERPROFILE: 'C:\\nonexistent-orca-test-home' }
+    },
+    true,
+    5_000
+  )
+  await vi.waitFor(() => {
+    send({ type: 'ready' })
+    expect(launches()).toHaveLength(1)
+  })
+  const { id, spec } = latest('spawn')
+  expect(spec.program).toBe('C:\\tools\\grok.exe')
+  expect(spec.args).toEqual(['update', '--check', '--json'])
+  const noise = `${'x'.repeat(70_000)}\n`
+  const answerLine = '{"latestVersion":"2.0.5"}\n'
+  send({ type: 'stdout', id, chunk: Buffer.from(noise) })
+  send({ type: 'stdout', id, chunk: Buffer.from(answerLine) })
+  send({ type: 'close', id, code: 0, signal: null })
+  expect(messages.some((m) => m.type === 'discard-output')).toBe(false)
+  expect(await check).toEqual({ value: '2.0.5', fresh: true })
+})
+
+it('prepares piped ACP probes on the worker, charges cold start, and fails closed when disabled', async () => {
+  const timedOut = expect(windowsDiscovery!.preparePipedProbe(500)).rejects.toThrow(
+    /unavailable or deadline expired/
+  )
+  await vi.advanceTimersByTimeAsync(500)
+  await timedOut
+  send({ type: 'ready' })
+  expect(messages).toEqual([])
+
+  vi.stubEnv('ORCA_CHILD_PROCESS_WORKER_DISABLED', '1')
+  await expect(windowsDiscovery!.preparePipedProbe(500)).rejects.toThrow(
+    /unavailable or deadline expired/
+  )
+
+  vi.stubEnv('ORCA_CHILD_PROCESS_WORKER_DISABLED', '0')
+  const spawnImpl = await windowsDiscovery!.preparePipedProbe(5_000)
+  const connection = createAcpAgentConnection(
+    { command: 'C:\\tools\\agy.exe', args: ['acp'], cwd: 'C:\\work', env: {}, envToDelete: [] },
+    { clientInfo: { name: 'orca-test', version: '1.0.0' } },
+    spawnImpl
+  )
+  const initPromise = connection.initialize()
+  const { id, spec } = latest('spawn')
+  expect(spec.program).toBe('C:\\tools\\agy.exe')
+  expect(spec.args).toEqual(['acp'])
+  send({ type: 'spawn', id, pid: 1001 })
+  await tick()
+  const writeReq = messages.find(
+    (m): m is Extract<protocol.WorkerThreadChildRequest, { type: 'stdin-write' }> =>
+      m.type === 'stdin-write' && m.id === id
+  )
+  assert.isDefined(writeReq)
+  const sent: { id: number; method: string } = JSON.parse(
+    typeof writeReq.data === 'string' ? writeReq.data : Buffer.from(writeReq.data).toString('utf8')
+  )
+  expect(sent.method).toBe('initialize')
+  const reply = JSON.stringify({
+    jsonrpc: '2.0',
+    id: sent.id,
+    result: { protocolVersion: 1, agentCapabilities: {} }
+  })
+  send({ type: 'stdout', id, chunk: Buffer.from(`${reply}\n`) })
+  expect(await initPromise).toEqual({ protocolVersion: 1, agentCapabilities: {} })
+  const closePromise = connection.close()
+  send({ type: 'exit', id, code: 0, signal: null })
+  send({ type: 'close', id, code: 0, signal: null })
+  await closePromise
+
+  const queued = spawnImpl({ program: 'C:\\tools\\agy.exe', args: ['acp'], cwd: 'C:\\work' })
+  const queuedId = latest('spawn').id
+  expect(queued.kill('SIGKILL')).toBe(true)
+  expect(latest('kill')).toMatchObject({ id: queuedId, signal: 'SIGKILL' })
+  close(queuedId)
+})
+
+it('routes runWindowsAntigravityProbe --version through windowsDiscovery.runVersion', async () => {
+  const probe = runWindowsAntigravityProbe({
+    program: 'C:\\tools\\agy.exe',
+    args: ['--version'],
+    cwd: 'C:\\work'
+  })
+  await tick()
+  send({ type: 'ready' })
+  await tick()
+  const { id, spec } = latest('spawn')
+  expect(spec.program).toBe('C:\\tools\\agy.exe')
+  expect(spec.args).toEqual(['--version'])
+  close(id, '1.5.32\n')
+  expect(await probe).toMatchObject({ code: 0, stdout: '1.5.32\n' })
+})
+
+it('preserves worker-readiness timeout as a failed miseShimTarget lookup and retries immediately', async () => {
+  vi.useRealTimers()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  const dir = mkdtempSync(join(tmpdir(), 'orca-mise-timeout-'))
+  try {
+    const shim = join(dir, 'grok.exe')
+    const mise = join(dir, 'mise.exe')
+    const env = { USERPROFILE: dir, HOME: dir }
+    const first = miseShimTarget(shim, mise, env)
+    const firstFailure = expect(first).rejects.toThrow(/did not answer/)
+    while (vi.getTimerCount() === 0) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    await vi.advanceTimersByTimeAsync(5_000)
+    await firstFailure
+    expect(launches()).toHaveLength(0)
+
+    const second = miseShimTarget(shim, mise, env)
+    while (launches().length === 0) {
+      send({ type: 'ready' })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    const { id, spec } = latest('spawn')
+    expect(spec.program).toBe(mise)
+    expect(spec.args).toEqual(['which', 'grok'])
+    const expectedTarget = join(dir, 'installs', 'grok.exe')
+    close(id, `${expectedTarget}\n`)
+    expect(await second).toBe(expectedTarget)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('rejects an exhausted Antigravity probe deadline before preparing or spawning', async () => {
+  const stateDirectory = mkdtempSync(join(tmpdir(), 'orca-agy-budget-'))
+  try {
+    await expect(
+      initializeAntigravityAcp(
+        { command: 'C:\\tools\\agy.exe', args: ['acp'], env: {}, envToDelete: [] },
+        0,
+        { stateDirectory },
+        async () => {}
+      )
+    ).rejects.toMatchObject({
+      name: AgentModelCatalogProbeError.name,
+      reason: 'timeout'
+    })
+    expect(messages).toEqual([])
+  } finally {
+    rmSync(stateDirectory, { recursive: true, force: true })
+  }
+})
+
+it('refuses numeric Windows PID tree termination after the worker abandons a piped child', async () => {
+  const child = wrapWorkerThreadChildAsPipedChildProcess(
+    spawnProcessOnWorkerThread({ program: 'C:\\tools\\agy.exe', args: ['acp'], cwd: 'C:\\work' })
+  )
+  const { id } = latest('spawn')
+  send({ type: 'spawn', id, pid: 4242 })
+  expect(child.numericIdentityRetired).toBe(false)
+
+  transport.emit('exit', 1)
+  expect(child.numericIdentityRetired).toBe(true)
+
+  const terminateWindowsTree = vi.fn(async () => true)
+  const verdict = await terminateProviderProcessTree(child, {
+    site: 'test-abandoned-worker-child',
+    platform: 'win32',
+    terminateWindowsTree
+  })
+  expect(verdict).toBe('unverifiable')
+  expect(terminateWindowsTree).not.toHaveBeenCalled()
+})
+
+it('forwards onChildTerminated and waits for abandoned-root confirmation in windowsDiscovery.runVersion', async () => {
+  assert.isDefined(windowsDiscovery)
+  const preSpawnTerminated = vi.fn()
+  const coldRun = windowsDiscovery.runVersion({
+    program: 'C:\\tools\\grok.exe',
+    args: ['sessions', 'list'],
+    timeoutMs: 200,
+    onChildTerminated: preSpawnTerminated
+  })
+  const coldOutcome = coldRun.then(
+    () => 'resolved',
+    (error: unknown) =>
+      error instanceof Error && 'code' in error ? String(error.code) : String(error)
+  )
+  await vi.advanceTimersByTimeAsync(200)
+  expect(await coldOutcome).toBe('ERR_ORCA_WORKER_UNAVAILABLE')
+  expect(preSpawnTerminated).toHaveBeenCalledTimes(1)
+
+  send({ type: 'ready' })
+  await tick()
+  const abandonedTerminated = vi.fn()
+  const run = windowsDiscovery.runVersion({
+    program: 'C:\\tools\\grok.exe',
+    args: ['sessions', 'list'],
+    timeoutMs: 5_000,
+    onChildTerminated: abandonedTerminated
+  })
+  const runOutcome = run.then(
+    () => 'resolved',
+    (error: unknown) =>
+      error instanceof Error && 'code' in error ? String(error.code) : String(error)
+  )
+  await tick()
+  const { id } = latest('spawn')
+  send({ type: 'spawn', id, pid: 999999 })
+
+  transport.emit('exit', 1)
+  expect(abandonedTerminated).not.toHaveBeenCalled()
+  expect(await runOutcome).toBe('ERR_ORCA_WORKER_CHILD_ABANDONED')
+  await vi.waitFor(() => expect(abandonedTerminated).toHaveBeenCalledTimes(1), { timeout: 2_000 })
+})
+
+it('binds Windows ACP piped-child teardown to the worker root instance and refuses stale or abandoned kills', async () => {
+  const bareKill = vi.spyOn(windowsTreeKill, 'terminateWindowsProcessTree')
+  const admitTreeKill = vi.fn(() => true)
+
+  // 1. Live worker root with bound creation time dispatches worker-hosted taskkill with treeRoot.
+  const liveChild = wrapWorkerThreadChildAsPipedChildProcess(
+    spawnProcessOnWorkerThread({ program: 'C:\\tools\\agy.exe', args: ['acp'], cwd: 'C:\\work' }),
+    { admitTreeKill }
+  )
+  const liveId = latest('spawn').id
+  send({ type: 'spawn', id: liveId, pid: 5151, creationTimeMs: 1_700_000_001_000 })
+  const liveVerdict = terminateProviderProcessTree(liveChild, {
+    site: 'test-acp-bound-live',
+    platform: 'win32'
+  })
+  const liveKill = latest('spawn')
+  expect(liveKill.spec.program).toMatch(/System32\\taskkill\.exe$/i)
+  expect(liveKill.spec.args).toEqual(['/pid', '5151', '/T', '/F'])
+  expect(liveKill.spec.treeRoot).toEqual({
+    id: liveId,
+    pid: 5151,
+    creationTimeMs: 1_700_000_001_000
+  })
+  send({ type: 'close', id: liveKill.id, code: 0, signal: null })
+  expect(await liveVerdict).toEqual({ tree: 'exited', killDelivered: true })
+  expect(bareKill).not.toHaveBeenCalled()
+
+  // 2. Worker rejects stale handle before main hears exit ('Tree root identity changed').
+  const staleChild = wrapWorkerThreadChildAsPipedChildProcess(
+    spawnProcessOnWorkerThread({ program: 'C:\\tools\\agy.exe', args: ['acp'], cwd: 'C:\\work' }),
+    { admitTreeKill }
+  )
+  const staleId = latest('spawn').id
+  send({ type: 'spawn', id: staleId, pid: 5252, creationTimeMs: 1_700_000_002_000 })
+  const staleVerdict = terminateProviderProcessTree(staleChild, {
+    site: 'test-acp-bound-stale',
+    platform: 'win32'
+  })
+  const staleKill = latest('spawn')
+  send({
+    type: 'spawn-error',
+    id: staleKill.id,
+    error: { message: 'Tree root identity changed' }
+  })
+  expect(await staleVerdict).toBe('unverifiable')
+  expect(bareKill).not.toHaveBeenCalled()
+
+  // 3. Worker dies mid-close grace while taskkill is in flight.
+  const dyingChild = wrapWorkerThreadChildAsPipedChildProcess(
+    spawnProcessOnWorkerThread({ program: 'C:\\tools\\agy.exe', args: ['acp'], cwd: 'C:\\work' }),
+    { admitTreeKill }
+  )
+  const dyingId = latest('spawn').id
+  send({ type: 'spawn', id: dyingId, pid: 5353, creationTimeMs: 1_700_000_003_000 })
+  const dyingVerdict = terminateProviderProcessTree(dyingChild, {
+    site: 'test-acp-bound-abandoned',
+    platform: 'win32'
+  })
+  transport.emit('exit', 1)
+  expect(await dyingVerdict).toBe('unverifiable')
+  expect(bareKill).not.toHaveBeenCalled()
+
+  // 4. Admission guard refusal dispatches nothing and falls back nowhere.
+  const spawnCountBeforeRefusal = launches().length
+  const refusedChild = wrapWorkerThreadChildAsPipedChildProcess(
+    spawnProcessOnWorkerThread({ program: 'C:\\tools\\agy.exe', args: ['acp'], cwd: 'C:\\work' }),
+    { admitTreeKill: () => false }
+  )
+  const refusedId = latest('spawn').id
+  send({ type: 'spawn', id: refusedId, pid: 5454, creationTimeMs: 1_700_000_004_000 })
+  const refusedVerdict = terminateProviderProcessTree(refusedChild, {
+    site: 'test-acp-bound-refused',
+    platform: 'win32'
+  })
+  expect(await refusedVerdict).toBe('unverifiable')
+  expect(launches()).toHaveLength(spawnCountBeforeRefusal + 1)
+  expect(bareKill).not.toHaveBeenCalled()
+  bareKill.mockRestore()
+})
+
+it('treats worker exit after launching without spawn as unknown outcome for probes and refresh fences', async () => {
+  assert.isDefined(windowsDiscovery)
+  const piped = wrapWorkerThreadChildAsPipedChildProcess(
+    spawnProcessOnWorkerThread({ program: 'C:\\tools\\agy.exe', args: ['acp'], cwd: 'C:\\work' })
+  )
+  const pipedId = latest('spawn').id
+  const pipedEvents: string[] = []
+  piped.on('error', (error: NodeJS.ErrnoException) => pipedEvents.push(error.code ?? 'error'))
+  piped.on('exit', () => pipedEvents.push('exit'))
+  piped.on('close', () => pipedEvents.push('close'))
+  send({ type: 'launching', id: pipedId })
+
+  let terminated = false
+  const runPromise = windowsDiscovery.runVersion({
+    program,
+    args: ['sessions', 'list'],
+    timeoutMs: 5_000,
+    onChildTerminated: () => {
+      terminated = true
+    }
+  })
+  await tick()
+  const runId = latest('spawn').id
+  send({ type: 'launching', id: runId })
+  transport.emit('exit', 1)
+
+  await expect(runPromise).rejects.toMatchObject({ code: 'ERR_ORCA_WORKER_CHILD_ABANDONED' })
+  expect(terminated).toBe(false)
+  expect(pipedEvents).toEqual(['ERR_ORCA_WORKER_CHILD_ABANDONED'])
+  expect(piped.exitCode).toBeNull()
+  expect(piped.signalCode).toBeNull()
 })

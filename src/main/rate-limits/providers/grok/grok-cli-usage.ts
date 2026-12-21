@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { runProcess } from '@orca/process-host'
 import { waitForPromiseWithSignal } from '../../../../shared/concurrency/abort-signal-reason'
 import type { ProviderRateLimits } from '../../../../shared/agent-usage/rate-limits/rate-limit-types'
+import { isAbandonedWorkerChildError } from '../../../worker-thread-child-process/worker-thread-child-process'
+import { windowsDiscovery } from '../../../worker-thread-child-process/windows-discovery'
 import type { GrokAuthSession } from './grok-auth'
 import {
   markGrokUsageSubcommandUnsupported,
@@ -29,12 +31,14 @@ type RunSlot<T> = { current: SharedRun<T> | null }
 const usageRunSlot: RunSlot<GrokCliUsageOutcome> = { current: null }
 const refreshRunSlot: RunSlot<boolean> = { current: null }
 const refreshCooldownUntil = new Map<string, number>()
+let pendingRefreshTermination: Promise<void> | null = null
 
 export function resetGrokCliUsageCachesForTests(): void {
   resetGrokBinaryCacheForTests()
   usageRunSlot.current = null
   refreshRunSlot.current = null
   refreshCooldownUntil.clear()
+  pendingRefreshTermination = null
 }
 
 async function joinSharedRun<T>(
@@ -118,7 +122,7 @@ export async function fetchGrokCliUsage(
           return { kind: 'unsupported' }
         }
         const proc = await runGrokSubprocess(
-          options.runCommand ?? runProcess,
+          options.runCommand ?? windowsDiscovery?.runVersion ?? runProcess,
           { ...resolved, args: ['usage', '--json'], timeoutMs: GROK_CLI_TIMEOUT_MS },
           signal
         )
@@ -178,11 +182,32 @@ export async function refreshGrokCliSession(
   }
   const tokenHash = createHash('sha256').update(session.accessToken).digest('hex')
   // Join an in-flight refresh BEFORE checking cooldown so concurrent callers wait for the active refresh.
-  if (!refreshRunSlot.current && (refreshCooldownUntil.get(tokenHash) ?? 0) > Date.now()) {
+  if (
+    !refreshRunSlot.current &&
+    (pendingRefreshTermination !== null || (refreshCooldownUntil.get(tokenHash) ?? 0) > Date.now())
+  ) {
     return false
   }
   return joinSharedRun(refreshRunSlot, options.signal, false, async (signal) => {
+    const attempt: { terminated: Promise<void> | null; settled: boolean } = {
+      terminated: null,
+      settled: false
+    }
+    const fenceUnsettledRefresh = (): void => {
+      if (!attempt.terminated || attempt.settled) {
+        return
+      }
+      const tracked = attempt.terminated.finally(() => {
+        if (pendingRefreshTermination === tracked) {
+          pendingRefreshTermination = null
+        }
+      })
+      pendingRefreshTermination = tracked
+    }
     try {
+      if (pendingRefreshTermination) {
+        return false
+      }
       if ((refreshCooldownUntil.get(tokenHash) ?? 0) > Date.now()) {
         return false
       }
@@ -190,16 +215,38 @@ export async function refreshGrokCliSession(
       if (signal.aborted || resolved.kind !== 'ok' || !resolved.capabilities.sessions) {
         return false
       }
+      const run = options.runCommand ?? windowsDiscovery?.runVersion ?? runProcess
       const proc = await runGrokSubprocess(
-        options.runCommand ?? runProcess,
+        (spec) => {
+          attempt.settled = false
+          const gate = Promise.withResolvers<void>()
+          attempt.terminated = gate.promise
+          return run({
+            ...spec,
+            onChildTerminated: () => {
+              attempt.settled = true
+              gate.resolve()
+            }
+          })
+        },
         { ...resolved, args: ['sessions', 'list'], timeoutMs: GROK_CLI_TIMEOUT_MS },
         signal
       )
-      if (!signal.aborted) {
+      const unsettledStop =
+        !attempt.settled &&
+        (signal.aborted || proc.timedOut || (proc.code === null && proc.signal === null))
+      if (unsettledStop) {
+        fenceUnsettledRefresh()
+      }
+      if (!signal.aborted || unsettledStop) {
         recordRefreshCooldown(tokenHash, Date.now())
       }
-      return !signal.aborted && !proc.timedOut && !proc.signal
-    } catch {
+      return !signal.aborted && !proc.timedOut && !proc.signal && !unsettledStop
+    } catch (error) {
+      if (attempt.terminated && !attempt.settled && isAbandonedWorkerChildError(error)) {
+        recordRefreshCooldown(tokenHash, Date.now())
+        fenceUnsettledRefresh()
+      }
       return false
     }
   })
