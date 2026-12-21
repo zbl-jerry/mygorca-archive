@@ -23,7 +23,7 @@ export async function setStructuredAgentSessionTabVisibility(
           options?: AgentSessionTabVisibilityOptions
         ) => Promise<void>
       }
-      onSessionTabsHiding?: (sessionIds: readonly string[]) => (() => void) | undefined
+      onChatsEnding?: StructuredAgentSessionHostDeps['onChatsEnding']
     }
     restartResume: { dismiss: (sessionIds: readonly string[]) => Promise<number> }
   },
@@ -32,15 +32,15 @@ export async function setStructuredAgentSessionTabVisibility(
   tabId?: string,
   options?: AgentSessionTabVisibilityOptions
 ): Promise<void> {
-  const hiding = !visible && !options?.background && host.deps.onSessionTabsHiding
+  const ending = !visible && !options?.background && host.deps.onChatsEnding
   let hidden: (() => void) | undefined
   // A chat's work settles inside the hide's own check: after the caller's check passes, before the commit.
-  const opts: AgentSessionTabVisibilityOptions | undefined = hiding
+  const opts: AgentSessionTabVisibilityOptions | undefined = ending
     ? {
         ...options,
         check: () => {
           options?.check?.()
-          hidden = hiding([sessionId])
+          hidden = ending([sessionId], 'closed')
         }
       }
     : options

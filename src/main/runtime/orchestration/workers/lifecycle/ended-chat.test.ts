@@ -239,3 +239,17 @@ it("settles a chat's Dispatch that names it by address alone when the chat is cl
   await r.hide(worker)
   expect(r.db.getDispatchContextById(dispatch.id)?.status).toBe('failed')
 })
+
+it('a closed chat keeps its peer Run: it may be reopened', async () => {
+  rig = await open()
+  const r = rig
+  const run = createRun(r.db, coordinator)
+  r.db.db
+    .prepare(
+      `INSERT INTO peer_runs (run_id, conversation_id, peer_fingerprint, home_run_id, home_label)
+       VALUES (?, 'conversation', 'peer', 'home-run', 'Peer')`
+    )
+    .run(run.id)
+  await r.hide(coordinator)
+  expect(r.db.getRun(run.id)?.coordinator_orca_session_id).toBe(coordinator)
+})

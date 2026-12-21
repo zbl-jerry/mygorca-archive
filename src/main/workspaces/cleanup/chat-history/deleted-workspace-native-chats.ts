@@ -114,16 +114,38 @@ export async function forgetHostNativeChats(
   observer?: OrcaChatDeletionObserver
 ): Promise<ChatHistorySweepResult> {
   const result: ChatHistorySweepResult = { deleted: 0, failed: 0, freedBytes: 0 }
+  // Read while every record exists; the chats' work settles once, after their commits land.
+  const settle = getStructuredAgentSessionHost()?.deps.onChatsEnding?.(
+    chats.map((chat) => chat.sessionId),
+    'forgotten'
+  )
+  const removed: string[] = []
+  try {
+    await forgetEach(chats, shouldForget, result, removed, observer)
+  } finally {
+    settle?.(removed)
+  }
+  return result
+}
+
+async function forgetEach(
+  chats: readonly AgentSessionRecord[],
+  shouldForget: (chat: AgentSessionRecord) => Promise<boolean>,
+  result: ChatHistorySweepResult,
+  removed: string[],
+  observer?: OrcaChatDeletionObserver
+): Promise<void> {
   for (const chat of [...chats].sort((left, right) => right.createdAt - left.createdAt)) {
     if (!(await shouldForget(chat))) {
       continue
     }
     const host = getStructuredAgentSessionHost()
     if (!host || host.deps.store.readOnly) {
-      return result
+      return
     }
     const { sessionId, location, provider } = chat
     let forgotten: boolean | 'uncopied' = false
+    let committed = false
     try {
       forgotten = await host.serialize(sessionId, async () => {
         // Any history read opens the conversation, so an open one may be on screen. A worker that
@@ -146,6 +168,12 @@ export async function forgetHostNativeChats(
           )
           throw error
         }
+        if (deleted === true) {
+          // Landed: the chat counts as removed even if the cleanup below throws.
+          committed = true
+          result.deleted += 1
+          removed.push(sessionId)
+        }
         observer?.settled(sessionId, deleted === true)
         if (deleted === true && tabShown) {
           await closeForgottenChatTab(host, sessionId)
@@ -158,15 +186,17 @@ export async function forgetHostNativeChats(
         return deleted
       })
     } catch (error) {
-      console.warn('[workspace-cleanup] Deleting a chat of a deleted workspace failed', error)
-      result.failed += 1
+      if (committed) {
+        console.warn('[workspace-cleanup] Cleaning up after deleting a chat failed', error)
+      } else {
+        console.warn('[workspace-cleanup] Deleting a chat of a deleted workspace failed', error)
+        result.failed += 1
+      }
     }
-    result.deleted += forgotten === true ? 1 : 0
     if (forgotten === 'uncopied') {
       ;(result.skipped ??= []).push(sessionId)
     }
   }
-  return result
 }
 
 /** A shown tab was seeded into status lists: close it the usual way so its sink rows go too. */
