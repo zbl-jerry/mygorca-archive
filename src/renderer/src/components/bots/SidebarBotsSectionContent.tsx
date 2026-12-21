@@ -3,24 +3,19 @@ import { BotSidebarFilterHint } from './BotSidebarFilterHint'
 import { useBotSidebarRename } from './use-bot-sidebar-rename'
 import { BotFolderRow } from './BotFolderRow'
 import { BotFolderProvider } from './BotFolderProvider'
-import { useBotSidebarList } from './use-bot-sidebar-list'
+import { useBotSidebarModel } from './use-bot-sidebar-model'
+import { useBotShortcutTargets } from './BotShortcutModel'
 import { useReviewFolder } from './use-review-folder'
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { WorktreeSidebarDropIndicator } from '@/components/sidebar/worktree-list/drag/WorktreeSidebarDropIndicator'
-import { selectActiveBotGroupRoomId } from '@/lib/bot-group-catalog'
 import { useTranslate } from '@/i18n/use-translate'
-import { useBotHomeWorkspaces } from '@/lib/bot-catalog'
 import { useKnownNoBot } from '@/lib/bot-known-no-bot'
-import { useAppStore } from '@/store'
-import { useAppStoreFields, useAppStoreKey } from '@/store/use-app-store-keys'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { cn } from '@/lib/class-names'
 import * as group from '../../../../shared/sidebar-list/sections/group-keys'
-import { physicalWorkspaceOf } from '../../../../shared/workspace/identity/person-workspace-key'
 import type { SidebarBotsSectionProps } from './SidebarBotsSection'
 import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
-import { selectSidebarCycleOrigin } from '@/components/sidebar/worktree-list/navigation/sidebar-keyboard-cycle-state'
 import { botGroupMemberBots } from '../../../../shared/bots/bot-group-roster'
-import { getHostKeyedBotSidebarEntries } from './bot-sidebar-entry-keys'
 import { lazyWithPreload } from '@/app-shell/startup/lazy-with-retry'
 import { BotSidebarDragFrame, type BotSidebarEntryDrag } from './BotSidebarDragFrame'
 import { BotGroupRow } from './BotGroupRow'
@@ -45,7 +40,6 @@ import { useBotSidebarSelection } from './use-bot-sidebar-selection'
 import { BotWindowOfflineStrip, BotWindowUnresolvedBotRow } from './BotWindowOfflineRows'
 import {
   collectUnresolvedBotWindowClaims,
-  useBotWindowScopedLists,
   useBotWindowShortcutTargetsSync
 } from './bot-window-scope'
 import { appStoreActions } from '@/store/actions'
@@ -55,8 +49,6 @@ const BotEntry = lazyWithPreload(
   () => import('./BotSidebarEntry').then((module) => ({ default: module.BotSidebarEntry })),
   { reloadKey: 'bot-sidebar-entry' }
 )
-
-const cycleOriginFields = ['activeView', 'activeWorkspaceKey', 'activeWorktreeId'] as const
 
 /** Lists bots from this computer and paired servers in the sidebar. */
 export function SidebarBotsSectionContent({
@@ -76,14 +68,19 @@ export function SidebarBotsSectionContent({
   const t = useTranslate()
   const hasRequests = useSharedBotRequests(!windowScoped).length > 0 && !windowScoped
   const savedCollapsed = useAppStoreKey('collapsedGroups', (s) => s.has(group.BOTS_GROUP_KEY))
-  const activeRoomId = useAppStore(selectActiveBotGroupRoomId)
-  const cycleOrigin = useAppStoreFields(cycleOriginFields, selectSidebarCycleOrigin)
-  const activeWorkspaceId = activeRoomId === null ? cycleOrigin : null
-  const botWorkspaceId =
-    tabScoped && activeWorkspaceId ? physicalWorkspaceOf(activeWorkspaceId) : activeWorkspaceId
-  const { windowClaims, allBots, bots, groups, primaryBotId, primaryHostId, offlineStripDown } =
-    useBotWindowScopedLists(windowScoped, scopedClaims)
-  const folderWorkspaces = useBotHomeWorkspaces(bots, groups)
+  const {
+    activeRoomId,
+    botWorkspaceId,
+    windowClaims,
+    allBots,
+    bots,
+    groups,
+    primaryBotId,
+    primaryHostId,
+    offlineStripDown,
+    savedEntries,
+    list
+  } = useBotSidebarModel(windowScoped, tabScoped, scopedClaims)
   const activeGroupId = activeRoomId ? findBotGroupRoom(groups, activeRoomId)?.group.id : null
   const deleteGroup = useBotGroupDelete()
   const [creation, setCreation] = useState<'new' | 'import' | null>(null)
@@ -94,10 +91,6 @@ export function SidebarBotsSectionContent({
   }
   const [editingGroup, setEditingGroup] = useState<BotGroup | 'new' | null>(null)
   // Bots and groups share one list and one order; the folded header shows bots only.
-  const savedEntries = useMemo(
-    () => getHostKeyedBotSidebarEntries(bots, groups, folderWorkspaces),
-    [bots, groups, folderWorkspaces]
-  )
   const unresolvedClaims = windowScoped
     ? collectUnresolvedBotWindowClaims(windowClaims, bots, savedEntries)
     : []
@@ -117,14 +110,8 @@ export function SidebarBotsSectionContent({
   // Folds even while empty, so the onboarding card can be put away. A fold landing mid-search
   // (another writer) still leaves the results showing until the search ends.
   const collapsed = !tabScoped && savedCollapsed && !searchOpen
-  const list = useBotSidebarList(
-    savedEntries,
-    botWorkspaceId,
-    activeWorkspaceId,
-    tabScoped,
-    foldersEnabled
-  )
   const { entries, arranged, grouped, rows, facts, layout } = list
+  useBotShortcutTargets(entries, collapsed, onOpenBot)
   const canReorder = list.manual && !searchOpen
   const draggable = canReorder || (!searchOpen && layout.folders.length > 0)
   const canDragFolders =

@@ -43,6 +43,7 @@ import { addAppKeyListener, removeAppKeyListener } from '@/lib/keyboard/app-keyb
 import { selectFloatingWorkspaceShortcutsActive } from '@/store/slices/keybindings/floating-workspace-shortcuts-selector'
 import { isAgentTerminalPreviewTarget } from '../../components/dashboard/terminal-preview/agent-terminal-preview-target'
 import { isModalBackdropShown } from '@/lib/overlay-interaction/visible-overlay'
+import { routePairedWebBotShortcut } from './paired-web-bot-shortcut'
 
 /** Register window listeners once; each key event reads the latest committed shortcut state through a ref. */
 export function useGlobalKeybindings(args: {
@@ -270,6 +271,9 @@ export function useGlobalKeybindings(args: {
     const onSecondaryWindowKeyDown = (e: KeyboardEvent): void =>
       routeSecondaryWindowShortcut?.(e, doubleTapReader.readKeyDown(e), shortcutStateRef.current)
     const onKeyDown = (e: KeyboardEvent & { doubleTapModifier?: PhysicalModifierToken }): void => {
+      if (routePairedWebBotShortcut(e, shortcutStateRef.current, notifyTerminalCapture)) {
+        return
+      }
       const detected = doubleTapReader.readKeyDown(e)
       if (e.repeat) {
         return

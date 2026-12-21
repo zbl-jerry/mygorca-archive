@@ -42,7 +42,7 @@ import { requestNativeChatComposerFocus } from '@/components/native-chat/compose
 import { structuredAgentSessionDraftScopeKey } from '@/components/native-chat/drafts/native-chat-draft-scope'
 import { appendNativeChatDraftCache } from '@/components/native-chat/drafts/native-chat-draft-views'
 import { targetBotLinkItem } from '@/lib/agent-session/open/bot-link-item-target'
-import { openBotHome, readHostBots, refreshBotHost, startBotSession } from '@/lib/bot-catalog'
+import { openBotHome, readHostBots, startBotSession } from '@/lib/bot-catalog'
 import { waitForWorkspaceSessionReady } from '@/lib/workspace/activation/worktree-agent-activation-gate'
 import { runFromOwnerRouting } from '@/lib/workspace/ownership/route-bot-open'
 import {
@@ -53,16 +53,7 @@ import {
 } from '@/lib/workspace/ownership/window-ownership-client'
 import { formatBotClaimRefusal, moveFailedMessage } from './window-ownership-toast-labels'
 import { useAppStore } from '@/store/index'
-
-async function resolveTargetBot(request: BotOpenRequest) {
-  const find = () => readHostBots(request.hostId).find((entry) => entry.id === request.botId)
-  const existing = find()
-  if (existing) {
-    return existing
-  }
-  await refreshBotHost(request.hostId).catch(() => {})
-  return find() ?? null
-}
+import { confirmRoutedBotChat, resolveTargetBot } from './confirm-routed-bot-chat'
 
 async function openDecision(request: BotOpenRequest, signal?: AbortSignal): Promise<boolean> {
   const { target } = request
@@ -97,6 +88,9 @@ async function openDecision(request: BotOpenRequest, signal?: AbortSignal): Prom
     return false
   }
   if (target.kind === 'chat') {
+    if (target.confirmActivation) {
+      return confirmRoutedBotChat(bot, home, target, signal)
+    }
     return runFromOwnerRouting(() => openReviewedBotChat(bot, target.sessionId, signal))
   }
   if (target.kind !== 'needsYou' && target.kind !== 'item') {

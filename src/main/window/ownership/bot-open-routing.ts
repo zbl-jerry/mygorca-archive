@@ -156,6 +156,10 @@ async function routePoppedOutChatTab(
 export async function routeBotOpenInMain(request: BotOpenRequest): Promise<boolean> {
   const homeIdentity = workspaceIdentityOf(request.hostId, request.homeWorkspaceKey)
   const homeOwnerKey = ownerOf(homeIdentity)
+  if (request.target.kind === 'chat' && request.target.confirmActivation) {
+    const tabId = structuredAgentSessionTabId(request.target.sessionId)
+    return deliverBotOpenToOwner(ownerOfTab(homeIdentity, tabId), request, { focus: true })
+  }
 
   if (
     request.target.kind === 'chat' &&

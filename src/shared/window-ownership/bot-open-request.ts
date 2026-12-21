@@ -33,6 +33,7 @@ export type BotOpenTarget =
       readonly sessionId: string
       readonly draft?: string
       readonly itemId?: string
+      readonly confirmActivation?: true
     }
   | { readonly kind: 'groupRoom'; readonly roomId: string }
   | { readonly kind: 'needsYou' }
@@ -119,11 +120,15 @@ export function parseBotOpenTarget(raw: unknown): BotOpenTarget | null {
       if (raw.itemId !== undefined && !isNonEmptyString(raw.itemId)) {
         return null
       }
+      if (raw.confirmActivation !== undefined && raw.confirmActivation !== true) {
+        return null
+      }
       return {
         kind: 'chat',
         sessionId: raw.sessionId,
         ...(raw.draft !== undefined ? { draft: raw.draft } : {}),
-        ...(raw.itemId !== undefined ? { itemId: raw.itemId } : {})
+        ...(raw.itemId !== undefined ? { itemId: raw.itemId } : {}),
+        ...(raw.confirmActivation === true ? { confirmActivation: true } : {})
       }
     }
     case 'groupRoom':
@@ -197,6 +202,9 @@ export function parseBotOpenRequest(raw: unknown): BotOpenRequest | null {
   const target = parseBotOpenTarget(raw.target)
   const reviewId = raw.reviewId
   if (reviewId !== undefined && (!isNonEmptyString(reviewId) || reviewId.length > 64)) {
+    return null
+  }
+  if (target?.kind === 'chat' && target.confirmActivation && !reviewId) {
     return null
   }
   return target
