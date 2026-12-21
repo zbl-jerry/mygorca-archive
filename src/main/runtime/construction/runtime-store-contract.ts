@@ -295,7 +295,8 @@ export type RuntimeStore = {
     aiVaultSearch?: GlobalSettings['aiVaultSearch']
     sourceControlAi?: GlobalSettings['sourceControlAi']
     commitMessageAi?: GlobalSettings['commitMessageAi']
-  }
+    // Plus perforce: the server's own Settings > Perforce (p4 path, client, defaults for clients).
+  } & Partial<Pick<GlobalSettings, 'perforce'>>
   // Unknown return lets mocks return void; runtime reads persisted settings on next access, never this return.
   updateSettings?: (
     updates: Partial<GlobalSettings>,
