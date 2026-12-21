@@ -10,6 +10,7 @@ import {
   processEnvWithoutAgentSession,
   stripInheritedAgentSessionEnv
 } from '../../../shared/agent-launch/startup/parent-agent-session-env'
+import { readEnvironmentVariable } from '../../../shared/shell/launch/environment-overlay'
 
 export type CommitMessageAgentEnvironmentResolvers = {
   prepareForCodexLaunch?: (
@@ -18,8 +19,10 @@ export type CommitMessageAgentEnvironmentResolvers = {
   prepareForClaudeLaunch?: (
     target?: CommitMessageAgentRuntimeTarget
   ) => Promise<ClaudeRuntimeAuthPreparation>
-  /** The login-shell base env chats start from; a host-only source, never used for WSL. */
-  resolveBaseEnvironment?: () => Promise<Record<string, string>>
+  /** The host base env chats start from (login shell + agent proxy/env); never used for WSL. */
+  resolveBaseEnvironment?: (agentId?: string) => Promise<Record<string, string>>
+  /** Raw user-configured `agentDefaultEnv[agentId]`, so explicit config dirs beat inherited source shadows. */
+  readExplicitAgentEnv?: (agentId: string) => Record<string, string>
 }
 
 export type CommitMessageAgentRuntimeTarget = {
@@ -63,7 +66,8 @@ function readInheritedOrShellEnvVar(
 
 function prepareShellConfigDirEnv(
   agentId: string,
-  base: Record<string, string> | undefined
+  base: Record<string, string> | undefined,
+  explicitAgentEnv: Readonly<Record<string, string>> | undefined
 ): { ok: true; env?: NodeJS.ProcessEnv } | null {
   const configVar =
     agentId === 'opencode' || agentId === 'opencode2'
@@ -86,7 +90,13 @@ function prepareShellConfigDirEnv(
           ? 'ORCA_OMP_SOURCE_AGENT_DIR'
           : undefined
 
-  const value = readInheritedOrShellEnvVar(configVar, sourceVar, base)
+  // Explicit agentDefaultEnv config dir takes precedence over inherited Orca source-shadow recovery.
+  const explicitValue = readEnvironmentVariable(
+    explicitAgentEnv ?? {},
+    configVar,
+    process.platform
+  )?.trim()
+  const value = explicitValue || readInheritedOrShellEnvVar(configVar, sourceVar, base)
   if (!value) {
     return base ? { ok: true, env: base } : { ok: true }
   }
@@ -96,13 +106,14 @@ function prepareShellConfigDirEnv(
 }
 
 async function resolveHostBaseEnv(
-  resolvers: CommitMessageAgentEnvironmentResolvers | undefined
+  resolvers: CommitMessageAgentEnvironmentResolvers | undefined,
+  agentId: string
 ): Promise<Record<string, string> | undefined> {
   if (!resolvers?.resolveBaseEnvironment) {
     return undefined
   }
   try {
-    return { ...(await resolvers.resolveBaseEnvironment()) }
+    return { ...(await resolvers.resolveBaseEnvironment(agentId)) }
   } catch (error) {
     console.error('[commit-message] Failed to resolve the login-shell environment:', error)
     return undefined
@@ -117,10 +128,13 @@ export async function prepareLocalCommitMessageAgentEnv(
 ): Promise<{ ok: true; env?: NodeJS.ProcessEnv } | ({ ok: false } & TextGenerationFailureFields)> {
   const target: CommitMessageAgentRuntimeTarget = spawnTarget ?? { runtime: 'host' }
   // Host agents need shell proxies/tokens; WSL resolves them in the guest.
-  const hostBase = target.runtime === 'wsl' ? undefined : await resolveHostBaseEnv(resolvers)
+  const hostBase =
+    target.runtime === 'wsl' ? undefined : await resolveHostBaseEnv(resolvers, agentId)
   // Shell-config agents short-circuit below; never put a Codex/Claude-style resolver agent on this path.
   const shellConfigEnv =
-    target.runtime === 'wsl' ? null : prepareShellConfigDirEnv(agentId, hostBase)
+    target.runtime === 'wsl'
+      ? null
+      : prepareShellConfigDirEnv(agentId, hostBase, resolvers?.readExplicitAgentEnv?.(agentId))
   if (shellConfigEnv) {
     return shellConfigEnv
   }
@@ -128,7 +142,10 @@ export async function prepareLocalCommitMessageAgentEnv(
     return { ok: true }
   }
   const base = hostBase ?? cloneProcessEnv()
-  stripInheritedAgentSessionEnv(base)
+  // Host launch envs already strip inherited session stamps before overlaying user agentDefaultEnv (e.g. CLAUDE_EFFORT).
+  if (!hostBase) {
+    stripInheritedAgentSessionEnv(base)
+  }
   if (!resolvers) {
     return { ok: true, env: base }
   }

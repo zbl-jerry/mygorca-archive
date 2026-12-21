@@ -21,6 +21,12 @@ import {
   nativeChatShellEnvironmentPolicy,
   type NativeChatShellEnvironmentPolicy
 } from '../../../../shared/native-chat/settings/native-chat-shell-environment'
+import {
+  configuredProxyEnvForScrubbedOverride,
+  overlayWithScrubbedProxyEnv,
+  readExplicitAgentDefaultEnv,
+  type StructuredAgentLaunchEnvSettings
+} from './structured-agent-launch-env'
 
 // Even with shell inheritance off, preserve CLI lookup, locale and agent socket.
 const BASELINE_SHELL_VARIABLES = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SSH_AUTH_SOCK']
@@ -194,6 +200,28 @@ export async function resolveHostAgentBaseEnvironment(
     shellEnv: await hostShellEnvironment(),
     policy: nativeChatShellEnvironmentPolicy(settings)
   })
+}
+
+/** Host base env overlaid with global proxy and explicit user `agentDefaultEnv` (never permission defaults). */
+export async function resolveHostAgentLaunchEnvironment(
+  settings: Pick<
+    GlobalSettings,
+    'nativeChatInheritShellEnvironment' | 'nativeChatShellEnvironmentVariables'
+  > &
+    Partial<StructuredAgentLaunchEnvSettings>,
+  agentId?: string
+): Promise<Record<string, string>> {
+  const base = await resolveHostAgentBaseEnvironment(settings)
+  if (!agentId) {
+    return base
+  }
+  const explicitEnv = readExplicitAgentDefaultEnv(agentId, settings)
+  const overlay = overlayEnvironmentVariables(
+    configuredProxyEnvForScrubbedOverride(settings, [explicitEnv]),
+    explicitEnv,
+    process.platform
+  )
+  return overlayWithScrubbedProxyEnv(base, overlay, explicitEnv, process.platform)
 }
 
 export type StructuredAgentEnvironmentSources = {
