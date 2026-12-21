@@ -20,6 +20,11 @@ export type RightSidebarTabRouting = {
   selectActivityTab: (tab: ActiveRightSidebarTab, fromKeyboard: boolean) => void
 }
 
+type RightSidebarTabRoutingItems = RightSidebarActivityItems & {
+  /** A bot home opens on Home until a tab is picked. A worker keeps the tab the user chose. */
+  leadWithFirstTab?: boolean
+}
+
 // Read the route without consuming a request or starting panel watchers while the shell loads.
 export function useRightSidebarTabSelection(
   {
@@ -28,8 +33,9 @@ export function useRightSidebarTabSelection(
     pluginSystemEnabled,
     pluginFetchStatus,
     installedPluginTabKeys,
-    isBotPage
-  }: RightSidebarActivityItems,
+    isBotPage,
+    leadWithFirstTab = isBotPage
+  }: RightSidebarTabRoutingItems,
   lastRequestId = seenRouteRequestId,
   rememberedFolderTab?: ActiveRightSidebarTab
 ) {
@@ -49,14 +55,14 @@ export function useRightSidebarTabSelection(
     visibleItems,
     activeFolderWorkspaceKey,
     rememberedFolderTab: requestedFolderTab ?? rememberedFolderTab,
-    leadWithFirstTab: isBotPage
+    leadWithFirstTab
   })
 
   return { effectiveTab, normalizedActiveTab, rightSidebarTab, rightSidebarRouteRequestId }
 }
 
 export function useRightSidebarTabRouting(
-  items: RightSidebarActivityItems
+  items: RightSidebarTabRoutingItems
 ): RightSidebarTabRouting {
   const { visibleItems, activeFolderWorkspaceKey, pluginSystemEnabled, pluginFetchStatus } = items
   const rememberedFolderTabByWorkspaceKeyRef = useRef<Record<string, ActiveRightSidebarTab>>({})
