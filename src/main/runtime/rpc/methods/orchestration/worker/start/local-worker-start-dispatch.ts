@@ -1,4 +1,6 @@
 import type { TuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent'
+import { isTuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent-config'
+import type { OrcaRuntimeService } from '../../../../../orca-runtime'
 import type { AgentLaunchModeReceipt as WorkerStartModeReceipt } from '../../../../../../../shared/agent-launch/contracts/agent-launch-intent'
 import {
   reusedWorkerLaunchReceipt,
@@ -15,12 +17,34 @@ import { prepareRetainedWorkerChat } from '../follow-up/worker-follow-up-placeme
 import { assertWorkerFollowUpUnclaimed } from '../../../../../orchestration/db/dispatch-context/worker-follow-up-lineage'
 import type { WorkerEffect } from './placement/worker-placement-topology'
 
-/** The agents still to try after this one, and, on a Dispatch started by a switch, where it came from. */
-function fallbackStartOptions(params: WorkerStartInput, agent: string | undefined) {
-  const fallbackAgents = normalizeWorkerFallbackAgents(agent, params.fallbackAgents)
+/** The agents still to try after this one, and, on a Dispatch started by a switch, where it came from.
+ *  A launcher alias counts as the agent it starts, so it is never tried twice. */
+function fallbackStartOptions(
+  runtime: Pick<OrcaRuntimeService, 'resolveOrchestrationAgentLauncher'>,
+  params: WorkerStartInput,
+  agent: string | undefined
+) {
+  const fallbackAgents = normalizeWorkerFallbackAgents(
+    agent,
+    params.fallbackAgents?.map((selector) => resolvedAgent(runtime, selector))
+  )
   return {
     ...(fallbackAgents.length > 0 ? { fallbackAgents } : {}),
     ...(params.agentFallbackFrom ? { agentFallback: params.agentFallbackFrom } : {})
+  }
+}
+
+function resolvedAgent(
+  runtime: Pick<OrcaRuntimeService, 'resolveOrchestrationAgentLauncher'>,
+  selector: string
+): string {
+  if (isTuiAgent(selector)) {
+    return selector
+  }
+  try {
+    return runtime.resolveOrchestrationAgentLauncher?.(selector) ?? selector
+  } catch {
+    return selector
   }
 }
 
@@ -104,7 +128,7 @@ export function createLocalWorkerStartDispatch(
     baseBranch: params.baseBranch ?? null,
     terminal: params.terminal ?? null,
     agent: agent ?? null,
-    ...fallbackStartOptions(params, agent),
+    ...fallbackStartOptions(runtime, params, agent),
     // Mail from a reuse start that never binds still names the agent already running there.
     launch: params.terminal
       ? reusedWorkerLaunchReceipt(
