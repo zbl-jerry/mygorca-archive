@@ -242,6 +242,7 @@ import {
   ConnectorConnectStart,
   ConnectorConnectWait
 } from './bots-connector-setup-params'
+import { BotHomeRotationSet } from './bots-home-rotation-params'
 import { BotImportDoneCard, BotImportPlanCard, BotImportSources } from './bots-import-params'
 import {
   BotItemsAdd,
@@ -1565,6 +1566,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'bots.groups.stop': BotGroupStop,
   'bots.groups.turnRows': BotGroupTurnRows,
   'bots.groups.update': BotGroupUpdate,
+  'bots.homeRotation.set': BotHomeRotationSet,
   'bots.imessage.setup': BotIMessageSetup,
   'bots.import.done': BotImportDoneCard,
   'bots.import.plan': BotImportPlanCard,

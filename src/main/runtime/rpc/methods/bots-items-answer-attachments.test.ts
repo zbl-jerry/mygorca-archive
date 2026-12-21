@@ -152,7 +152,7 @@ it('claims an item answer for the chat it actually mails and replays the same an
       publishStructuredAgentSessionTab: async () => {},
       chatTabPersonOf: () => 'owner',
       notifyMessageArrived: () => {},
-      lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
+      lookAround: { botOfLook: () => null, botOfReplyOnly: () => null },
       bots: { list: () => [bot], assertEnabled: () => {}, setHome: async () => bot },
       botItems: {
         store: () => items,
@@ -438,7 +438,7 @@ it('admits bot --file attachments to Home Chat when the item chat is closed or d
       chatTabPersonOf: () => 'owner',
       getOrchestrationDb: () => mail,
       getExistingOrchestrationDb: () => mail,
-      lookAround: { botOfLook: () => null, botOfTidyUp: () => null }
+      lookAround: { botOfLook: () => null, botOfReplyOnly: () => null }
     }
   } as unknown as RpcContext
 
@@ -512,7 +512,7 @@ it('admits bot --file attachments to Home Chat when the item chat is closed or d
         chatTabPersonOf: () => 'owner',
         getOrchestrationDb: () => mail,
         getExistingOrchestrationDb: () => mail,
-        lookAround: { botOfLook: () => null, botOfTidyUp: () => null }
+        lookAround: { botOfLook: () => null, botOfReplyOnly: () => null }
       }
     } as unknown as RpcContext
     await expect(

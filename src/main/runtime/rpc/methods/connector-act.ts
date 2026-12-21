@@ -82,7 +82,7 @@ export async function actAsBot(
   if (textOnly) {
     throw textOnly
   }
-  if (runtime.lookAround.botOfTidyUp(sessionId)) {
+  if (runtime.lookAround.botOfReplyOnly(sessionId)) {
     throw new ConnectorActError('look_around_reads_only', REPLY_ONLY_REFUSAL)
   }
   if (runtime.lookAround.botOfLook(sessionId) && !lookAroundConnectorVerbAllowed(verb, args)) {

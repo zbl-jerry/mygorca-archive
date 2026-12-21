@@ -239,7 +239,7 @@ describe('bot side-chat close, delete, and replace handover to Home Chat', () =>
       closeChatTabs: async () => ({ hostList: true }),
       getExistingOrchestrationDb: () => d,
       getOrchestrationDb: () => d,
-      lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
+      lookAround: { botOfLook: () => null, botOfReplyOnly: () => null },
       botItems: { existingStore: async () => asyncItemsRemote(store) },
       notifyMessageArrived: (to: string, type: string) => notified.push([to, type])
     }
@@ -486,7 +486,7 @@ describe('bot side-chat close, delete, and replace handover to Home Chat', () =>
       closeChatTabs: async () => ({ hostList: true }),
       getExistingOrchestrationDb: () => db!,
       getOrchestrationDb: () => db!,
-      lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
+      lookAround: { botOfLook: () => null, botOfReplyOnly: () => null },
       currentLocalStructuredSessionPresentation: () => null,
       captureStructuredAgentSessionPresentation: () => ({ raw: null }),
       retireStructuredAgentSessionTabFromSnapshot: vi.fn(),
@@ -564,7 +564,7 @@ describe('bot side-chat close, delete, and replace handover to Home Chat', () =>
       bots: { list: () => [bot] },
       getExistingOrchestrationDb: () => db!,
       getOrchestrationDb: () => db!,
-      lookAround: { botOfLook: lookCalls, botOfTidyUp: lookCalls }
+      lookAround: { botOfLook: lookCalls, botOfReplyOnly: lookCalls }
     })
     expect([
       prepareClosingBotSideChatHandover(host, SIDE, gateRt, true),
