@@ -284,7 +284,6 @@ export class ClaudeHookService {
 
   remove(): AgentHookInstallStatus {
     const { agent, settings } = this.options
-    removeClaudeHookPlugin(agent)
     const configPath = hs.getConfigPath(settings)
     let updated = false
     for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
@@ -305,6 +304,7 @@ export class ClaudeHookService {
     if (!updated) {
       return this.conflicted(configPath)
     }
+    removeClaudeHookPlugin(agent)
     if (agent === 'claude') {
       for (const configDir of [
         undefined,
