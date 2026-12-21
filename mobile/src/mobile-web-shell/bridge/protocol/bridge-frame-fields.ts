@@ -55,6 +55,9 @@ export const BRIDGE_RELAYED_GROUP_ROUTE_GRANT = 'relayedGroupRoute'
 // This shell forwards orca://<source>/link return links into the focused page; older shells never do.
 export const BRIDGE_CONNECTOR_RETURN_GRANT = 'connectorReturn'
 
+// This shell accepts chat composer dismiss-zone bounds for native interactive keyboard dismissal.
+export const BRIDGE_CHAT_DISMISS_ZONE_GRANT = 'chatDismissZone'
+
 // Granted to every page this shell opens, whatever its route declares.
 export const BRIDGE_SHELL_GRANTS: readonly string[] = [
   BRIDGE_FAULT_GRANT,
@@ -66,3 +69,6 @@ export const BRIDGE_SHELL_GRANTS: readonly string[] = [
   BRIDGE_RELAYED_GROUP_ROUTE_GRANT,
   BRIDGE_CONNECTOR_RETURN_GRANT
 ]
+
+export const bridgeShellGrants = (chatDismissZone: boolean): readonly string[] =>
+  chatDismissZone ? [...BRIDGE_SHELL_GRANTS, BRIDGE_CHAT_DISMISS_ZONE_GRANT] : BRIDGE_SHELL_GRANTS

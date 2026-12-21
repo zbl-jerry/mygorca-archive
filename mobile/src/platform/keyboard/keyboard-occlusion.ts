@@ -7,6 +7,25 @@ export type SoftKeyboardState = { readonly height: number; readonly visible: boo
 
 const CLOSED: SoftKeyboardState = { height: 0, visible: false }
 
+// Computes true iOS window overlap instead of raw endCoordinates.height (which stays full height while dragged down).
+export function iosKeyboardWindowOverlap(
+  { screenY, height }: { readonly screenY?: number; readonly height: number },
+  windowHeight: number
+): number {
+  if (!Number.isFinite(height) || height <= 0) {
+    return 0
+  }
+  if (
+    typeof screenY !== 'number' ||
+    !Number.isFinite(screenY) ||
+    !Number.isFinite(windowHeight) ||
+    windowHeight <= 0
+  ) {
+    return height
+  }
+  return Math.max(0, Math.min(windowHeight, screenY + height) - Math.max(0, screenY))
+}
+
 // Use iOS will-events to animate with the keyboard, Android did-events where will-events do not exist. Share one subscription for height and visibility.
 export function useSoftKeyboard(): SoftKeyboardState {
   const [keyboard, setKeyboard] = useState<SoftKeyboardState>(CLOSED)
@@ -34,6 +53,18 @@ type KeyboardSubscriber = {
 }
 const subscribers = new Set<KeyboardSubscriber>()
 let observing = false
+let interactiveDragActive = false
+let flushInteractiveDrag: (() => void) | null = null
+
+export function setInteractiveKeyboardDragActive(active: boolean): void {
+  const next = hostOs() === 'ios' && active
+  if (interactiveDragActive !== next) {
+    interactiveDragActive = next
+    if (!next) {
+      flushInteractiveDrag?.()
+    }
+  }
+}
 
 function observeSoftKeyboard(): void {
   if (observing) {
@@ -44,32 +75,51 @@ function observeSoftKeyboard(): void {
   const hideEvent = hostOs() === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide'
   let hiding = false
   let visible = false
+  let pending: (() => void) | null = null
   const reportHeight = (height: number, duration: number) => {
+    if (interactiveDragActive) {
+      pending = () => reportHeight(height, duration)
+      return
+    }
     for (const subscriber of subscribers) {
       subscriber.onShow(height, duration)
     }
+  }
+  flushInteractiveDrag = () => {
+    const next = pending
+    pending = null
+    next?.()
   }
   // App-lifetime observation preserves explicit hide even between subscriber mounts.
   Keyboard.addListener(showEvent, (event) => {
     hiding = false
     visible = true
-    reportHeight(event.endCoordinates.height, event.duration)
+    reportHeight(
+      hostOs() === 'ios'
+        ? iosKeyboardWindowOverlap(event.endCoordinates, Dimensions.get('window').height)
+        : event.endCoordinates.height,
+      event.duration
+    )
   })
   Keyboard.addListener(hideEvent, (event) => {
     hiding = true
     visible = false
+    pending = null
     for (const subscriber of subscribers) {
       subscriber.onHide(event.duration)
     }
   })
   if (hostOs() === 'ios') {
     Keyboard.addListener('keyboardWillChangeFrame', (event) => {
-      const { screenY, height } = event.endCoordinates
+      const overlap = iosKeyboardWindowOverlap(
+        event.endCoordinates,
+        Dimensions.get('window').height
+      )
       // Hide frames keep a height; only show can reopen after an explicit hide.
-      if (hiding || screenY >= Dimensions.get('window').height || screenY + height <= 0) {
+      if (hiding || overlap <= 0) {
         return
       }
-      reportHeight(height, event.duration)
+      reportHeight(overlap, event.duration)
     })
     subscribeReservedRegionChanges(({ keyboardInset }) => {
       if (visible && keyboardInset !== undefined && keyboardInset > 0) {
@@ -93,7 +143,12 @@ export function subscribeSoftKeyboard(
 
 // Seed late subscribers from metrics; iOS can still report open between willHide and didHide.
 export function currentSoftKeyboardHeight(): number {
-  return Keyboard.metrics()?.height ?? 0
+  const m = Keyboard.metrics()
+  return !m
+    ? 0
+    : hostOs() === 'ios'
+      ? iosKeyboardWindowOverlap(m, Dimensions.get('window').height)
+      : m.height
 }
 
 // Native keyboard events always report a height; the web sibling returns null when zoom hides it.

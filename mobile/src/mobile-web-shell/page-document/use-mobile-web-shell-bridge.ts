@@ -10,10 +10,13 @@ import type {
 } from '../bridge/native-capabilities/bridge-terminal-key'
 import type { BridgePageGeometry } from '../bridge/page-geometry/bridge-page-geometry'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Platform } from 'react-native'
 import type {
   MobileWebShellBridgeMessagePayload,
-  OrcaMobileWebShellViewHandle
+  OrcaMobileWebShellViewHandle,
+  OrcaMobileWebShellViewProps
 } from '../../../modules/orca-mobile-web-shell/src/index'
+import { setInteractiveKeyboardDragActive } from '../../platform/keyboard/keyboard-occlusion'
 import { useHostClient } from '../../transport/connection/host-client-hooks'
 import { createBridgeDiagnosticReporter } from '../diagnostics/bridge-diagnostic-log'
 import { bridgeDiagnosticLine } from '../diagnostics/shell-bridge-log-lines'
@@ -23,6 +26,7 @@ import type { BridgeInitRoute } from '../bridge/protocol/bridge-init-route'
 import type { BridgeClearableRouteParam } from '../bridge/page-lifecycle/bridge-route-update'
 import type { BridgeSafeAreaInsets } from '../bridge/page-geometry/bridge-safe-area-insets'
 import type { BridgeFoldDivision } from '../bridge/page-geometry/bridge-fold-division'
+import { sameChatDismissZone } from '../bridge/page-geometry/bridge-chat-dismiss-zone'
 import type { BridgeHapticsKind } from '../bridge/native-capabilities/bridge-haptics-notify'
 import { sharedAgentBridgeRoutes } from '../../bots/shared-agents/shared-agent-call-routing'
 import { phoneSharedAgents } from '../../bots/shared-agents/phone-shared-agents'
@@ -51,6 +55,7 @@ class BridgeViewGoneError extends Error {
 type MountedView = { sessionId: string; handle: OrcaMobileWebShellViewHandle }
 type MountedHost = { sessionId: string; host: BridgeHost }
 type EstablishedBack = { sessionId: string; back: BridgeSessionBack }
+type DismissZone = Parameters<typeof sameChatDismissZone>[0]
 
 export type MobileWebShellBridgeMessageEvent = {
   readonly nativeEvent: MobileWebShellBridgeMessagePayload
@@ -82,6 +87,7 @@ export type MobileWebShellBridgeView = {
   readonly sendBack: () => boolean
   /** Hands the mounted host one "Open Orca" connector return link. False with no host or an older page. */
   readonly sendConnectorReturn: (link: ConnectorLinkDeepLink) => boolean
+  readonly chatDismissProps?: Partial<OrcaMobileWebShellViewProps>
 }
 
 export type MobileWebShellBridgeArgs = {
@@ -152,6 +158,9 @@ export function useMobileWebShellBridge(args: MobileWebShellBridgeArgs): MobileW
   const clientIdRef = useRef(clientId)
   const clientRef = useRef(client)
   const [framesWithoutHost] = useState(createPageFramesWithoutHost)
+  const [dismiss, setDismiss] = useState<[string, DismissZone] | null>(null)
+  const interactiveDragRef = useRef(false)
+  const ios = Platform.OS === 'ios'
   // Update refs on every commit before host construction; native frames may arrive before passive effects.
   useLayoutEffect(() => {
     argsRef.current = args
@@ -209,7 +218,13 @@ export function useMobileWebShellBridge(args: MobileWebShellBridgeArgs): MobileW
           recordShellLifecycleLine(latest.hostId, line)
         }
       }),
-      ...latestBridgeCallbacks(argsRef)
+      ...latestBridgeCallbacks(argsRef),
+      onChatDismissZone: ios
+        ? (z) =>
+            setDismiss((c) =>
+              c?.[0] === sessionId && sameChatDismissZone(c[1], z) ? c : [sessionId, z]
+            )
+        : undefined
     })
     hostRef.current = { sessionId, host }
     // Reset host-owned drop totals on rebuild so a new lower count cannot look like frames being recovered.
@@ -222,6 +237,15 @@ export function useMobileWebShellBridge(args: MobileWebShellBridgeArgs): MobileW
       host.dispose()
     }
   }, [buildId, client, framesWithoutHost, sessionId, snapshot])
+
+  useLayoutEffect(() => {
+    return () => {
+      if (sessionId !== null && interactiveDragRef.current) {
+        interactiveDragRef.current = false
+        setInteractiveKeyboardDragActive(false)
+      }
+    }
+  }, [sessionId])
 
   useEffect(() => {
     const mounted = hostRef.current
@@ -321,6 +345,15 @@ export function useMobileWebShellBridge(args: MobileWebShellBridgeArgs): MobileW
     sendBack: useCallback(() => {
       const mounted = hostRef.current
       return mounted !== null && mounted.sessionId === sessionId && mounted.host.sendBack()
-    }, [sessionId])
+    }, [sessionId]),
+    chatDismissProps: ios
+      ? {
+          chatDismissZone: dismiss?.[0] === sessionId ? dismiss[1] : null,
+          onInteractiveKeyboardDragChange: (e) => {
+            interactiveDragRef.current = e.nativeEvent.active
+            setInteractiveKeyboardDragActive(e.nativeEvent.active)
+          }
+        }
+      : undefined
   }
 }
