@@ -9,7 +9,7 @@ import {
   parseJsonWithoutByteOrderMark,
   splitByteOrderMark
 } from '../../../shared/text/byte-order-mark'
-import { writeFileAtomically } from '../../filesystem/atomic-file-publication'
+import { writeFileAtomicallyIfUnchanged } from '../../filesystem/atomic-file-publication'
 import { grantCodexProjectTrustOffMain } from '../../codex/trust/project-trust/codex-project-trust-worker-client'
 import { runExclusivelyForCodexTrustConfig } from '../../codex/trust/toml/codex-trust-config-mutation-queue'
 import { canonicalizeAgentTrustPath as canonicalize } from './agent-trust-path-canonicalization'
@@ -18,6 +18,8 @@ import type { TuiAgentConfig } from '../../../shared/agent-launch/catalog/tui-ag
 import { cursorWorkspaceSlug } from '../../../shared/agent-launch/cursor-workspace-slug'
 
 export type AgentTrustPreset = NonNullable<TuiAgentConfig['preflightTrust']>
+
+const TRUST_WRITE_ATTEMPTS = 3
 
 // Prewrite workspace trust so first-launch menus cannot consume a drafted URL as input.
 // Trust artifacts preserve the agent’s approval and sandbox policy.
@@ -39,7 +41,7 @@ export function markCursorWorkspaceTrusted(workspacePath: string, home: string):
     null,
     2
   )
-  writeFileAtomically(trustFile, `${payload}\n`)
+  writeFileAtomicallyIfUnchanged(trustFile, null, `${payload}\n`)
 }
 
 export function markCopilotFolderTrusted(
@@ -51,53 +53,56 @@ export function markCopilotFolderTrusted(
   const copilotHome = readEnvironmentVariable(env ?? {}, 'COPILOT_HOME')?.trim()
   const configDir = copilotHome && isAbsolute(copilotHome) ? copilotHome : join(home, '.copilot')
   const configPath = join(configDir, 'config.json')
-  let originalText: string | null = null
-  let config: Record<string, unknown> = {}
-  try {
-    const raw = readFileSync(configPath, 'utf-8')
-    const { text } = splitByteOrderMark(raw)
-    const errors: ParseError[] = []
-    const parsed: unknown = parseJsonc(text, errors, { allowTrailingComma: true })
-    if (errors.length > 0 || !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      console.warn(`[agent-trust] skipping unparseable Copilot config at ${configPath}`)
+  for (let attempt = 0; attempt < TRUST_WRITE_ATTEMPTS; attempt++) {
+    let originalText: string | null = null
+    let config: Record<string, unknown> = {}
+    try {
+      const raw = readFileSync(configPath, 'utf-8')
+      const { text } = splitByteOrderMark(raw)
+      const errors: ParseError[] = []
+      const parsed: unknown = parseJsonc(text, errors, { allowTrailingComma: true })
+      if (errors.length > 0 || !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        console.warn(`[agent-trust] skipping unparseable Copilot config at ${configPath}`)
+        return
+      }
+      originalText = raw
+      config = Object.fromEntries(Object.entries(parsed))
+    } catch (error) {
+      if (!isDefinitiveAbsence(error)) {
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
+        console.warn(
+          `[agent-trust] skipping unreadable Copilot config at ${configPath}${code ? ` (${code})` : ''}`
+        )
+        return
+      }
+    }
+    const existing = Array.isArray(config.trustedFolders) ? config.trustedFolders : []
+    const normalizedExisting = existing.map((entry) =>
+      typeof entry === 'string' ? canonicalize(entry) : null
+    )
+    if (normalizedExisting.includes(absPath)) {
       return
     }
-    originalText = raw
-    config = Object.fromEntries(Object.entries(parsed))
-  } catch (error) {
-    if (!isDefinitiveAbsence(error)) {
-      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
-      console.warn(
-        `[agent-trust] skipping unreadable Copilot config at ${configPath}${code ? ` (${code})` : ''}`
-      )
-      return
+    const next = [...existing.filter((e) => typeof e === 'string'), absPath]
+    let serialized: string
+    if (originalText === null) {
+      serialized = `${JSON.stringify({ trustedFolders: next }, null, 2)}\n`
+    } else {
+      const canAppendInPlace =
+        Array.isArray(config.trustedFolders) &&
+        config.trustedFolders.every((entry) => typeof entry === 'string')
+      const edited = canAppendInPlace
+        ? editJsoncPath(originalText, ['trustedFolders', -1], absPath, { isArrayInsertion: true })
+        : editJsoncPath(originalText, ['trustedFolders'], next)
+      serialized = edited.endsWith('\n') ? edited : `${edited}\n`
     }
-  }
-  const existing = Array.isArray(config.trustedFolders) ? (config.trustedFolders as unknown[]) : []
-  const normalizedExisting = existing.map((entry) =>
-    typeof entry === 'string' ? canonicalize(entry) : null
-  )
-  if (normalizedExisting.includes(absPath)) {
-    return
-  }
-  const next = [...existing.filter((e) => typeof e === 'string'), absPath]
-  let serialized: string
-  if (originalText === null) {
-    serialized = `${JSON.stringify({ trustedFolders: next }, null, 2)}\n`
-  } else {
-    const canAppendInPlace =
-      Array.isArray(config.trustedFolders) &&
-      config.trustedFolders.every((entry) => typeof entry === 'string')
-    const edited = canAppendInPlace
-      ? editJsoncPath(originalText, ['trustedFolders', -1], absPath, { isArrayInsertion: true })
-      : editJsoncPath(originalText, ['trustedFolders'], next)
-    serialized = edited.endsWith('\n') ? edited : `${edited}\n`
-  }
-  if (!existsSync(configDir)) {
     mkdirSync(configDir, { recursive: true })
+    // Copilot tokens require owner-only permissions, including on shared SSH hosts.
+    if (writeFileAtomicallyIfUnchanged(configPath, originalText, serialized, { mode: 0o600 })) {
+      return
+    }
   }
-  // Copilot tokens require owner-only permissions, including on shared SSH hosts.
-  writeFileAtomically(configPath, serialized, { mode: 0o600 })
+  console.warn(`[agent-trust] ${configPath} kept changing while Orca updated trustedFolders`)
 }
 
 /**
@@ -112,31 +117,37 @@ export function markAntigravityWorkspaceTrusted(
   const absPath = guestPath ?? canonicalize(workspacePath)
   const configDir = join(home, '.gemini', 'antigravity-cli')
   const configPath = join(configDir, 'settings.json')
-  let config: Record<string, unknown> = {}
-  try {
-    if (existsSync(configPath)) {
-      const parsed = parseJsonWithoutByteOrderMark(readFileSync(configPath, 'utf-8'))
-      if (parsed && typeof parsed === 'object') {
-        config = parsed as Record<string, unknown>
+  for (let attempt = 0; attempt < TRUST_WRITE_ATTEMPTS; attempt++) {
+    let raw: string | null = null
+    let config: Record<string, unknown> = {}
+    try {
+      raw = readFileSync(configPath, 'utf-8')
+      const parsed = parseJsonWithoutByteOrderMark(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return
+      }
+      config = Object.fromEntries(Object.entries(parsed))
+    } catch (error) {
+      // Preserve corrupt or unreadable user settings; the agent can repair them after manual trust approval.
+      if (!isDefinitiveAbsence(error)) {
+        return
       }
     }
-  } catch {
-    // Preserve corrupt user settings; the agent can repair them after manual trust approval.
-    return
-  }
-  const existing = Array.isArray(config.trustedWorkspaces) ? config.trustedWorkspaces : []
-  const normalizedExisting = existing.map((entry) =>
-    typeof entry === 'string' ? canonicalize(entry) : null
-  )
-  if (normalizedExisting.includes(absPath)) {
-    return
-  }
-  config.trustedWorkspaces = [...existing.filter((e) => typeof e === 'string'), absPath]
-  if (!existsSync(configDir)) {
+    const existing = Array.isArray(config.trustedWorkspaces) ? config.trustedWorkspaces : []
+    const normalizedExisting = existing.map((entry) =>
+      typeof entry === 'string' ? canonicalize(entry) : null
+    )
+    if (normalizedExisting.includes(absPath)) {
+      return
+    }
+    config.trustedWorkspaces = [...existing.filter((e) => typeof e === 'string'), absPath]
     mkdirSync(configDir, { recursive: true, mode: 0o700 })
+    if (writeFileAtomicallyIfUnchanged(configPath, raw, `${JSON.stringify(config, null, 2)}\n`)) {
+      recordOrcaCreatedAntigravityTrust(configPath, workspacePath, absPath)
+      return
+    }
   }
-  writeFileAtomically(configPath, `${JSON.stringify(config, null, 2)}\n`)
-  recordOrcaCreatedAntigravityTrust(configPath, workspacePath, absPath)
+  console.warn(`[agent-trust] ${configPath} kept changing while Orca updated trustedWorkspaces`)
 }
 
 /** Kimi Code 2.3.1 keeps one exact-folder record per cwd (workspaceTrust/trustRecord.ts). */
@@ -148,7 +159,9 @@ export function markKimiWorkspaceTrusted(workspacePath: string, kimiHome: string
     return
   }
   mkdirSync(dirname(trustFile), { recursive: true, mode: 0o700 })
-  writeFileAtomically(trustFile, JSON.stringify({ root, trustedAt: Date.now() }), { mode: 0o600 })
+  writeFileAtomicallyIfUnchanged(trustFile, null, JSON.stringify({ root, trustedAt: Date.now() }), {
+    mode: 0o600
+  })
 }
 
 /** Mirrors Kimi's trustKey: canonicalWorkspaceRoot then encodeWorkDirKey (workdir-slug.ts). */

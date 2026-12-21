@@ -43,17 +43,24 @@ export function markQwenWorkspaceTrusted(
   }
   const configDir = qwenTrustConfigDir(env, home)
   const settingsPath = join(configDir, 'settings.json')
-  const settings = readJsoncObject(settingsPath)
-  const updated = settings && withTrustDirectory(settings.config, canonicalPath)
-  if (!settings || !updated || updated === settings.config) {
-    return
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const settings = readJsoncObject(settingsPath)
+    const updated = settings && withTrustDirectory(settings.config, canonicalPath)
+    if (!settings || !updated || updated === settings.config) {
+      return
+    }
+    // Edit the original text so user comments and formatting survive.
+    const text = settings.text ?? ''
+    if (
+      writeHooksJson(settingsPath, settings.config, {
+        serialized: editJsoncPath(text, ['permissions', 'trustDirectories', -1], canonicalPath, {
+          isArrayInsertion: true
+        }),
+        defaultMode: 0o600,
+        computedFrom: settings.text
+      })
+    ) {
+      return
+    }
   }
-  // Edit the original text so user comments and formatting survive.
-  const text = settings.text ?? ''
-  writeHooksJson(settingsPath, settings.config, {
-    serialized: editJsoncPath(text, ['permissions', 'trustDirectories', -1], canonicalPath, {
-      isArrayInsertion: true
-    }),
-    defaultMode: 0o600
-  })
 }

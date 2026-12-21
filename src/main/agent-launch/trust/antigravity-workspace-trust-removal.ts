@@ -1,8 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { isDefinitiveAbsence } from '../../../shared/errors/definitive-filesystem-absence'
 import { parseJsonWithoutByteOrderMark } from '../../../shared/text/byte-order-mark'
-import { writeFileAtomically } from '../../filesystem/atomic-file-publication'
+import { writeFileAtomicallyIfUnchanged } from '../../filesystem/atomic-file-publication'
 import { createAgentTrustOwnershipLedger } from './agent-trust-ownership-ledger'
+
+const TRUST_REMOVE_ATTEMPTS = 3
 
 /**
  * Worker-only: removes the `trustedWorkspaces` entries Orca appended for `workspacePath`, keeping
@@ -30,15 +33,30 @@ export function removeOrcaCreatedAntigravityTrust(ledgerPath: string, workspaceP
 }
 
 function removeEntry(settingsPath: string, entry: string): void {
-  const parsed = parseJsonWithoutByteOrderMark(readFileSync(settingsPath, 'utf-8'))
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return
-  }
-  const config: Record<string, unknown> = { ...parsed }
-  const trusted = Array.isArray(config.trustedWorkspaces) ? config.trustedWorkspaces : []
-  const remaining = trusted.filter((existing) => existing !== entry)
-  if (remaining.length !== trusted.length) {
+  for (let attempt = 0; attempt < TRUST_REMOVE_ATTEMPTS; attempt++) {
+    let raw: string
+    try {
+      raw = readFileSync(settingsPath, 'utf-8')
+    } catch (error) {
+      if (isDefinitiveAbsence(error)) {
+        return
+      }
+      throw error
+    }
+    const parsed = parseJsonWithoutByteOrderMark(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return
+    }
+    const config: Record<string, unknown> = { ...parsed }
+    const trusted = Array.isArray(config.trustedWorkspaces) ? config.trustedWorkspaces : []
+    const remaining = trusted.filter((existing) => existing !== entry)
+    if (remaining.length === trusted.length) {
+      return
+    }
     config.trustedWorkspaces = remaining
-    writeFileAtomically(settingsPath, `${JSON.stringify(config, null, 2)}\n`)
+    if (writeFileAtomicallyIfUnchanged(settingsPath, raw, `${JSON.stringify(config, null, 2)}\n`)) {
+      return
+    }
   }
+  throw new Error(`${settingsPath} kept changing while Orca removed its workspace trust`)
 }
