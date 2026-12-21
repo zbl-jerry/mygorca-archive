@@ -36,6 +36,7 @@ const NON_RETRYABLE_CLAUDE_FAILURES: ReadonlySet<string> = new Set([
   'keychain-unavailable',
   'cli-unavailable',
   'usage-unavailable',
+  'missing-scope',
   'missing-credentials'
 ])
 
@@ -89,7 +90,10 @@ export function needsUsageRefresh(p: ProviderRateLimits, now: number): boolean {
     isCodexUsageSignInRequired(p) ||
     isCodexUsageWaitingForCodex(p) ||
     p.status === 'idle' ||
-    p.status === 'unavailable'
+    p.status === 'unavailable' ||
+    (p.provider === 'claude' &&
+      (p.status === 'error' || (p.status === 'fetching' && Boolean(p.error))) &&
+      p.usageMetadata?.failureKind === 'missing-scope')
   ) {
     return false
   }
