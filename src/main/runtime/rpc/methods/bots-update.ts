@@ -1,6 +1,13 @@
 // `bots.update`: the owner-only fields refused to anyone else, then the update and what follows it.
 import type { BotHostUpdates, BotUpdateParams } from '../../../../shared/rpc-contract/bots-params'
-import { ownerOnly } from './bots-caller-gates'
+import { matchesAgentsMdBinding } from '../../../../shared/bots/bot-project-agents-md'
+import { projectCheckoutIdentity } from '../../../bots/bot-project-agents-md'
+import { currentAgentsMdBinding } from '../../../bots/bot-project-session-context'
+import {
+  commitAgentSessionPublicationFence,
+  holdAgentSessionPublicationFence
+} from '../../agent-session/agent-session-publication-fence'
+import { isBotOwnerDesktop, ownerOnly } from './bots-caller-gates'
 import { prepareBotAgentSetupUpdate } from '../../../bots/bot-agent-setup-validation'
 import { botShareScopedView } from '../../../bots/team-share/bot-share-scoped-view'
 import { dropUnreadBotRequests } from './orchestration/messaging/bot-request-outcome'
@@ -45,6 +52,7 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
     u.removeMembers !== undefined ||
     u.permissionMode !== undefined ||
     u.projectId !== undefined ||
+    u.loadProjectAgentsMd !== undefined ||
     u.projectSecretGrants !== undefined
   ) {
     const refusal = 'Only your owner changes your Who can ask or permissions, in Orca.'
@@ -69,6 +77,16 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
       'Only the owner can change connector bindings through bots.update.'
     )
   }
+  if (u.loadProjectAgentsMd) {
+    if (!isBotOwnerDesktop(context)) {
+      throw new InvalidArgumentError('Enable AGENTS.md on the computer hosting this bot.')
+    }
+    // Settings sends a standalone grant. Reject combined edits before preparing or writing the Home.
+    if (Object.keys(u).some((key) => key !== 'loadProjectAgentsMd')) {
+      throw new InvalidArgumentError('Enable AGENTS.md separately from other bot changes.')
+    }
+    return { bot: await enableProjectAgentsMd(context, params.botId, u.loadProjectAgentsMd) }
+  }
   const hasSetupMutation =
     u.setupEdit !== undefined || u.agent !== undefined || u.launch !== undefined
   const preparedSetup = hasSetupMutation
@@ -80,7 +98,7 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
   )
   let projectChanged = false
   const prior: { setup: Pick<Bot, 'agent' | 'launch'> | null } = { setup: null }
-  const bot = await context.runtime.bots.update(params.botId, (current) => {
+  const edit = (current: Bot) => {
     prior.setup = { agent: current.agent, ...(current.launch ? { launch: current.launch } : {}) }
     const setupFields = preparedSetup ? preparedSetup.resolve(current) : undefined
     if (preparedSetup && setupFields === null && !hasNonSetupFields) {
@@ -94,7 +112,8 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
     projectChanged =
       nextUpdates.projectId !== undefined && current.projectId !== normalized.projectId
     return normalized
-  })
+  }
+  const bot = await context.runtime.bots.update(params.botId, edit)
   const launchChanged =
     prior.setup !== null &&
     (prior.setup.agent !== bot.agent ||
@@ -157,4 +176,47 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
   }
   // A teammate's copy, as their list has it: never the share list, and their own Home.
   return { bot: botShareScopedView(context)?.['bots.list']([bot])[0] ?? bot }
+}
+
+async function enableProjectAgentsMd(
+  { runtime }: RpcContext,
+  botId: string,
+  grant: Exclude<Bot['loadProjectAgentsMd'], false | undefined>
+): Promise<Bot> {
+  const store = runtime.requireStore()
+  const changed = () =>
+    new InvalidArgumentError(
+      'The bound repository changed or is unavailable. Refresh the project before enabling AGENTS.md.'
+    )
+  const validate = () => {
+    const bot = runtime.bots.list().find((entry) => entry.id === botId)
+    if (
+      !bot ||
+      runtime.requireStore() !== store ||
+      !matchesAgentsMdBinding(grant, currentAgentsMdBinding(bot, store))
+    ) {
+      throw changed()
+    }
+  }
+  validate()
+  // Saving another bot can rebuild shared records. Only a write to this bot (including
+  // another switch-off while already off) or a failed eligibility check cancels the grant.
+  const held = holdAgentSessionPublicationFence([JSON.stringify(['bot', botId])])
+  try {
+    const checkoutId = await projectCheckoutIdentity(grant.path)
+    if (!checkoutId) {
+      throw new InvalidArgumentError('Orca cannot safely open this local checkout for AGENTS.md.')
+    }
+    const approved = { ...grant, checkoutId }
+    return await runtime.bots.update(botId, { loadProjectAgentsMd: approved }, () => {
+      validate()
+      try {
+        commitAgentSessionPublicationFence(held.fence)
+      } catch {
+        throw changed()
+      }
+    })
+  } finally {
+    held.release()
+  }
 }

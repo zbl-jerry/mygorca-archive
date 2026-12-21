@@ -19,6 +19,8 @@ import {
 import { resolveAgentSessionLaunchDirectory } from './agent-session-launch-directory'
 import { admittedRecord } from './structured-agent-launch-record-admission'
 import type { AgentSessionRecordStore } from '../records/agent-session-record-store'
+import { createLaunchProject, type PinSessionProject } from '../../../bots/bot-launch-project'
+import type { StructuredAgentSessionRuntimeDeps } from '../installation/structured-agent-session-runtime-contract'
 import type { StructuredAgentAdapterContext } from '../installation/structured-agent-runtime-registration-types'
 import {
   sealStructuredLaunchChildAsync,
@@ -38,21 +40,14 @@ export type StructuredAgentLaunchSources = {
   /** The base environment with the user's overlay for `agent` laid over it. */
   resolveAgentEnvironment: (agent: string) => Promise<Record<string, string>>
   resolveAgentLaunchEnv?: (agent: string) => Record<string, string>
-  resolveSessionEnv?: (record: AgentSessionRecord) => Promise<Record<string, string>>
+  resolveSessionEnv?: StructuredAgentSessionRuntimeDeps['resolveSessionEnv']
   /** Selected managed Codex account home for non-Codex chat spawns; null leaves CODEX_HOME untouched. */
   prepareSelectedCodexHomeForChat?: () => Promise<string | null>
   logger?: Pick<StructuredAgentSessionLogger, 'warn'>
   resolveCommandSettings?: () => StructuredAgentCommandSettings
   prepareVisuals?: PrepareNativeChatVisuals
   /** Standing instructions the agent's own system prompt carries for this session; null adds none. */
-  resolveInstructions?: (
-    record: AgentSessionRecord,
-    launchDirectory: string,
-    /** How to use the linked projects' skills, as `linkedSkillsSection` writes it; null for none. */
-    linkedSkills: string | null,
-    /** See `StructuredAgentDefinition.instructionsEachStart`. */
-    eachStart: boolean
-  ) => Promise<string | null>
+  resolveInstructions?: StructuredAgentSessionRuntimeDeps['resolveSessionInstructions']
   /** Rereads the base environment after a lookup that started at `askedAt` found no program in
    *  it; absent never retries. */
   refreshAfterMissingProgram?: (askedAt: number) => Promise<void>
@@ -61,13 +56,7 @@ export type StructuredAgentLaunchSources = {
   /** Work every launch of this session waits for, read-only ones too; a rejection stops the launch. */
   prepareLaunch?: (record: AgentSessionRecord, launchDirectory: string) => Promise<void>
   /** The MCP servers Orca adds to the session: a bot's own, and the host's list; absent adds none. */
-  resolveToolServers?: (
-    record: AgentSessionRecord,
-    launchDirectory: string,
-    /** The launch's agent runs under the terminal daemon, so its tools may reach a daemon front. */
-    relays: boolean,
-    spawnToken?: string
-  ) => Promise<SessionMcpTools>
+  resolveToolServers?: StructuredAgentSessionRuntimeDeps['resolveSessionToolServers']
   /** A bot's linked-skills folder and the projects in it, scanned for this launch; absent: none. */
   resolveLinkedSkills?: (record: AgentSessionRecord) => Promise<LinkedSkills>
   /** A bot's own skill folders (skills/<name> in its home), for an agent to load directly; absent: none. */
@@ -171,7 +160,8 @@ async function composedPart<L>(
   part: StructuredAgentLaunchPartResolver<L>,
   input: Pick<StructuredLaunchRequest, 'identity' | 'permissionMode' | 'start'> & {
     spawnToken?: string
-  }
+  },
+  pinProject?: PinSessionProject
 ): Promise<
   StructuredAgentLaunchPart<L> & { cwd: string; explicitLaunchEnv: Record<string, string> }
 > {
@@ -204,26 +194,30 @@ async function composedPart<L>(
       readOnly ? null : ((await sources.prepareVisuals?.(record.sessionId)) ?? null)
     ),
     // A launch asks once; the section is the first call's.
-    instructions: (() => {
-      let read: Promise<string | null> | null = null
-      return (linkedSkills: string | null = null) =>
-        (read ??= (async () =>
-          sources.resolveInstructions
-            ? sources.resolveInstructions(
-                record,
-                await launchDirectory(),
-                linkedSkills,
-                definition.instructionsEachStart
-              )
-            : linkedSkills)())
-    })(),
+    instructions: once(async (linkedSkills: string | null = null) =>
+      sources.resolveInstructions
+        ? sources.resolveInstructions(
+            record,
+            await launchDirectory(),
+            linkedSkills,
+            definition.instructionsEachStart,
+            pinProject
+          )
+        : linkedSkills
+    ),
     // A read-only session gets none: Look around keeps every tool off.
     toolServers: once(async (relays: boolean = false) => {
       const cwd = await launchDirectory()
       const tools =
         readOnly || !sources.resolveToolServers
           ? SessionMcpTools.none
-          : await sources.resolveToolServers(record, cwd, relays && mayFront, spawnToken)
+          : await sources.resolveToolServers(
+              record,
+              cwd,
+              relays && mayFront,
+              spawnToken,
+              pinProject
+            )
       // An agent given a daemon start's tool front may only run under that start.
       pin(tools.front)
       return tools
@@ -272,10 +266,11 @@ export function composeStructuredLaunch<L>(
 ): StructuredAgentLaunchResolver<L> {
   return async (input) => {
     const { identity, spawnToken } = input
-    const resolved = await composedPart(definition, sources, part, input)
+    const project = createLaunchProject()
+    const resolved = await composedPart(definition, sources, part, input, project.pin)
     try {
       const record = admittedRecord(definition, sources.store, identity.sessionId)
-      const sessionEnv = sources.resolveSessionEnv ? await sources.resolveSessionEnv(record) : null
+      const sessionEnv = project.env ?? (await sources.resolveSessionEnv?.(record, project.pin))
       const child = await sealStructuredLaunchChildAsync({
         agent: definition.agent,
         sessionId: identity.sessionId,
@@ -283,7 +278,7 @@ export function composeStructuredLaunch<L>(
         env: resolved.env,
         inheritedEnvToDelete: resolved.inheritedEnvToDelete,
         explicitLaunchEnv: resolved.explicitLaunchEnv,
-        sessionEnv,
+        sessionEnv: sessionEnv ?? null,
         cliRuntimeCommand: resolved.cliRuntimeCommand,
         prepareSelectedCodexHomeForChat: sources.prepareSelectedCodexHomeForChat,
         logger: sources.logger
