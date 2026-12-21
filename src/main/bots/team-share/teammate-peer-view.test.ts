@@ -284,6 +284,19 @@ it('opens a new chat per person and list: a viewer’s id never lands in the vie
   expect(own).not.toBe(inMates)
 })
 
+it('alwaysNew starts get their own chats instead of reopening the empty one', async () => {
+  const r = await rig()
+  stubUserData()
+  const Started = z.object({ sessionId: z.string() })
+  const start = async (params: Record<string, unknown>) =>
+    Started.parse(
+      await r.call('other-desk', 'bots.session.start', { botId: TEAMMATE.botId, ...params })
+    ).sessionId
+  const first = await start({ alwaysNew: true })
+  const second = await start({ alwaysNew: true })
+  expect(second).not.toBe(first)
+})
+
 it('opens a new chat in the owner’s workspace apart from the same id in the teammate’s own', async () => {
   const r = await rig()
   stubUserData()
