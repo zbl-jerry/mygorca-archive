@@ -152,6 +152,8 @@ const HostOwnedSettingsSchema = z.object({
   nativeChatAutoName: z.boolean(),
   antigravityChatNaming: z.boolean(),
   nativeChatAutoContinueAfterUsageLimit: z.boolean(),
+  // Unknown agent ids survive so a newer host's agents are not lost; readers normalize the list.
+  sharedFallbackAgents: z.array(z.string()),
   nativeChatIdleStopMinutes: z.number().min(0),
   nativeChatIdleCompaction: z.boolean(),
   nativeChatBackgroundCompaction: z.boolean(),
@@ -200,6 +202,7 @@ const HOST_OWNED_SETTING_FALLBACKS: HostOwnedSettings = {
   nativeChatAutoName: true,
   antigravityChatNaming: false,
   nativeChatAutoContinueAfterUsageLimit: true,
+  sharedFallbackAgents: [],
   nativeChatIdleStopMinutes: DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES,
   nativeChatIdleCompaction: true,
   nativeChatBackgroundCompaction: false,

@@ -5,6 +5,7 @@ import {
   hasTypedAgentPermission,
   resolveAgentPermission
 } from '../../shared/agent-launch/permissions/tui-agent-permission-choice'
+import type { SharedFallbackAgentsSettings } from '../../shared/settings/shared-fallback-agents'
 import { isBotAgent, type Bot } from '../../shared/bot-types'
 import { botHomeOfSession } from '../../shared/bots/bot-home-of'
 import { botLaunchFromChoices, BotLaunchSchema } from '../../shared/bots/bot-launch'
@@ -151,7 +152,9 @@ export function createBotProviderSwitchWiring(
   deps: BotProviderSwitchSyncOptions & {
     botOfRecord: (record: AgentSessionRecord) => Bot | null
     bots: Pick<BotController, 'setHome' | 'update'>
-    getSettings: () => Parameters<typeof botEffectiveLaunchOptions>[0] & NewChatPermissionSettings
+    getSettings: () => Parameters<typeof botEffectiveLaunchOptions>[0] &
+      NewChatPermissionSettings &
+      SharedFallbackAgentsSettings
     onSessionObserved?: (record: AgentSessionRecord) => void
     lookAround?: BotAgentFallbackDeps['lookAround']
   }

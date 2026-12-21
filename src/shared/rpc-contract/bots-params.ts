@@ -13,7 +13,7 @@ import {
 import { botMembersFullError, planBotMemberAdds } from '../bots/bot-member-capacity'
 import { BotTakeOverSchema } from '../bots/bot-take-over'
 import { botLookAround, patchLookAround } from '../bots/bot-look-around'
-import { normalizeBotFallbackAgents } from '../bots/bot-fallback-agents'
+import { botFallbackFields } from '../bots/bot-fallback-agents'
 import { withBotOfferAnswer } from '../bots/bot-offer-answers'
 import { type BotCancelledWait, withBotCancelledWait } from '../bots/bot-cancelled-waits'
 import { withUnrecordedBotHomeAgents } from '../bots/bot-home-of'
@@ -232,12 +232,15 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
     ...rest
   } = updates
   const next: Bot = { ...bot, ...rest }
-  const fallbackAgents = normalizeBotFallbackAgents(next.agent, next.fallbackAgents)
-  if (fallbackAgents.length > 0) {
-    next.fallbackAgents = fallbackAgents
-  } else {
-    delete next.fallbackAgents
-  }
+  // An update with a list but no mode comes from a client before modes: a list is own, empty is off.
+  const listMode = updates.fallbackAgents?.length ? 'own' : 'off'
+  const fallback = botFallbackFields(
+    updates.fallbackMode ?? (updates.fallbackAgents ? listMode : next.fallbackMode),
+    next.fallbackAgents
+  )
+  delete next.fallbackMode
+  delete next.fallbackAgents
+  Object.assign(next, fallback)
   if (projectId === null) {
     delete next.projectId
   } else if (projectId !== undefined) {
