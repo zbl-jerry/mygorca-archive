@@ -107,6 +107,7 @@ export class PairedServerRowsProducer implements ServerWorktreeRows {
       }
       this.attachment = null
       this.hosts = null
+      this.lastListing = null
       this.detachHosts = null
       this.sourceGeneration++
       clearInterval(fallback)
@@ -145,10 +146,7 @@ export class PairedServerRowsProducer implements ServerWorktreeRows {
 
   /** Keeps fresh host facts and their complete synchronous consumption in one continuation. */
   async withPreparedSnapshot<T>(consume: (snapshot: PairedServerRowsSnapshot) => T): Promise<T> {
-    return this.withPreparedListing((listing) => {
-      this.lastListing = listing
-      return consume(this.snapshotFromListing(listing))
-    })
+    return this.withPreparedListing((listing) => consume(this.snapshotFromListing(listing)))
   }
 
   private async refreshInvalidatedListing(): Promise<void> {
@@ -179,6 +177,7 @@ export class PairedServerRowsProducer implements ServerWorktreeRows {
       ) {
         continue
       }
+      this.lastListing = observation.value
       this.syncListing(hosts, observation.value)
       return consume(observation.value)
     }
