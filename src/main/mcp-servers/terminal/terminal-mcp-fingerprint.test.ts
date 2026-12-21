@@ -12,7 +12,13 @@ import { changeBotToolEntries } from '../../bots/bot-tools-file'
 import { mcpServerDetails, updateMcpServer } from '../mcp-host-list'
 import { currentTerminalMcpFingerprints, withTerminalMcpServers } from './terminal-mcp-launch'
 
-const relay = { grant: async () => ({ origin: 'http://127.0.0.1:4100', token: 'relay-token' }) }
+const relay = {
+  grant: async () => ({
+    origin: 'http://127.0.0.1:4100',
+    token: 'relay-token',
+    identity: 'identity-key'
+  })
+}
 let root = ''
 
 beforeEach(() => {
