@@ -22,6 +22,7 @@ import {
   runTaskFolderGit,
   type TaskFolderRollbackItem
 } from './task-folder-git'
+import { sanitizeTaskFolderMemberSegment } from '../../../../shared/project/task-folder/project-agent-cwd'
 import { linkNestedCompanion } from './link-nested-companion'
 
 export type ResolvedWorktreeMember = {
@@ -41,22 +42,12 @@ export type ProjectMultiMemberWorktreePlan = {
   companions: ResolvedWorktreeMember[]
 }
 
-function sanitizeSegment(name: string, fallback: string): string {
-  const cleaned = name
-    .trim()
-    .replaceAll(/[\\/]+/g, '-')
-    .replaceAll(/[^a-zA-Z0-9._-]+/g, '-')
-    .replace(/^\.+/, '')
-    .replace(/^-+|-+$/g, '')
-  return !cleaned || cleaned === '.git' ? fallback : cleaned
-}
-
 function assignUniqueSegments(
   members: Omit<ResolvedWorktreeMember, 'segment'>[]
 ): ResolvedWorktreeMember[] {
   const used = new Set<string>()
   return members.map((member, index) => {
-    const base = sanitizeSegment(member.displayName, `member-${index + 1}`)
+    const base = sanitizeTaskFolderMemberSegment(member.displayName, `member-${index + 1}`)
     let candidate = base
     let suffix = 2
     while (used.has(candidate.toLowerCase())) {

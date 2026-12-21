@@ -39,6 +39,7 @@ import { SearchableSetting } from '../../section-layout/SearchableSetting'
 import { SETTINGS_GROUP_SCROLL_ROW_LIMIT } from '../../section-layout/SettingsGroup'
 import { searchKeywords } from '../../search/settings-search-keywords'
 import { ProjectMemberCard } from './ProjectMemberCard'
+import { ProjectAgentCwdSetting } from './ProjectAgentCwdSetting'
 
 type ProjectMembersSectionProps = {
   repo: Repo
@@ -394,6 +395,14 @@ export function ProjectMembersSection({
         </div>
 
         {errorText ? <p className="text-xs text-destructive">{errorText}</p> : null}
+
+        <ProjectAgentCwdSetting
+          repoId={repo.id}
+          project={project}
+          members={members}
+          updateProject={updateProject}
+          forceVisible={forceVisible}
+        />
       </div>
     </SearchableSetting>
   )

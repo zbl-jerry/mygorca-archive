@@ -22,6 +22,7 @@ import {
 import { OrchestrationError } from '../../orchestration/orchestration-error'
 import { withAgentSessionAccountEnv } from '../../agent-session/environment/agent-session-account-env'
 import { resolveWslHostAgentResumeInputs } from '../../terminal/launch/wsl-host-agent-terminal-launch'
+import { resolveAgentLaunchCwdForWorktree } from '../../workspaces/task-folder/project-agent-cwd-lookup'
 import type { SleepingAgentLaunchConfig } from '../../../../shared/agent-session/lifecycle/agent-session-resume'
 import { isTerminalLeafId, makePaneKey } from '../../../../shared/workspace-layout/stable-pane-id'
 import { resolveSavedRestoreLaunchRecipe } from './saved-restore-launch-recipe'
@@ -171,6 +172,11 @@ export abstract class OrcaRuntimeWithGetAgentSessionExecutionNamespace extends O
     const isRemote = Boolean(workspace.connectionId)
     const restored =
       request.resumeOrigin === 'saved' ? this.savedRestoreRecipe(workspace.id, request) : undefined
+    const configuredAgentCwd = resolveAgentLaunchCwdForWorktree(this.store, {
+      worktreeId: workspace.id,
+      repoId: workspace.repo?.id,
+      connectionId: workspace.connectionId
+    })
     const startup = buildAgentResumeStartupPlan(
       resolveWslHostAgentResumeInputs({
         agent: request.agent,
@@ -191,7 +197,8 @@ export abstract class OrcaRuntimeWithGetAgentSessionExecutionNamespace extends O
           ? undefined
           : localAgentHostPlatform(platform, launchRuntime.pty.shellOverride),
         shell,
-        isRemote
+        isRemote,
+        ...(configuredAgentCwd ? { launchCwd: configuredAgentCwd } : {})
       })
     )
     if (!startup) {
@@ -204,6 +211,7 @@ export abstract class OrcaRuntimeWithGetAgentSessionExecutionNamespace extends O
       ...(_caller.holder ? { holder: _caller.holder } : {}),
       // Only the agent-session RPC reaches here: the caller's own act.
       wslUserAct: true,
+      ...(configuredAgentCwd ? { cwd: configuredAgentCwd } : {}),
       command: startup.launchCommand,
       env: withAgentSessionAccountEnv(startup.env, request.accountEnv),
       launchConfig: startup.launchConfig,
