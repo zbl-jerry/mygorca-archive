@@ -81,6 +81,8 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
     wire: typeof botStructuredSessionWiring
   ) {
     return {
+      isBotChatWorkspace: (workspaceId: string) =>
+        this.bots.enabled() && this.wiredBotLookup.byHome(workspaceId) !== null,
       owedItemAttachmentUploads: (stateDirectory: string, root: string) =>
         this.botItems.owedCommentAttachmentUploads(stateDirectory, root),
       ...wire({

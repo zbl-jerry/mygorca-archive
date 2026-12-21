@@ -3,6 +3,7 @@ import {
   isAgentSessionPreSpawnError,
   launchPreparationFailure
 } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
+import { withOrcaChatOriginator } from '../launch/codex-dispatch-launch'
 import { withLaunchModel } from '../launch/codex-structured-launch-resolution'
 import type { StructuredLaunchRequest } from '../../../runtime/agent-session/launch/structured-agent-launch-composition'
 import {
@@ -248,5 +249,5 @@ export async function prepareCodexConnectionLaunch(
     }
     throw launchPreparationFailure(error)
   })
-  return withLaunchModel(resolvedLaunch, acquireInput.options)
+  return withOrcaChatOriginator(withLaunchModel(resolvedLaunch, acquireInput.options))
 }
