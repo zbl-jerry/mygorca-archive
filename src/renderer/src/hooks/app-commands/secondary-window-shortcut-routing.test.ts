@@ -205,7 +205,8 @@ describe('secondary window shortcut routing', () => {
       route(event, reader.readKeyDown(event), {
         keybindings: { 'voice.dictation': ['DoubleTap+Mod'] },
         terminalShortcutPolicy: 'orca-first',
-        floatingWorkspaceShortcutsActive: false
+        floatingWorkspaceShortcutsActive: false,
+        pluginCommands: []
       })
     const defaults = getDefaultSettings('/fixture')
     const baseVoice = defaults.voice
