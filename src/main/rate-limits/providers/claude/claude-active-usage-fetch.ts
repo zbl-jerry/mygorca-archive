@@ -151,7 +151,8 @@ async function readActiveClaudeRateLimits(
       authPreparation && authPreparation.runtime !== 'wsl'
         ? {
             configDir: authPreparation.configDir,
-            networkProxySettings: options?.networkProxySettings
+            networkProxySettings: options?.networkProxySettings,
+            agentEnv: options?.claudeAgentEnv
           }
         : undefined
     const usage = await fetchClaudeOAuthUsage(credentials.token, options?.signal, proxyAccount)

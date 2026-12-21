@@ -1,4 +1,5 @@
 import type { OrcaRuntimeService } from '../../runtime/orca-runtime'
+import { setClaudeManagedRuntimeAgentEnvSource } from '../../claude/managed-runtime/claude-managed-runtime'
 import type { BackendServiceCleanup } from '../../backend/service-composition'
 import type { Store } from '../../persistence/loading-store/store'
 import type { OrcadRelay } from '../orcad-relay'
@@ -156,4 +157,5 @@ export function registerOrcadRuntimeShutdownSteps(
   // Stop recovery retries before final profile flush.
   registerCleanup(() => runtime.stopRestoredMailRedrive())
   registerCleanup(() => runtime.stopLegacyWorkerTerminalRecovery())
+  registerCleanup(() => setClaudeManagedRuntimeAgentEnvSource(null))
 }

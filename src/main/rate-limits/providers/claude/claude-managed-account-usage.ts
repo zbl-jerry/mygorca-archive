@@ -96,6 +96,7 @@ function readLogin(
     authPreparation,
     includeResetGrants: false,
     networkProxySettings: options.networkProxySettings,
+    claudeAgentEnv: options.claudeAgentEnv,
     rejectedTokensByHome: options.rejectedTokensByHome,
     ignoreRejectedTokenHold: options.ignoreRejectedTokenHold
   })

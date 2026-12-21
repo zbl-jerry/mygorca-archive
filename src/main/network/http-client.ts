@@ -14,6 +14,11 @@ export type MainHttpFetchInit = RequestInit & {
   beforeSend?: () => void
 }
 
+export type MainHttpProxyFetchOptions = {
+  /** Syntax of `proxy.httpProxyBypassRules`; `'no-proxy'` expands bare hosts to cover subdomains in Chromium. */
+  bypassRuleStyle?: 'chromium' | 'no-proxy'
+}
+
 export type MainHttpClient = {
   fetch(url: string, init?: MainHttpFetchInit): Promise<Response>
   /** True when `fetch()` applies app-configured `networkProxySettings` (desktop Chromium session). */
@@ -22,8 +27,11 @@ export type MainHttpClient = {
   fetchThroughProxy?(
     proxy: NetworkProxySettings,
     url: string,
-    init?: RequestInit
+    init?: RequestInit,
+    options?: MainHttpProxyFetchOptions
   ): Promise<Response>
+  /** Route one request directly, bypassing the app-wide/environment proxy policy. */
+  fetchDirect?(url: string, init?: RequestInit): Promise<Response>
   /** Desktop only: fetch using an isolated partition with Orca's proxy + proxy-login policy applied. */
   fetchFromPartition?(
     partition: string,
@@ -66,6 +74,7 @@ const nodeHttpClient: MainHttpClient = {
   },
   appliesConfiguredProxy: false,
   fetchThroughProxy: fetchThroughNodeProxy,
+  fetchDirect: (url, init) => fetchWithNodeEnvProxy(url, init, {}),
   proxySession: () => null
 }
 

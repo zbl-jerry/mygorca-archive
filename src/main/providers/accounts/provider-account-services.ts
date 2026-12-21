@@ -1,6 +1,7 @@
 // Keep Electron imports out: both desktop and orcad bundle these account services.
 import { setAntigravityAccountSwitchingEnabled } from '../../antigravity/native-account-host'
 import { getClaudeAgentViewService } from '../../claude/agent-view/agent-view-service'
+import { resolveTuiAgentLaunchEnv } from '../../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import type { Store } from '../../persistence/loading-store/store'
 import { RateLimitService } from '../../rate-limits/service/rate-limit-service'
 import { UsageReadingsStore } from '../../rate-limits/readings/usage-readings-store'
@@ -278,6 +279,8 @@ export function createProviderAccountServices(
   rateLimits.setClaudeOAuthUsageEnabledResolver(() => store.getSettings().claudeOAuthUsageEnabled)
   installStatusBarUsagePolicySync(store, rateLimits, options.statusBarVisibility)
   rateLimits.setNetworkProxySettingsResolver(() => store.getSettings())
+  const resolveClaudeAgentEnv = () => resolveTuiAgentLaunchEnv('claude', store.getSettings())
+  rateLimits.setClaudeAgentEnvResolver(resolveClaudeAgentEnv)
   rateLimits.setInactiveClaudeAccountsResolver(() => {
     const settings = store.getSettings()
     const selection = normalizeClaudeRuntimeSelection(settings)

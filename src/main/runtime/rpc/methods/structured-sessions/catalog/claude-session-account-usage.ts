@@ -27,6 +27,7 @@ import {
   claudeOAuthUsageDisabledResult,
   makeClaudeUsageResult
 } from '../../../../../rate-limits/providers/claude/claude-usage-result'
+import { resolveTuiAgentLaunchEnv } from '../../../../../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import { structuredAgentSettingsEnv } from '../../../../agent-session/environment/structured-agent-launch-env'
 import { createStructuredAgentEnvironmentResolvers } from '../../../../agent-session/environment/structured-agent-shell-environment'
 import type { SessionAccountUsageReader } from './structured-agent-session-account-usage'
@@ -130,6 +131,7 @@ export const readClaudeAccountUsage: SessionAccountUsageReader = async ({
     authPreparation,
     includeResetGrants: false,
     networkProxySettings: settings,
+    claudeAgentEnv: resolveTuiAgentLaunchEnv('claude', settings),
     signal
   })
   if (authPreparation.provenance === 'system' || custom) {

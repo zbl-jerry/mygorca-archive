@@ -10,6 +10,7 @@ export type ClaudeRateLimitFetchOptions = {
   allowPtyFallback?: boolean
   allowUsagePanelSupplement?: boolean
   networkProxySettings?: NetworkProxySettings
+  claudeAgentEnv?: Readonly<Record<string, string>>
   /** By login home; a token listed here is re-sent at most hourly. */
   rejectedTokensByHome?: Map<string, ClaudeRejectedToken>
   /** Bypass the rejected-token hold for this read without clearing holds on unread accounts. */
@@ -22,6 +23,7 @@ export type ClaudeRateLimitFetchOptions = {
 export type ClaudeManagedAccountUsageOptions = {
   allowUsagePanelSupplement?: boolean
   networkProxySettings?: NetworkProxySettings
+  claudeAgentEnv?: Readonly<Record<string, string>>
   /** One cycle's reads by login home, so accounts sharing a login are read once. */
   readsByHome?: Map<string, Promise<ProviderRateLimits>>
   rejectedTokensByHome?: Map<string, ClaudeRejectedToken>
