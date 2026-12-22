@@ -1,13 +1,14 @@
 import type { StructuredAgentSessionHostDeps as HostDeps } from '../host/structured-agent-session-host-types'
+import type {
+  HostUnresponsiveCut,
+  UnresponsiveCutTarget
+} from '../../agent-session-journal/journal-sql-unresponsive-cut'
 import type { AgentSessionRecordStore } from '../../../runtime/agent-session/records/agent-session-record-store'
 import type { sendStructuredAgentSessionTurn } from '../operations/structured-agent-session-host-mutations'
 import type { UsageLimitCutReads } from './structured-agent-session-usage-limit-cold-cuts'
 import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import type { StructuredAgentId } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
-import type {
-  HostUsageLimitCut,
-  MigratedUsageLimitCutRead
-} from './structured-agent-session-usage-limit-chain'
+import type { MigratedUsageLimitCutRead } from './structured-agent-session-usage-limit-chain'
 
 export type UsageLimitContinueDeps = UsageLimitCutReads & {
   /** Read-only cold lookup that never promotes legacy conversions; used by background cleanup. */
@@ -45,8 +46,12 @@ export type UsageLimitContinueDeps = UsageLimitCutReads & {
     params: Parameters<typeof sendStructuredAgentSessionTurn>[2]
   ) => ReturnType<typeof sendStructuredAgentSessionTurn>
   publish: (id: string) => void
-  /** The loaded chat's latest turn its agent could not run, crashed in, or lost to a busy provider. */
-  readUnresponsiveCut?: (id: string) => Promise<HostUsageLimitCut | null>
+  /** The loaded chat's latest turn its agent could not run, crashed in, or lost to a busy provider;
+   *  or the `target` send it never took, or the turn Orca stopped as hung. */
+  readUnresponsiveCut?: (
+    id: string,
+    target?: UnresponsiveCutTarget
+  ) => Promise<HostUnresponsiveCut | null>
   /** Whether the host can move the chat to `agent`; absent counts every agent as one it can. */
   canSwitchTo?: (record: AgentSessionRecord, agent: StructuredAgentId) => boolean
   /** Runs after the automatic continue `continueId` was accepted; never rejects. */
