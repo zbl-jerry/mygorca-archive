@@ -83,25 +83,14 @@ export function extractImportSpecifierAtColumn(
   if (family === 'ecmascript') {
     return extractEsImportSpecifierAtColumn(lineText, column, options.allowNonRelative === true)
   }
-  if (family === 'cpp') {
-    const match = CPP_INCLUDE_LINE.exec(lineText)
+  if (family === 'cpp' || family === 'python') {
+    const match = (family === 'cpp' ? CPP_INCLUDE_LINE : PYTHON_RELATIVE_FROM_LINE).exec(lineText)
     if (!match?.[1]) {
       return null
     }
     const specifier = match[1]
-    const startColumn = match.index + match[0].lastIndexOf(specifier) + 1
-    const endColumn = startColumn + specifier.length
-    return column >= startColumn && column <= endColumn
-      ? { specifier, startColumn, endColumn }
-      : null
-  }
-  if (family === 'python') {
-    const match = PYTHON_RELATIVE_FROM_LINE.exec(lineText)
-    if (!match?.[1]) {
-      return null
-    }
-    const specifier = match[1]
-    const startColumn = match.index + match[0].indexOf(specifier) + 1
+    const idx = family === 'cpp' ? match[0].lastIndexOf(specifier) : match[0].indexOf(specifier)
+    const startColumn = match.index + idx + 1
     const endColumn = startColumn + specifier.length
     return column >= startColumn && column <= endColumn
       ? { specifier, startColumn, endColumn }
@@ -214,11 +203,10 @@ export function findLocalSymbolImport(
           continue
         }
         const aliasMatch = /^(\w+)\s+as\s+(\w+)$/.exec(trimmed)
-        if (aliasMatch) {
-          if (aliasMatch[2] === symbolName) {
-            return { specifier, importedName: aliasMatch[1] }
-          }
-        } else if (trimmed === symbolName) {
+        if (aliasMatch && aliasMatch[2] === symbolName) {
+          return { specifier, importedName: aliasMatch[1] }
+        }
+        if (!aliasMatch && trimmed === symbolName) {
           return { specifier, importedName: symbolName }
         }
       }
@@ -247,11 +235,10 @@ function matchEsImportClause(
         continue
       }
       const aliasMatch = /^([$\w]+)\s+as\s+([$\w]+)$/.exec(item)
-      if (aliasMatch) {
-        if (aliasMatch[2] === symbolName) {
-          return { importedName: aliasMatch[1] }
-        }
-      } else if (item === symbolName) {
+      if (aliasMatch && aliasMatch[2] === symbolName) {
+        return { importedName: aliasMatch[1] }
+      }
+      if (!aliasMatch && item === symbolName) {
         return { importedName: symbolName }
       }
     }
@@ -262,6 +249,15 @@ function matchEsImportClause(
   return beforeBrace === symbolName ? { importedName: symbolName, isDefault: true } : null
 }
 
+export type ResolveImportTargetOptions = {
+  signal?: AbortSignal
+  cacheScopeKey?: string
+  packageMode?: PackageSubpathMode
+  passive?: boolean
+  probePathsExist?: (filePaths: string[]) => Promise<(boolean | null)[]>
+  onIncomplete?: () => void
+}
+
 /** Resolves a relative or tsconfig-aliased import specifier to an existing file in the worktree. */
 export async function resolveImportTargetPath(
   worktreePath: string,
@@ -270,11 +266,9 @@ export async function resolveImportTargetPath(
   family: LanguageFamilyId,
   pathsExist: (filePaths: string[]) => Promise<boolean[]>,
   readFile: (filePath: string) => Promise<{ content: string; isBinary?: boolean } | null>,
-  signal?: AbortSignal,
-  cacheScopeKey = 'local',
-  packageMode: PackageSubpathMode = 'import',
-  passive = false
+  options: ResolveImportTargetOptions = {}
 ): Promise<{ filePath: string; relativePath: string } | null> {
+  const { signal, cacheScopeKey = 'local', packageMode = 'import', passive = false } = options
   let relCandidates: string[] = []
   if (family === 'python' ? specifier.startsWith('.') : isRelativeSpecifier(specifier)) {
     relCandidates = buildRelativeImportCandidates(currentRelativePath, specifier, family)
@@ -291,19 +285,26 @@ export async function resolveImportTargetPath(
       if (signal?.aborted) {
         return null
       }
-      if (pkgConfig) {
-        const pkgMatch = resolvePackageSubpathCandidates(specifier, pkgConfig)
-        if (pkgMatch.matched) {
-          relCandidates = pkgMatch.candidates
-          if (relCandidates.length === 0) {
-            return null
-          }
+      const pkgMatch = pkgConfig ? resolvePackageSubpathCandidates(specifier, pkgConfig) : null
+      if (pkgMatch?.matched) {
+        relCandidates = pkgMatch.candidates
+        if (relCandidates.length === 0) {
+          return null
         }
       }
     }
     if (relCandidates.length === 0) {
-      const config = await loadWorktreeTsconfigPaths(worktreePath, readFile, cacheScopeKey)
-      relCandidates = buildTsconfigAliasCandidates(specifier, config)
+      const config = await loadWorktreeTsconfigPaths(worktreePath, readFile, cacheScopeKey, {
+        importerRelativePath: currentRelativePath,
+        pathsExist,
+        probePathsExist: options.probePathsExist,
+        signal,
+        passive
+      })
+      if (config.incomplete) {
+        options.onIncomplete?.()
+      }
+      relCandidates = buildTsconfigAliasCandidates(specifier, config, currentRelativePath)
     }
   }
   if (signal?.aborted || relCandidates.length === 0) {
