@@ -8053,8 +8053,6 @@
     "items": {
       "chat": {
         "opensInItems": "「アイテム」で開きます",
-        "moreItems": "+{{count}} 件",
-        "commentOn": "コメント先",
         "marked": "{{items}} を完了にしました",
         "canceled": "{{items}} をキャンセルしました",
         "added": "{{items}} を追加しました",
@@ -8073,7 +8071,6 @@
         "youMoved": "あなたが {{items}} を「{{status}}」に移動しました",
         "youChanged": "あなたが {{items}} を変更しました",
         "changes": "{{from}} → {{to}} · {{count}} 件の変更",
-        "chipLabel": "{{title}}、{{status}}",
         "addedAndMoved": "{{items}} を追加して「{{status}}」に移動しました",
         "addedAndAsked": "{{items}} を追加し、その項目についてあなたに質問しました",
         "addedAndDone": "{{items}} を追加して完了にしました",
@@ -8095,7 +8092,8 @@
         "forBotLead": "担当:",
         "forBot": "{{name}} 宛て",
         "itemUpdate": "項目の更新",
-        "itemUpdateForBot": "項目の更新、{{name}} 宛て"
+        "itemUpdateForBot": "項目の更新、{{name}} 宛て",
+        "moreItems": "+{{count}} 件"
       },
       "status": {
         "planned": "予定",

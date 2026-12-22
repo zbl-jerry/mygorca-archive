@@ -8424,8 +8424,6 @@
       },
       "chat": {
         "opensInItems": "Открывается в «Элементах»",
-        "moreItems": "ещё {{count}}",
-        "commentOn": "К",
         "marked": "Выполнено: {{items}}",
         "canceled": "Отменено: {{items}}",
         "added": "Добавлено: {{items}}",
@@ -8444,7 +8442,6 @@
         "youMoved": "Вы переместили {{items}} в «{{status}}»",
         "youChanged": "Вы изменили {{items}}",
         "changes": "{{from}} → {{to}} · изменений: {{count}}",
-        "chipLabel": "{{title}}, {{status}}",
         "addedAndMoved": "Добавлено и перемещено в «{{status}}»: {{items}}",
         "addedAndAsked": "Добавлено, и вас спросили про {{items}}",
         "addedAndDone": "Добавлено и отмечено выполненным: {{items}}",
@@ -8466,7 +8463,8 @@
         "forBotLead": "Для",
         "forBot": "Для {{name}}",
         "itemUpdate": "Обновление элемента",
-        "itemUpdateForBot": "Обновление элемента, для {{name}}"
+        "itemUpdateForBot": "Обновление элемента, для {{name}}",
+        "moreItems": "ещё {{count}}"
       },
       "status": {
         "planned": "Запланировано",
