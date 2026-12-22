@@ -135,6 +135,9 @@ export abstract class AgentSessionRecordForgets extends AgentSessionRecordTabs {
     )
   }
 
+  findDeletedChatProviderHistory = (sessionId: string): DeletedChat | undefined =>
+    this.deletedChats.providerHistoryForSession(sessionId)
+
   rekeyWorkspaceLocations = async (
     rekeys: readonly AgentSessionWorkspaceRekey[]
   ): Promise<string[]> => {
@@ -198,7 +201,7 @@ export abstract class AgentSessionRecordForgets extends AgentSessionRecordTabs {
     })
     if (forgotten) {
       this.deletedChats.add({
-        chatId: forget.chatId,
+        ...forget,
         sessionIds: [...forget.sessionIds],
         conversations: [...forget.conversations]
       })
