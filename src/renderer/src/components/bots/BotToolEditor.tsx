@@ -24,6 +24,8 @@ import {
 } from '../../../../shared/bots/bot-tool-draft'
 import { BotToolDetailsFields } from './BotToolDetailsFields'
 import { BotToolPastedServers } from './BotToolPastedServers'
+import { BotToolPasteDecision } from './BotToolPasteDecision'
+import { isPaste, submitOnEnter } from './source-box-events'
 
 /** The editor outside a bot (Settings › MCP servers): its own words, and no bot facts. */
 export type BotToolEditorWords = {
@@ -72,6 +74,7 @@ export function BotToolEditor({
     saved ? draftFromServer(saved.server) : initial ? draftFromServer(initial) : emptyBotToolDraft()
   )
   const [source, setSource] = useState('')
+  const [typed, setTyped] = useState(false)
   const [manual, setManual] = useState(Boolean(saved ?? initial))
   const [touched, setTouched] = useState(false)
   const [pending, setPending] = useState(false)
@@ -111,8 +114,9 @@ export function BotToolEditor({
   // Don't show a red alert on a fresh prefilled catalog form before the user types or clicks Add,
   // but do show validation errors right away after a paste or manual edit.
   const showInvalid = Boolean(invalid) && (touched || (!initial && hasDraftContent))
-
-  const apply = (text: string) => {
+  type Draft = ReturnType<typeof emptyBotToolDraft>
+  const apply = (text: string): Draft | null => {
+    let read: Draft | null = null
     setPending(false)
     setManual(false)
     setError(null)
@@ -126,6 +130,7 @@ export function BotToolEditor({
       } else {
         const nextDraft = servers[0] ? draftFromServer(servers[0]) : emptyBotToolDraft()
         setDraft(nextDraft)
+        read = nextDraft
         if (servers[0] && botToolDraftError(nextDraft, context.platform, t, saved)) {
           setExpanded(true)
           setTouched(true)
@@ -140,14 +145,22 @@ export function BotToolEditor({
           : t('bots.tools.pasteInvalid', 'The paste is invalid.')
       )
     }
+    return read
   }
-  const changeSource = (text: string): void => {
-    setSource(text)
+  const readSource = (text: string): Draft | null => {
+    setTyped(false)
     if (manual) {
       setPending(true)
-      setPasteError(null)
-    } else {
-      apply(text)
+      return null
+    }
+    return apply(text)
+  }
+  const changeSource = (text: string, pasted: boolean): void => {
+    setSource(text)
+    setTyped(!pasted)
+    setPasteError(null)
+    if (pasted) {
+      readSource(text)
     }
   }
   const canSubmitUntouchedInitial = Boolean(initial) && !touched && !many
@@ -156,10 +169,14 @@ export function BotToolEditor({
       className={cn('flex min-h-0 min-w-0 flex-col gap-4', heading && 'flex-1')}
       onSubmit={(event) => {
         event.preventDefault()
-        if (busy || pending || pasteError || collision) {
+        if (busy || pending || (!typed && (pasteError || collision))) {
           return
         }
-        if (invalid) {
+        const current = typed ? readSource(source) : draft
+        if (!current || taken.has(current.name)) {
+          return
+        }
+        if (typed ? botToolDraftError(current, context.platform, t, saved) : invalid) {
           setTouched(true)
           return
         }
@@ -169,7 +186,7 @@ export function BotToolEditor({
         const saving =
           many && found
             ? onSaveMany(picked.map((server) => botToolDraftInput(draftFromServer(server))))
-            : onSave(botToolDraftInput(draft))
+            : onSave(botToolDraftInput(current))
         void saving
           .catch((caught: unknown) => setError(botToolErrorMessage(caught)))
           .finally(() => {
@@ -218,7 +235,9 @@ export function BotToolEditor({
                   aria-invalid={Boolean(pasteError)}
                   placeholder={t('settings.bots.tools.sourcePlaceholder', 'https://… or npx …')}
                   className={SOURCE_BOX}
-                  onChange={(event) => changeSource(event.target.value)}
+                  onChange={(event) => changeSource(event.target.value, isPaste(event))}
+                  onBlur={() => typed && readSource(source)}
+                  onKeyDown={submitOnEnter}
                 />
               ) : (
                 <Input
@@ -227,7 +246,8 @@ export function BotToolEditor({
                   value={source}
                   aria-invalid={Boolean(pasteError)}
                   placeholder={t('settings.bots.tools.sourcePlaceholder', 'https://… or npx …')}
-                  onChange={(event) => changeSource(event.target.value)}
+                  onChange={(event) => changeSource(event.target.value, isPaste(event))}
+                  onBlur={() => typed && readSource(source)}
                 />
               )}
               <p hidden={many} className="text-xs text-muted-foreground">
@@ -258,32 +278,16 @@ export function BotToolEditor({
             />
           ) : null}
           {pending ? (
-            <div className="space-y-2 rounded-md border border-border p-3" role="status">
-              <p className="text-sm">
-                {t(
-                  'settings.bots.tools.details.pasteDecision',
-                  'You’ve edited the details. Applying this paste will replace those edits.'
-                )}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" variant="secondary" onClick={() => apply(source)}>
-                  {t('settings.bots.tools.details.usePaste', 'Use this paste')}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setPending(false)
-                    setSource('')
-                    setPasteError(null)
-                    setExpanded(true)
-                  }}
-                >
-                  {t('settings.bots.tools.details.keepDetails', 'Keep my details')}
-                </Button>
-              </div>
-            </div>
+            <BotToolPasteDecision
+              onUse={() => apply(source)}
+              onKeep={() => {
+                setPending(false)
+                setSource('')
+                setTyped(false)
+                setPasteError(null)
+                setExpanded(true)
+              }}
+            />
           ) : null}
           <div className="!mb-2" hidden={many}>
             <Button
@@ -314,12 +318,16 @@ export function BotToolEditor({
                 draft={draft}
                 focusName={Boolean(saved)}
                 onChange={(next) => {
+                  if (
+                    (['mode', 'url', 'command', 'args'] as const).some((k) => next[k] !== draft[k])
+                  ) {
+                    setSource('')
+                    setPending(false)
+                    setTyped(false)
+                  }
                   setDraft(next)
                   setManual(true)
                   setTouched(true)
-                  if (!pending) {
-                    setSource('')
-                  }
                   setPasteError(null)
                   setError(null)
                 }}
@@ -385,9 +393,10 @@ export function BotToolEditor({
           disabled={
             busy ||
             pending ||
-            Boolean(pasteError) ||
-            collision ||
-            (Boolean(invalid) && !canSubmitUntouchedInitial)
+            (!typed &&
+              (Boolean(pasteError) ||
+                collision ||
+                (Boolean(invalid) && !canSubmitUntouchedInitial)))
           }
         >
           {busy
