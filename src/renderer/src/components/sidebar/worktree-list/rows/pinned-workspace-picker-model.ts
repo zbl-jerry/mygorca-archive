@@ -4,7 +4,6 @@ import type { Repo } from '../../../../../../shared/repository/repo-types'
 import type { Worktree } from '../../../../../../shared/worktree/types'
 import {
   getRepoExecutionHostId,
-  getWorktreeExecutionHostId,
   LOCAL_EXECUTION_HOST_ID,
   type ExecutionHostId
 } from '../../../../../../shared/execution-host/execution-host'
@@ -27,6 +26,13 @@ function resolveCandidateRepo(args: {
   const hostRepo = repos.find(
     (repo) => repo.id === worktree.repoId && getRepoExecutionHostId(repo) === hostId
   )
+  if (worktree.hostId) {
+    const fallback = repoMap.get(worktree.repoId)
+    return (
+      hostRepo ??
+      (fallback && getRepoExecutionHostId(fallback) === worktree.hostId ? fallback : undefined)
+    )
+  }
   return hostRepo ?? repoMap.get(worktree.repoId)
 }
 
@@ -47,7 +53,8 @@ export function getPinnedWorkspaceCandidates(args: {
       repos: args.repos,
       repoMap: args.repoMap
     })
-    const executionHostId = getWorktreeExecutionHostId(worktree, repo, args.defaultHostId)
+    const executionHostId =
+      worktree.hostId ?? (repo ? getRepoExecutionHostId(repo) : args.defaultHostId)
     const key = `${executionHostId}|${worktree.id}`
     if (seen.has(key)) {
       continue

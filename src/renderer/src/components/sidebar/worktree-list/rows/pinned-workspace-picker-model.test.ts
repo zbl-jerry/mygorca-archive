@@ -12,8 +12,7 @@ const localRepo: Repo = {
   displayName: 'Local shared',
   badgeColor: '#6366f1',
   addedAt: 1,
-  kind: 'folder',
-  executionHostId: 'local'
+  kind: 'folder'
 }
 const remoteRepo: Repo = {
   id: 'shared',
@@ -90,5 +89,17 @@ describe('getPinnedWorkspaceCandidates', () => {
     )
     expect(unstamped?.executionHostId).toBe('local')
     expect(unstamped?.repo?.kind).toBe('folder')
+  })
+
+  it('does not fall back to another host registration for a stamped row', () => {
+    const candidates = getPinnedWorkspaceCandidates({
+      occurrencePlan: plan,
+      repoMap: new Map([[localRepo.id, localRepo]]),
+      repos: [localRepo],
+      defaultHostId: 'local'
+    })
+    const remote = candidates.find((candidate) => candidate.worktree.id === remoteWorktree.id)
+    expect(remote?.executionHostId).toBe('ssh:box')
+    expect(remote?.repo).toBeUndefined()
   })
 })
