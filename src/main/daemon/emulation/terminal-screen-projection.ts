@@ -1,5 +1,6 @@
 import {
   detectTerminalComposerDraft,
+  readTerminalComposerTypedText,
   type TerminalComposerDraft
 } from '../../../shared/terminal/input/terminal-composer-draft'
 import type { HeadlessEmulator } from './headless-emulator'
@@ -61,7 +62,11 @@ export function projectTerminalTailLines(
   }
   return {
     ...projectTerminalRows(tail, limit),
-    ...(draft ? { draft: draft.text } : {})
+    ...(draft
+      ? { draft: draft.text }
+      : readTerminalComposerTypedText(emulator.getCursorLineContext()) === ''
+        ? { draft: '' }
+        : {})
   }
 }
 
@@ -80,7 +85,11 @@ export function projectTerminalVisibleLines(
   }
   return {
     ...projectTerminalRows(visible),
-    ...(draft ? { draft: draft.text } : {})
+    ...(draft
+      ? { draft: draft.text }
+      : readTerminalComposerTypedText(emulator.getCursorLineContext(undefined, options)) === ''
+        ? { draft: '' }
+        : {})
   }
 }
 
