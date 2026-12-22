@@ -1,3 +1,4 @@
+import { moving } from '../host/structured-agent-session-account-move-transition'
 import { randomUUID } from 'node:crypto'
 import { QueuedMessageAdmissionUnavailableError } from '../../agent-session-journal/queued-messages/queued-message-consume-error'
 import { createStructuredAgentSessionOperationId } from '../../../../shared/agent-session/lifecycle/operations/structured-agent-session-mutation'
@@ -108,7 +109,7 @@ export class StructuredAgentSessionQueuedMessageDrain {
 
   private async step(sessionId: string): Promise<void> {
     const session = this.deps.sessions.get(sessionId)
-    if (this.disposed || !session) {
+    if (this.disposed || !session || moving.has(session.journal)) {
       return
     }
     // Without its kept agent the chat looks idle, and a card claimed now would start a second turn.
