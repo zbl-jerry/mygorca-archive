@@ -5880,6 +5880,7 @@
       "gitlabTodoKind": "{{target}}-Aufgabe",
       "linearTicket": "Linear-Ticket",
       "openInGitLab": "In GitLab öffnen",
+      "openInGitea": "In Gitea öffnen",
       "openInJira": "In Jira öffnen",
       "openInLinear": "In Linear öffnen",
       "reopenIssue": "Issue wieder öffnen",
@@ -6165,7 +6166,12 @@
       "status": "Status",
       "team": "Team",
       "updated": "Aktualisiert",
-      "updatedSortDescription": "Neueste Aktivität zuerst"
+      "updatedSortDescription": "Neueste Aktivität zuerst",
+      "giteaOpenDescription": "Offene Issues und Pull Requests",
+      "giteaAssignedDescription": "Offene Issues und Pull Requests, die dir zugewiesen sind",
+      "giteaCreatedDescription": "Von dir erstellte offene Issues und Pull Requests",
+      "giteaClosedDescription": "Geschlossene Issues und Pull Requests",
+      "giteaDescription": "Issues und Pull Requests"
     },
     "pickerProjection": {
       "allRepos": "Alle Repos",
@@ -6331,7 +6337,8 @@
       "noGitLabTasks": "Keine GitLab-Aufgaben",
       "noJiraTasks": "Keine Jira-Aufgaben",
       "noLinearTasks": "Keine Linear-Aufgaben",
-      "reportedSubtitle": "Von dir gemeldete ungelöste Issues"
+      "reportedSubtitle": "Von dir gemeldete ungelöste Issues",
+      "noGiteaTasks": "Keine Gitea-Aufgaben"
     },
     "tasksCreateDrawers": {
       "connect": "Verbinden",
@@ -6542,6 +6549,9 @@
       "target": {
         "gitlabTodo": "GitLab-Aufgabe"
       }
+    },
+    "taskListRead": {
+      "giteaLoadFailed": "Gitea-Aufgaben konnten nicht geladen werden"
     }
   },
   "terminal": {

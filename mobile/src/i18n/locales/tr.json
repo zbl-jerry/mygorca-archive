@@ -6081,7 +6081,12 @@
       "team": "Takım",
       "updated": "Güncellenme",
       "updatedSortDescription": "En yeni etkinlik önce",
-      "pullRequestsKind": "Pull request'ler"
+      "pullRequestsKind": "Pull request'ler",
+      "giteaOpenDescription": "Açık sorunlar ve pull request'ler",
+      "giteaAssignedDescription": "Size atanan açık sorunlar ve pull request'ler",
+      "giteaCreatedDescription": "Oluşturduğunuz açık sorunlar ve pull request'ler",
+      "giteaClosedDescription": "Kapatılan sorunlar ve pull request'ler",
+      "giteaDescription": "Sorunlar ve pull request'ler"
     },
     "pickerProjection": {
       "allRepos": "Tüm repolar",
@@ -6247,7 +6252,8 @@
       "noGitLabTasks": "GitLab görevi yok",
       "noJiraTasks": "Jira görevi yok",
       "noLinearTasks": "Linear görevi yok",
-      "reportedSubtitle": "Bildirdiğiniz çözülmemiş sorunlar"
+      "reportedSubtitle": "Bildirdiğiniz çözülmemiş sorunlar",
+      "noGiteaTasks": "Gitea görevi yok"
     },
     "tasksCreateDrawers": {
       "connect": "Bağlan",
@@ -6370,6 +6376,7 @@
       "gitlabTodoKind": "{{target}} yapılacak",
       "linearTicket": "Linear bileti",
       "openInGitLab": "GitLab'de aç",
+      "openInGitea": "Gitea'da aç",
       "openInJira": "Jira'da aç",
       "openInLinear": "Linear'da aç",
       "reopenIssue": "Sorunu yeniden aç",
@@ -6542,6 +6549,9 @@
       "target": {
         "gitlabTodo": "GitLab yapılacak"
       }
+    },
+    "taskListRead": {
+      "giteaLoadFailed": "Gitea görevleri yüklenemedi"
     }
   },
   "terminal": {
