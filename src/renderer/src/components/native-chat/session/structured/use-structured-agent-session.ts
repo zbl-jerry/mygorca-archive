@@ -29,6 +29,7 @@ import {
 } from '../../../../../../shared/agent-session/view/structured-agent-session-message-projection'
 import { useStructuredAgentSessionTransportState } from './use-structured-agent-session-transport-state'
 import {
+  escalateStructuredAgentSessionSteer,
   stopStructuredAgentSessionBackgroundTask,
   useStructuredAgentSessionStop
 } from './writes/use-structured-agent-session-stop'
@@ -86,14 +87,13 @@ export function useStructuredAgentSession(args: StructuredAgentSessionViewArgs) 
   const commandPending = useNativeChatViewGuardRef('command-pending', false)
   const legacyLaunchStop = useStructuredLegacyLaunchStop(sessionId)
   const transportState = useStructuredAgentSessionTransportState(state, transportEnabled)
-  const readOptions = args.readComposerOptions !== false
   const options = useStructuredAgentSessionOptions({
     agent,
     sessionId,
     target,
     transportEnabled,
-    isVisible: args.isVisible && readOptions,
-    providerVisible: providerVisible && readOptions,
+    isVisible: args.isVisible && args.readComposerOptions !== false,
+    providerVisible: providerVisible && args.readComposerOptions !== false,
     providerStarting,
     ...(args.providerRunning ? { providerRunning: true } : {}),
     ...(args.hostOptionStamp ? { hostOptionStamp: args.hostOptionStamp } : {}),
@@ -158,7 +158,6 @@ export function useStructuredAgentSession(args: StructuredAgentSessionViewArgs) 
     enabled: providerVisible && args.readRailOutline !== false
   })
 
-  const agentName = structuredAgentLabel(agent)
   const sending = sends.pending.some((entry) => entry.phase === 'sending')
   // What the host refuses a rewind behind; a command's own hold is the runner's below.
   const conversationBusy = transportState.conversationBusy || prompts.length > 0 || sending
@@ -179,7 +178,7 @@ export function useStructuredAgentSession(args: StructuredAgentSessionViewArgs) 
     target,
     sessionId,
     epoch: state.epoch,
-    agentName,
+    agentName: structuredAgentLabel(agent),
     live: {
       chat: transportState,
       sends: sends.pending,
@@ -239,7 +238,7 @@ export function useStructuredAgentSession(args: StructuredAgentSessionViewArgs) 
     accountUsage: options.accountUsage,
     compactInstructions: options.compactInstructions,
     ...structuredConversationCommandRunner({
-      agentName,
+      agentName: structuredAgentLabel(agent),
       pending: commandPending,
       // A /compact waits in line only where its card renders.
       commandsWait:
@@ -315,6 +314,7 @@ export function useStructuredAgentSession(args: StructuredAgentSessionViewArgs) 
     sendFollowUp: nativeChatSendFollowUp((alt) => structuredAgentSessionSendQueues(queue, alt)),
     cancel: (turnId: string | undefined, prompt?: { itemId: string; expectedRevision: number }) =>
       cancelStructuredAgentSessionPrompt(admit(), turnId, prompt),
+    escalateSteer: () => escalateStructuredAgentSessionSteer(mutate),
     stopBackgroundTask: (taskId?: string) =>
       stopStructuredAgentSessionBackgroundTask(mutate, taskId),
     respond: (item: StructuredPromptItem, response: AgentSessionPromptResponse) =>

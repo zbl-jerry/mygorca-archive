@@ -110,6 +110,7 @@ function sameNoticesKept(
       before.waiting === notice.waiting &&
       (before.onRetry === undefined) === (notice.onRetry === undefined) &&
       (before.onSendAgain === undefined) === (notice.onSendAgain === undefined) &&
+      (before.onSendNow === undefined) === (notice.onSendNow === undefined) &&
       (before.onDismiss === undefined) === (notice.onDismiss === undefined)
     allKept &&= same
     kept.set(id, same ? before : notice)

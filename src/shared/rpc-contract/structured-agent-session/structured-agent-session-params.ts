@@ -32,6 +32,7 @@ export {
   CancelParams,
   QueuedMessageActionParams,
   QueuedMessagesResumeParams,
+  EscalateSteerParams,
   RespondParams,
   SetOptionParams,
   SetTargetSelectionParams,

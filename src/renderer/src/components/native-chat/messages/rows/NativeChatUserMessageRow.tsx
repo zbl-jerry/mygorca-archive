@@ -1,4 +1,4 @@
-import { useContext } from 'react'
+import { useCallback, useContext } from 'react'
 import { NativeChatSetupButton } from '../../host-access/NativeChatSetupButton'
 import { NativeChatTranscriptSignInNotice } from '../../host-access/NativeChatSignInRow'
 import { NativeChatUserBubble } from './NativeChatUserBubble'
@@ -36,6 +36,7 @@ import { NativeChatDetailsDisclosure } from '../diagnostics/NativeChatProviderDe
 import { NativeChatImageAttachments } from '../../media/images/NativeChatImageAttachments'
 import { NativeChatMarkdownImageOwnerContext } from '../../media/images/native-chat-markdown-image-owner'
 import { structuredAgentSessionDraftScopeKey } from '../../drafts/native-chat-draft-scope'
+import { NativeChatSteerEscalationContext } from '../actions/native-chat-steer-escalation-context'
 import type { deriveNativeChatRowContent } from '../../../../../../shared/native-chat/transcript/row-content/native-chat-row-content'
 
 const USER_META_REVEAL =
@@ -146,6 +147,8 @@ export function NativeChatUserMessageRow({
   deliveryNotice?: NativeChatDeliveryNotice
 }): React.JSX.Element {
   const t = useTranslate()
+  const escalateSteer = useContext(NativeChatSteerEscalationContext)
+  const onSendNow = useCallback(() => void escalateSteer?.(), [escalateSteer])
   // Agent-authored input belongs to the turn but uses a left-aligned sender row instead of the person’s bubble.
   const from = message.from
   const sending = deliveryNotice?.sending === true
@@ -266,7 +269,8 @@ export function NativeChatUserMessageRow({
         <NativeChatDeliveryLine
           notice={{
             waiting: true,
-            text: t('components.native-chat.steer.unread', 'Waiting to be read')
+            text: t('components.native-chat.steer.unread', 'Waiting to be read'),
+            ...(escalateSteer ? { onSendNow } : {})
           }}
           rowId={message.id}
         />
@@ -347,6 +351,11 @@ function NativeChatDeliveryLine({
       {notice.onSendAgain ? (
         <Button type="button" variant="ghost" size="xs" onClick={notice.onSendAgain}>
           {t('components.native-chat.sharedHeld.sendAgain', 'Send again')}
+        </Button>
+      ) : null}
+      {notice.onSendNow ? (
+        <Button type="button" variant="ghost" size="xs" onClick={notice.onSendNow}>
+          {t('components.native-chat.steer.sendNow', 'Send now')}
         </Button>
       ) : null}
       {notice.onEdit ? (

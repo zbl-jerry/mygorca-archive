@@ -280,6 +280,10 @@ export class StructuredAgentSessionHost {
   changeThreadGoal = this.mutations.changeThreadGoal
   readOptions = this.mutations.readOptions
 
+  escalateSteer = async (sessionId: string): Promise<void> => {
+    await this.mutations.interruptTurn(sessionId, this.currentWork)
+  }
+
   rewind = this.mutations.rewind
   checkRewindCheckpoint = this.rewindCheckpoints.checkRewindCheckpoint
   deleteSessionCheckpoints = this.rewindCheckpoints.deleteSessionCheckpoints

@@ -25567,7 +25567,8 @@
       "steer": {
         "notAnswered": "Not answered",
         "notAnsweredStop": "Not answered before Stop",
-        "unread": "Waiting to be read"
+        "unread": "Waiting to be read",
+        "sendNow": "Send now"
       },
       "duration": {
         "seconds": "{{seconds}}s",
