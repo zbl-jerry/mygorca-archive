@@ -25528,6 +25528,10 @@
           "windowOnly": "Nur in diesem Fenster umbenannt",
           "windowOnlyUnavailable": "Das Speichern von Chat-Namen ist auf diesem Host nicht verfügbar oder die Orca-Versionen sind inkompatibel, daher behalten andere Fenster und Geräte den alten Namen."
         }
+      },
+      "group": {
+        "restoreSplit": "Teilung wiederherstellen",
+        "maximizePane": "Bereich maximieren"
       }
     },
     "workspace": {
@@ -29873,7 +29877,8 @@
       "pageSearch": "Diese Seite durchsuchen",
       "editorNavigateBack": "Zurück navigieren",
       "editorNavigateForward": "Vorwärts navigieren",
-      "editorGoToSymbolInWorkspace": "Zu Symbol im Arbeitsbereich wechseln"
+      "editorGoToSymbolInWorkspace": "Zu Symbol im Arbeitsbereich wechseln",
+      "tabGroupToggleMaximize": "Tab-Gruppe maximieren / wiederherstellen"
     },
     "group": {
       "global": "Global",

@@ -24438,6 +24438,10 @@
           "windowOnly": "이 창에서만 이름이 변경됨",
           "windowOnlyUnavailable": "이 호스트에서 채팅 이름 저장을 사용할 수 없거나 Orca 버전이 호환되지 않아 다른 창과 기기에서는 이전 이름이 유지됩니다."
         }
+      },
+      "group": {
+        "restoreSplit": "분할 복원",
+        "maximizePane": "창 최대화"
       }
     },
     "workspace": {
@@ -29500,7 +29504,8 @@
       "pageSearch": "이 페이지 검색",
       "editorNavigateBack": "뒤로 이동",
       "editorNavigateForward": "앞으로 이동",
-      "editorGoToSymbolInWorkspace": "워크스페이스에서 기호로 이동"
+      "editorGoToSymbolInWorkspace": "워크스페이스에서 기호로 이동",
+      "tabGroupToggleMaximize": "탭 그룹 최대화/복원"
     },
     "group": {
       "global": "글로벌",

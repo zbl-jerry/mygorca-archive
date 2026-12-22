@@ -25405,6 +25405,10 @@
           "windowOnly": "Renommé dans cette fenêtre uniquement",
           "windowOnlyUnavailable": "L’enregistrement des noms de chat n’est pas disponible sur cet hôte ou les versions d’Orca sont incompatibles ; les autres fenêtres et appareils conservent donc l’ancien nom."
         }
+      },
+      "group": {
+        "restoreSplit": "Restaurer la division",
+        "maximizePane": "Maximiser le volet"
       }
     },
     "workspace": {
@@ -30081,7 +30085,8 @@
       "pageSearch": "Rechercher dans cette page",
       "editorNavigateBack": "Naviguer en arrière",
       "editorNavigateForward": "Naviguer en avant",
-      "editorGoToSymbolInWorkspace": "Atteindre le symbole dans l’espace de travail"
+      "editorGoToSymbolInWorkspace": "Atteindre le symbole dans l’espace de travail",
+      "tabGroupToggleMaximize": "Maximiser / restaurer le groupe d'onglets"
     },
     "group": {
       "global": "Global",

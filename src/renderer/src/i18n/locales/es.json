@@ -24749,6 +24749,10 @@
           "windowOnly": "Renombrado solo en esta ventana",
           "windowOnlyUnavailable": "Guardar nombres de chat no está disponible en este host o las versiones de Orca son incompatibles, por lo que otras ventanas y dispositivos conservan el nombre anterior."
         }
+      },
+      "group": {
+        "restoreSplit": "Restaurar división",
+        "maximizePane": "Maximizar panel"
       }
     },
     "workspace": {
@@ -30081,7 +30085,8 @@
       "pageSearch": "Buscar en esta página",
       "editorNavigateBack": "Navegar hacia atrás",
       "editorNavigateForward": "Navegar hacia adelante",
-      "editorGoToSymbolInWorkspace": "Ir al símbolo en el espacio de trabajo"
+      "editorGoToSymbolInWorkspace": "Ir al símbolo en el espacio de trabajo",
+      "tabGroupToggleMaximize": "Maximizar / restaurar grupo de pestañas"
     },
     "group": {
       "global": "Global",
