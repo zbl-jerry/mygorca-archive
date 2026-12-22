@@ -39,15 +39,17 @@ export function useNativeChatPasteLifetime(args: {
     gesture?: AttachmentInsertion
   ) => {
     id: string | null
-    reveal: () => void
+    reveal: (clipboardChangeCount?: number) => void
   }
   /** Reserve each macOS file candidate; reveal the clipboard preview and transfer retained chips to file intake for settlement. */
   startClipboardCandidateChips: (
     owner: NativeChatAttachmentOwner,
     paths: string[]
   ) => {
-    reserved: NativeChatReservedAttachment[]
-    reveal: () => void
+    primaryId?: string
+    drop: () => void
+    dropExtras: () => void
+    reveal: (clipboardChangeCount?: number) => void
     transfer: () => NativeChatReservedAttachment[]
   }
   dropImagePaste: (pendingId: string | null) => void
@@ -113,7 +115,7 @@ export function useNativeChatPasteLifetime(args: {
       owner: NativeChatAttachmentOwner,
       pendingName?: string,
       gesture?: AttachmentInsertion
-    ): { id: string | null; reveal: () => void } => {
+    ): { id: string | null; reveal: (clipboardChangeCount?: number) => void } => {
       const id = beginPendingImageAttachment(
         undefined,
         pendingName,
@@ -123,9 +125,9 @@ export function useNativeChatPasteLifetime(args: {
       if (id) {
         pendingClipboardImages.set(id, 'pending')
       }
-      const reveal = (): void => {
+      const reveal = (clipboardChangeCount?: number): void => {
         void window.api.ui
-          .readClipboardImageThumbnail()
+          .readClipboardImageThumbnail(clipboardChangeCount)
           .catch(() => null)
           .then((thumbnail) => {
             if (id && thumbnail) {
@@ -137,26 +139,6 @@ export function useNativeChatPasteLifetime(args: {
     },
     [beginPendingImageAttachment, revealPendingImageAttachment]
   )
-  const startClipboardCandidateChips = useCallback(
-    (owner: NativeChatAttachmentOwner, paths: string[]) => {
-      const chips = paths.flatMap((path) => {
-        const chip = startClipboardImageChip(owner, basename(path))
-        return chip.id ? [{ path, chipId: chip.id, reveal: chip.reveal }] : []
-      })
-      const reserved = chips.map(({ path, chipId }) => ({ path, chipId }))
-      const transfer = (): NativeChatReservedAttachment[] => {
-        for (const { chipId } of reserved) {
-          pendingClipboardImages.delete(chipId)
-        }
-        // A chip removed or cleared meanwhile starts no file work.
-        return reserved.filter(
-          ({ chipId }) => !attachmentScopeKey || hasNativeChatPendingAttachment(chipId)
-        )
-      }
-      return { reserved, reveal: () => chips[0]?.reveal(), transfer }
-    },
-    [attachmentScopeKey, startClipboardImageChip]
-  )
   const dropImagePaste = useCallback(
     (pendingId: string | null) => {
       if (pendingId) {
@@ -165,6 +147,42 @@ export function useNativeChatPasteLifetime(args: {
       }
     },
     [dropPendingImageAttachment]
+  )
+  const startClipboardCandidateChips = useCallback(
+    (owner: NativeChatAttachmentOwner, paths: string[]) => {
+      const chips = paths.flatMap((path) => {
+        const chip = startClipboardImageChip(owner, basename(path))
+        return chip.id ? [{ path, chipId: chip.id, reveal: chip.reveal }] : []
+      })
+      const reserved = chips.map(({ path, chipId }) => ({ path, chipId }))
+      const drop = (first = 0): void => {
+        for (const { chipId } of reserved.slice(first)) {
+          dropImagePaste(chipId)
+        }
+      }
+      const transfer = (): NativeChatReservedAttachment[] => {
+        // File intake now owns the surviving chips, including any beyond the first.
+        const files = reserved
+          .splice(0)
+          .filter(
+            ({ chipId }) =>
+              pendingClipboardImages.get(chipId) !== 'removed' &&
+              (!attachmentScopeKey || hasNativeChatPendingAttachment(chipId))
+          )
+        for (const { chipId } of chips) {
+          pendingClipboardImages.delete(chipId)
+        }
+        return files
+      }
+      return {
+        primaryId: chips[0]?.chipId,
+        reveal: (count?: number) => chips[0]?.reveal(count),
+        transfer,
+        drop,
+        dropExtras: () => drop(1)
+      }
+    },
+    [attachmentScopeKey, dropImagePaste, startClipboardImageChip]
   )
   return {
     lifetime,

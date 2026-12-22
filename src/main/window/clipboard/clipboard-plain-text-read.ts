@@ -1,3 +1,4 @@
+import { throwIfClipboardReadInterrupted } from '../../../shared/clipboard/clipboard-text'
 import { readClipboardCopiedFilePaths } from './clipboard-copied-file-paths'
 import { readClipboardImageSource } from './clipboard-image-source'
 
@@ -22,16 +23,22 @@ function decodeUtf8Text(buffer: Buffer): string {
 
 export async function readClipboardPlainText(
   clipboard: ClipboardTextReader,
-  platform: NodeJS.Platform = process.platform
-): Promise<string> {
-  const text = await clipboard.readText()
-  if (text || platform !== 'darwin') {
+  allowAlternateFormats = false
+): Promise<string | null> {
+  const text = await clipboard.readText().catch((error) => {
+    if (!allowAlternateFormats) {
+      throw error
+    }
+    throwIfClipboardReadInterrupted(error)
+    return null
+  })
+  if (text || process.platform !== 'darwin') {
     return text
   }
   // A copied image or file can carry a source URL; paste must keep treating it as an image or file.
   if (
-    (await readClipboardImageSource(clipboard, platform)) ||
-    (await readClipboardCopiedFilePaths(clipboard, platform)).length > 0
+    (await readClipboardImageSource(clipboard)) ||
+    (await readClipboardCopiedFilePaths(clipboard)).length > 0
   ) {
     return ''
   }
@@ -41,5 +48,6 @@ export async function readClipboardPlainText(
       return fallback
     }
   }
-  return ''
+  // Null means the owner promised text but failed to deliver it.
+  return text
 }

@@ -92,8 +92,10 @@ export function clipboardEventPastedText(
 }
 
 /** Separate copied-file labels from prompt text; reuse eventFilePaths when the event already resolved them. */
-type ClipboardPasteRead = {
+export type ClipboardPasteRead = {
+  clipboardChangeCount?: number
   text: string
+  textTooLarge?: true
   copiedFilePaths: string[]
   /** Null when the read skipped the image check. */
   hasImage: boolean | null
@@ -113,11 +115,11 @@ export async function clipboardPasteHasImage(
     return read.hasImage
   }
   // A failed read (e.g. text too large) or a skipped check (web, or files beside prompt text) can still carry a picture.
-  return window.api.ui.clipboardHasImage().then(
+  return window.api.ui.clipboardHasImage(read?.clipboardChangeCount).then(
     (hasImage) => hasImage === true,
     (error) => {
       // A failed read already showed its own notice.
-      if (read) {
+      if (read && !read.textTooLarge) {
         onError(error)
       }
       return false
@@ -138,17 +140,25 @@ export async function readClipboardPasteText(
     imageProbe,
     skipFilePaths: eventFilePaths !== undefined
   })
-  const { text, hasImage, imageProbeError } = read
+  const { text, hasImage, imageProbeError, clipboardChangeCount } = read
   const filePaths = eventFilePaths ?? read.filePaths
   if (!copiesOnlyFiles(text, filePaths)) {
     return {
       text: withPastedLinks(text, read.linkHtml),
+      textTooLarge: read.textTooLarge,
       copiedFilePaths: [],
+      clipboardChangeCount,
       hasImage,
       imageProbeError
     }
   }
   // macOS lists a screenshot tool's saved file beside its picture; only Finder also names files.
   const picture = text === '' && isMacPlatform() && hasImage === true
-  return { text, copiedFilePaths: picture ? [] : filePaths, hasImage, imageProbeError }
+  return {
+    text,
+    copiedFilePaths: picture ? [] : filePaths,
+    hasImage,
+    imageProbeError,
+    clipboardChangeCount
+  }
 }

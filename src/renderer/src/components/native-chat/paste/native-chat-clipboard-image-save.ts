@@ -1,3 +1,5 @@
+import { readRuntimeHostStatusEntry } from '@/store/slices/runtime-status/views/runtime-status-owner'
+import { AGENT_SESSION_ATTACHMENTS_RUNTIME_CAPABILITY } from '../../../../../shared/agent-session/capabilities/agent-session-runtime-capabilities'
 import { isWebClientLocation } from '@/app-shell/platform/web-client-location'
 import { seedCommittedAttachmentImageBlob } from '@/components/editor/document-images/local-image-src-seed'
 import { translate } from '@/i18n/i18n'
@@ -5,6 +7,7 @@ import { setNativeChatPasteFailure } from '../composer/controls/native-chat-comp
 import { nativeChatLocalAttachmentUnsupportedNotice } from '../attachments/intake/native-chat-attachment-notices'
 import { prepareNativeChatSessionAttachmentUpload } from '../attachments/uploads/native-chat-session-attachment-upload'
 import type { NativeChatAttachmentOwner } from '../attachments/uploads/native-chat-attachment-owner'
+import { isClipboardReadInterruptedError } from '../../../../../shared/clipboard/clipboard-text'
 import { assertClipboardImageByteLengthWithinLimit } from '../../../../../shared/clipboard/clipboard-image'
 
 type ClipboardImageOwner =
@@ -13,6 +16,24 @@ type ClipboardImageOwner =
 
 export function nativeChatImagePasteFailedNotice(): string {
   return translate('components.native-chat.composer.imagePasteFailed', 'Image paste failed.')
+}
+
+export function runtimeHostKnownToLackAttachments(owner: NativeChatAttachmentOwner): boolean {
+  if (owner.kind !== 'runtime-session') {
+    return false
+  }
+  const snapshot = readRuntimeHostStatusEntry(owner.environmentId)?.snapshot
+  if (
+    !snapshot ||
+    snapshot.retired ||
+    snapshot.verification !== 'verified' ||
+    snapshot.transport !== 'ready' ||
+    snapshot.pairingRevision !== owner.pairingRevision ||
+    !snapshot.status
+  ) {
+    return false
+  }
+  return !snapshot.status.capabilities?.includes(AGENT_SESSION_ATTACHMENTS_RUNTIME_CAPABILITY)
 }
 
 /** Owners whose attachment path is a file this client can write right now. */
@@ -74,28 +95,31 @@ async function eventImageBytes(image: Blob): Promise<Uint8Array> {
 /** `serverTooOld`: the chat's paired server keeps no attachments, so it could never take one. */
 export type NativeChatClipboardImageFailureCause = 'serverTooOld' | 'failed'
 
+export type NativeChatClipboardImage = {
+  ready?: () => void
+  onClipboardInterrupted?: () => void
+  clipboardChangeCount?: number
+  /** The paste event's picture, saved instead of re-reading the clipboard. */
+  eventImage?: Blob
+  /** Bytes Orca drew for a notes image. */
+  png?: Uint8Array
+  fileName?: string
+}
+
 /** Save the clipboard image where the owner's agent can read it. Every failure is reported. */
 export async function saveNativeChatClipboardImage(
   owner: NativeChatAttachmentOwner,
-  report: {
+  report: NativeChatClipboardImage & {
     /** `errorText`: the failure's own words, kept apart from Orca's notice. */
     setNotice: (
       notice: string,
       cause: NativeChatClipboardImageFailureCause,
       errorText?: string
     ) => void
-    /** The image has somewhere to go, now that any server it goes to has said it takes one. */
-    ready?: () => void
-    /** The paste event's picture; saved instead of re-reading the clipboard. */
-    eventImage?: Blob
-    /** Bytes Orca drew (a notes image), saved in place of any clipboard picture. */
-    png?: Uint8Array
-    /** The name those bytes are saved under, where the message box's store keeps names. */
-    fileName?: string
     /** Save locally for staged background upload instead of blocking on a remote upload. */
     stageLocally?: boolean
   }
-): Promise<{ status: 'saved'; tempPath: string } | { status: 'failed' }> {
+): Promise<{ status: 'saved'; tempPath: string } | { status: 'failed' | 'transferred' }> {
   if (!ownerAcceptsClipboardImage(owner)) {
     report.setNotice(nativeChatLocalAttachmentUnsupportedNotice(), 'failed')
     return { status: 'failed' }
@@ -122,6 +146,9 @@ export async function saveNativeChatClipboardImage(
       // The clipboard can change during the await above; save the pasted picture, not a later one.
       args = { ...args, eventImageBytes: await eventImageBytes(eventImage) }
     }
+    if (report.clipboardChangeCount !== undefined) {
+      args = { ...args, clipboardChangeCount: report.clipboardChangeCount }
+    }
     let tempPath = await window.api.ui.saveClipboardImageAsTempFile(args)
     if (!tempPath && args === target.args && eventImage) {
       // A non-PNG event image reads the native clipboard first; if that holds no picture, save the event's own.
@@ -146,6 +173,10 @@ export async function saveNativeChatClipboardImage(
     report.setNotice(nativeChatImagePasteFailedNotice(), 'failed')
     return { status: 'failed' }
   } catch (error) {
+    if (report.onClipboardInterrupted && isClipboardReadInterruptedError(error)) {
+      report.onClipboardInterrupted()
+      return { status: 'transferred' }
+    }
     // Report failed saves; silent SSH disconnects would look like a broken paste.
     setNativeChatPasteFailure(
       (notice, errorText) => {
@@ -163,19 +194,17 @@ export async function saveNativeChatClipboardImage(
 /** With accompanying text, quietly omit image upload on unsupported servers while preserving the text paste. */
 export function saveNativeChatPastedClipboardImage(
   owner: NativeChatAttachmentOwner,
-  paste: {
+  paste: NativeChatClipboardImage & {
     besideText: boolean
     canNotify: () => boolean
     setNotice: (notice: string, errorText?: string) => void
-    ready?: () => void
-    eventImage?: Blob
-    png?: Uint8Array
-    fileName?: string
     stageLocally?: boolean
   }
 ): ReturnType<typeof saveNativeChatClipboardImage> {
   return saveNativeChatClipboardImage(owner, {
     ready: paste.ready,
+    onClipboardInterrupted: paste.onClipboardInterrupted,
+    clipboardChangeCount: paste.clipboardChangeCount,
     eventImage: paste.eventImage,
     stageLocally: paste.stageLocally,
     ...(paste.png

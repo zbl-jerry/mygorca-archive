@@ -1,4 +1,7 @@
-import { isClipboardTextTooLargeError } from '../../../../../shared/clipboard/clipboard-text'
+import {
+  isClipboardReadInterruptedError,
+  isClipboardTextTooLargeError
+} from '../../../../../shared/clipboard/clipboard-text'
 import type {
   ClipboardPasteContent,
   ReadClipboardPasteContentOptions
@@ -8,13 +11,14 @@ import { TERMINAL_PASTE_MAX_BYTES } from '../input/paste/terminal-paste-limits'
 import type { TerminalPasteTextOptions } from '../input/paste/terminal-paste-model'
 
 type SaveClipboardImageAsTempFile = (args?: {
+  clipboardChangeCount?: number
   connectionId?: string | null
   runtimeEnvironmentId?: string | null
 }) => Promise<string | null>
 
 export type TerminalClipboardCopiedFiles = {
   /** Asked only when the clipboard read skipped its image check. */
-  hasImage: () => Promise<boolean | null>
+  hasImage: (clipboardChangeCount?: number) => Promise<boolean | null>
   /** Reports its own failures, like a drop. */
   paste: (paths: string[]) => Promise<void>
   /** A saved local image as the pane's shell reads it: a local WSL pane needs its Linux path. */
@@ -81,17 +85,27 @@ export async function pasteTerminalClipboard({
       onTextPasteError?.(error)
       return { status: 'skipped', reason: 'text-too-large' }
     }
-    // Image-only clipboards can reject text reads; still try the screenshot path.
+    if (isClipboardReadInterruptedError(error)) {
+      if (!copiedFiles || eventCopiedFilePaths.length === 0) {
+        return { status: 'skipped', reason: 'text-paste-failed' }
+      }
+      // Keep the event's paths without looking for an image on the replacement clipboard.
+      content.hasImage = false
+    }
+    // Other read failures can still fall through to the screenshot path.
   }
   const { text } = content
   const copiedFilePaths = content.filePaths.length > 0 ? content.filePaths : eventCopiedFilePaths
-  // Unlabelled files beside a picture (screenshot tools, Windows image files) keep the image path.
+  // A picture beside unlabelled files wins. A later copy must not displace the event’s files.
   if (
     copiedFiles &&
     copiedFilePaths.length > 0 &&
     (text
       ? textOnlyLabelsCopiedFiles(text, copiedFilePaths)
-      : !(content.hasImage ?? (await copiedFiles.hasImage().catch(() => false))))
+      : !(
+          content.hasImage ??
+          (await copiedFiles.hasImage(content.clipboardChangeCount).catch(() => false))
+        ))
   ) {
     await copiedFiles.paste(copiedFilePaths)
     return { status: 'pasted', kind: 'file-paths' }
@@ -112,7 +126,11 @@ export async function pasteTerminalClipboard({
   }
 
   try {
-    const filePath = await saveClipboardImageAsTempFile({ connectionId, runtimeEnvironmentId })
+    const filePath = await saveClipboardImageAsTempFile({
+      connectionId,
+      runtimeEnvironmentId,
+      clipboardChangeCount: content.clipboardChangeCount
+    })
     if (!filePath) {
       return { status: 'skipped', reason: 'empty' }
     }
@@ -130,7 +148,14 @@ export async function pasteTerminalClipboard({
     }
     return { status: 'pasted', kind: 'image-path' }
   } catch (error) {
-    onImagePasteError?.(error)
+    if (isClipboardReadInterruptedError(error)) {
+      if (copiedFiles && eventCopiedFilePaths.length > 0) {
+        await copiedFiles.paste(eventCopiedFilePaths)
+        return { status: 'pasted', kind: 'file-paths' }
+      }
+    } else {
+      onImagePasteError?.(error)
+    }
     return { status: 'skipped', reason: 'image-paste-failed' }
   }
 }

@@ -12,8 +12,8 @@ import { readClipboardNativeImage } from './clipboard-native-image'
 import { readWindowsClipboardImageFileAsPng } from './clipboard-windows-image-file'
 
 /** The native clipboard's image as PNG, or null when it holds none. */
-export async function readClipboardImagePng(): Promise<Buffer | null> {
-  const reader = clipboardFormatSnapshot()
+export async function readClipboardImagePng(clipboardChangeCount?: number): Promise<Buffer | null> {
+  const reader = clipboardFormatSnapshot(clipboardChangeCount)
   const source = await readClipboardImageSource(reader)
   // With a file URL, Electron can hide image/png but still expose the decoder’s raw Apple PNG type.
   if (!source && process.platform !== 'darwin') {

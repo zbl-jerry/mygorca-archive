@@ -2,7 +2,11 @@ import { useNativeChatPasteDestination } from './native-chat-paste-destination'
 import { useCallback } from 'react'
 import { useNativeChatClipboardImagePaste } from './use-native-chat-clipboard-image-paste'
 import { useNativeChatPasteLifetime } from './use-native-chat-paste-lifetime'
-import { assertClipboardTextWithinLimit } from '../../../../../shared/clipboard/clipboard-text'
+import {
+  assertClipboardTextWithinLimit,
+  CLIPBOARD_TEXT_TOO_LARGE_ERROR,
+  isClipboardReadInterruptedError
+} from '../../../../../shared/clipboard/clipboard-text'
 import { setNativeChatPasteFailure } from '../composer/controls/native-chat-composer-notice'
 import { NATIVE_CHAT_CONTEXT_PASTE_MAX_BYTES } from './native-chat-context-paste-limit'
 import { isMacPlatform } from '../pane/routing/native-chat-shortcut'
@@ -11,6 +15,7 @@ import {
   clipboardEventCopiedFilePaths,
   clipboardEventPastedText,
   clipboardPasteHasImage,
+  type ClipboardPasteRead,
   readClipboardPasteText,
   type ClipboardEventLike
 } from './native-chat-clipboard-payload'
@@ -20,32 +25,14 @@ import {
   nativeChatWorktreeNotReadyNotice
 } from '../attachments/intake/native-chat-attachment-notices'
 
-import { ownerAcceptsClipboardImage } from './native-chat-clipboard-image-save'
+import {
+  ownerAcceptsClipboardImage,
+  runtimeHostKnownToLackAttachments
+} from './native-chat-clipboard-image-save'
 import { nativeChatDraftScopeSupportsStagedRemoteUploads } from '../drafts/native-chat-draft-scope'
 import { currentDraftScope } from '../drafts/native-chat-launch-draft-source'
-import { readRuntimeHostStatusEntry } from '@/store/slices/runtime-status/views/runtime-status-owner'
-import { AGENT_SESSION_ATTACHMENTS_RUNTIME_CAPABILITY } from '../../../../../shared/agent-session/capabilities/agent-session-runtime-capabilities'
-import type { NativeChatAttachmentOwner } from '../attachments/uploads/native-chat-attachment-owner'
 
 import type { UseNativeChatComposerPasteArgs } from './native-chat-composer-paste-options'
-
-function runtimeHostKnownToLackAttachments(owner: NativeChatAttachmentOwner): boolean {
-  if (owner.kind !== 'runtime-session') {
-    return false
-  }
-  const snapshot = readRuntimeHostStatusEntry(owner.environmentId)?.snapshot
-  if (
-    !snapshot ||
-    snapshot.retired ||
-    snapshot.verification !== 'verified' ||
-    snapshot.transport !== 'ready' ||
-    snapshot.pairingRevision !== owner.pairingRevision ||
-    !snapshot.status
-  ) {
-    return false
-  }
-  return !snapshot.status.capabilities?.includes(AGENT_SESSION_ATTACHMENTS_RUNTIME_CAPABILITY)
-}
 
 export function useNativeChatComposerPaste({
   targetKey,
@@ -126,32 +113,38 @@ export function useNativeChatComposerPaste({
       // Finder events may hide file names; reserve chips before native clipboard reads so all outcomes settle the same operations across removals/unmounts.
       if (macOwner && ownerAcceptsClipboardImage(macOwner)) {
         const chips = startClipboardCandidateChips(macOwner, copiedFilePaths)
-        const [primary, ...extras] = chips.reserved
-        if (!primary) {
+        const { primaryId } = chips
+        if (!primaryId) {
           return
         }
         const continueFiles = captureCopiedFiles({ focus: false })
+        const transferFiles = (): void => {
+          void continueFiles(chips.transfer())
+        }
         void readClipboardPasteText(NATIVE_CHAT_CONTEXT_PASTE_MAX_BYTES, {
           eventFilePaths: copiedFilePaths
         }).then(
           (read) => {
             if (read.copiedFilePaths.length > 0) {
-              void continueFiles(chips.transfer())
-              return
+              return transferFiles()
             }
-            extras.forEach(({ chipId }) => dropImagePaste(chipId))
             if (read.text && canPaste()) {
               insertTypedText(read.text)
             }
             if (read.text && runtimeHostKnownToLackAttachments(macOwner)) {
-              dropImagePaste(primary.chipId)
-              return
+              return chips.drop()
             }
-            chips.reveal()
-            void saveClipboardImage(macOwner, primary.chipId, read.text !== '')
+            chips.reveal(read.clipboardChangeCount)
+            void saveClipboardImage(macOwner, primaryId, read.text !== '', {
+              clipboardChangeCount: read.clipboardChangeCount,
+              onClipboardInterrupted: transferFiles
+            }).finally(chips.dropExtras)
           },
           (error) => {
-            chips.reserved.forEach(({ chipId }) => dropImagePaste(chipId))
+            if (isClipboardReadInterruptedError(error)) {
+              return transferFiles()
+            }
+            chips.drop()
             if (canPaste()) {
               setNativeChatPasteFailure(setNotice, error)
             }
@@ -202,13 +195,10 @@ export function useNativeChatComposerPaste({
         deferPreview: awaitServer,
         canShow: () => ownerAcceptsClipboardImage(owner) && canPaste()
       })
-      void saveClipboardImage(
-        owner,
-        pendingId,
-        Boolean(text),
-        awaitServer ? reveal : undefined,
-        imageFile
-      ).then((settled) => {
+      void saveClipboardImage(owner, pendingId, Boolean(text), {
+        ready: awaitServer ? reveal : undefined,
+        eventImage: imageFile
+      }).then((settled) => {
         if (settled && !text && canPaste()) {
           setCaret(caretAtPaste)
         }
@@ -221,7 +211,6 @@ export function useNativeChatComposerPaste({
       canPaste,
       captureCopiedFiles,
       caret,
-      dropImagePaste,
       insertTypedText,
       showPasteUnavailable,
       resolveAttachmentOwner,
@@ -247,14 +236,22 @@ export function useNativeChatComposerPaste({
       // A chat that is not ready yet probes too, so an image beside text is reported rather than lost.
       const probeBesideText =
         (ownerAcceptsClipboardImage(owner) || owner.kind === 'not-ready') && !isWebClientLocation()
-      const read = await readClipboardPasteText(NATIVE_CHAT_CONTEXT_PASTE_MAX_BYTES, {
-        imageProbe: probeBesideText ? 'always' : 'without-text'
-      }).catch((error) => {
+      let read: ClipboardPasteRead | null = null
+      try {
+        read = await readClipboardPasteText(NATIVE_CHAT_CONTEXT_PASTE_MAX_BYTES, {
+          imageProbe: probeBesideText ? 'always' : 'without-text'
+        })
+      } catch (error) {
         if (canPaste()) {
           setNativeChatPasteFailure(setNotice, error)
         }
-        return null
-      })
+        if (isClipboardReadInterruptedError(error)) {
+          return
+        }
+      }
+      if (read?.textTooLarge && canPaste()) {
+        setNativeChatPasteFailure(setNotice, new Error(CLIPBOARD_TEXT_TOO_LARGE_ERROR))
+      }
       if (read && read.copiedFilePaths.length > 0) {
         if (canComplete()) {
           if (attachFiles) {
@@ -295,8 +292,9 @@ export function useNativeChatComposerPaste({
       // Ownership starts before saving; a thumbnail only supplies its preview.
       const { id: pendingId, reveal } = startClipboardImageChip(owner, undefined, gesture)
       gesture?.dispose()
-      reveal()
-      await saveClipboardImage(owner, pendingId, Boolean(read?.text))
+      const clipboardChangeCount = read?.clipboardChangeCount
+      reveal(clipboardChangeCount)
+      await saveClipboardImage(owner, pendingId, Boolean(read?.text), { clipboardChangeCount })
     })().finally(() => gesture?.dispose())
   }, [
     attachCopiedFiles,
