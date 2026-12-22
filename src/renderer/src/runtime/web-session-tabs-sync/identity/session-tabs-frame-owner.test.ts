@@ -4,8 +4,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAppStore } from '@/store/index'
 import type { RuntimeMobileSessionTabsResult } from '../../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
+import { BROWSER_SCREENCAST_RUNTIME_CAPABILITY } from '../../../../../shared/browser/runtime/browser-runtime-capabilities'
 import { toRuntimeExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 import { toRelayedWslHostEnvironmentId } from '../../../../../shared/remote-runtime/relay/relayed-wsl-host-id'
+import {
+  assertRuntimeManagedBrowserCreationAvailable,
+  getWorkspaceClientCreationActionPolicy,
+  resolveClientCreationActionPolicy
+} from '@/lib/workspace/creation/surface-policy/client-creation-action-policy'
+import { createCompatibleRuntimeStatusResponse } from '@/runtime/rpc/testing/runtime-compatibility-test-fixture'
+import type { RuntimeEnvironmentStatus } from '../../../../../shared/remote-runtime/host-status/runtime-host-status'
 import { applyFreshWebSessionTabsSnapshots } from '../snapshots/snapshot-api'
 import { hasMaterializedWebRuntimeBrowserPage } from '../../browser/creation/web-runtime-browser-materialization'
 import {
@@ -78,7 +86,12 @@ describe('session tab frames from a workspace’s non-owner', () => {
   })
   afterEach(() => {
     vi.restoreAllMocks()
-    useAppStore.setState({ repos: [], worktreesByRepo: {} })
+    useAppStore.setState({
+      repos: [],
+      worktreesByRepo: {},
+      activeWorktreeId: null,
+      activeWorkspaceExecutionHostId: null
+    })
   })
 
   it("keeps the WSL host's rows when its paired machine publishes a partial copy", () => {
@@ -148,5 +161,131 @@ describe('session tab frames from a workspace’s non-owner', () => {
         WSL_WT
       )
     ).toEqual(['unknown-owner'])
+  })
+
+  it('keeps local workspace tabs when a paired server publishes the same worktree id', () => {
+    const localRepo = 'shared-repo'
+    const localWt = `${localRepo}::/Users/alice/repo`
+    // Seed a real row before local ownership is known, then mark the workspace local.
+    useAppStore.setState({ repos: [], worktreesByRepo: {} })
+    const localState = {
+      ...makeState(),
+      ...applyFreshWebSessionTabsSnapshots(
+        makeState(),
+        [frame(localWt, [browserTab('local-page')], 1)],
+        MACHINE,
+        NOW
+      )
+    }
+    expect(pagesOf(localState, localWt)).toEqual(['local-page'])
+    resetWebSessionTabsSyncTestState()
+    useAppStore.setState({
+      repos: [],
+      worktreesByRepo: {
+        [localRepo]: [makeWorktree({ id: localWt, repoId: localRepo, hostId: 'local' })]
+      }
+    })
+
+    for (const copy of [
+      frame(localWt, [browserTab('remote-copy')], 1),
+      Object.assign(frame(localWt, [], 2), { removed: true })
+    ]) {
+      expect(applyFreshWebSessionTabsSnapshots(localState, [copy], MACHINE, NOW)).toBe(localState)
+    }
+    expect(pagesOf(localState, localWt)).toEqual(['local-page'])
+  })
+
+  it('blocks paired server frames for a local/remote host twin regardless of active host selection', () => {
+    const twinRepo = 'twin-repo'
+    const twinWt = `${twinRepo}::/Users/alice/repo`
+    const twinWorktrees = [
+      makeWorktree({ id: twinWt, repoId: twinRepo, hostId: 'local' }),
+      makeWorktree({
+        id: twinWt,
+        repoId: twinRepo,
+        hostId: toRuntimeExecutionHostId(MACHINE)
+      })
+    ]
+    const baseState = makeState()
+    for (const selection of [
+      { activeWorktreeId: null, activeWorkspaceExecutionHostId: null },
+      { activeWorktreeId: twinWt, activeWorkspaceExecutionHostId: 'local' as const },
+      {
+        activeWorktreeId: twinWt,
+        activeWorkspaceExecutionHostId: toRuntimeExecutionHostId(MACHINE)
+      }
+    ]) {
+      useAppStore.setState({
+        repos: [],
+        worktreesByRepo: { [twinRepo]: twinWorktrees },
+        ...selection
+      })
+      expect(
+        applyFreshWebSessionTabsSnapshots(
+          baseState,
+          [frame(twinWt, [browserTab('remote-twin-tab')], 1)],
+          MACHINE,
+          NOW
+        )
+      ).toBe(baseState)
+    }
+  })
+
+  it('refuses paired-runtime managed-browser creation for a selected host twin before any RPC', () => {
+    const twinRepo = 'twin-repo'
+    const twinWt = `${twinRepo}::/Users/alice/repo`
+    const status = {
+      ...createCompatibleRuntimeStatusResponse(MACHINE).result,
+      capabilities: [BROWSER_SCREENCAST_RUNTIME_CAPABILITY]
+    }
+    const statuses = new Map<string, RuntimeEnvironmentStatus>([
+      [MACHINE, { status, checkedAt: NOW }]
+    ])
+    useAppStore.setState({
+      repos: [],
+      worktreesByRepo: {
+        [MACHINE_REPO]: [ownedBy(MACHINE_REPO, MACHINE_WT, MACHINE)],
+        [twinRepo]: [
+          makeWorktree({ id: twinWt, repoId: twinRepo, hostId: 'local' }),
+          makeWorktree({
+            id: twinWt,
+            repoId: twinRepo,
+            hostId: toRuntimeExecutionHostId(MACHINE)
+          })
+        ]
+      },
+      activeWorktreeId: twinWt,
+      activeWorkspaceExecutionHostId: toRuntimeExecutionHostId(MACHINE)
+    })
+
+    const state = useAppStore.getState()
+    expect(
+      getWorkspaceClientCreationActionPolicy(state, MACHINE_WT, statuses)['managed-browser']
+    ).toEqual({
+      state: 'enabled',
+      provider: 'paired-runtime'
+    })
+    expect(
+      getWorkspaceClientCreationActionPolicy(state, twinWt, statuses)['managed-browser']
+    ).toEqual({
+      state: 'enabled',
+      provider: 'local-client'
+    })
+    expect(() => assertRuntimeManagedBrowserCreationAvailable(state, MACHINE, twinWt)).toThrow(
+      expect.objectContaining({
+        code: 'browser_owner_unavailable',
+        message: expect.stringMatching(/owned by another runtime/i)
+      })
+    )
+    expect(
+      resolveClientCreationActionPolicy({
+        surface: 'paired-web',
+        runtimeStatus: status,
+        canProjectPairedRuntimeBrowser: false
+      })['managed-browser']
+    ).toEqual({
+      state: 'hidden',
+      reason: expect.stringMatching(/owned by another runtime/i)
+    })
   })
 })
