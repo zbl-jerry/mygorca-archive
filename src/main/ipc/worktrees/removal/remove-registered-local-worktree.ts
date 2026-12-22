@@ -43,8 +43,10 @@ import {
 } from '../../../workspaces/removal/worktree-removal-table'
 import { finishAlreadyRemovedLocalWorktree } from '../../../workspaces/removal/already-removed-local-worktree'
 import { worktreeHostIdentity } from '../../../persistence/worktree-meta-host-identity'
-import { assertStoredWorktreeCompanionsClean } from '../../../runtime/workspaces/task-folder/project-worktree-companion-cleanup'
-import { purgeRemovedLocalWorktree } from './registered-local-worktree-purge'
+import {
+  purgeRemovedLocalWorktree,
+  verifyLocalWorktreeCompanions
+} from './registered-local-worktree-purge'
 
 export async function removeRegisteredLocalWorktree(
   context: WorktreeIpcContext,
@@ -65,18 +67,16 @@ export async function removeRegisteredLocalWorktree(
   preloadedLinkedPaths?: string[]
 ): Promise<RemoveWorktreeResult> {
   const canonicalWorktreePath = registeredWorktree.path
-  await assertStoredWorktreeCompanionsClean(
-    context.store,
-    args.worktreeId,
-    canonicalWorktreePath,
-    args.force,
-    removalHostId
-  )
+  const force = args.force ?? false
+  const verifyCompanions = () =>
+    verifyLocalWorktreeCompanions(context, args, canonicalWorktreePath, removalHostId)
   // Always refresh the graph when expectedCheckout approval is enforced so branch/HEAD advances cannot slip through.
   const prepared = await prepareRegisteredLocalWorktreeRemoval({
     repo,
     registeredWorktree,
-    force: args.force ?? false,
+    verifyCompanions,
+    force,
+    discardSubmoduleWork: args.allowUnverifiedPtyStop === true,
     localOptions: localWorktreeGitOptions,
     hasLocalOptions: hasLocalWorktreeGitOptions,
     linkedPaths: preloadedLinkedPaths ?? (await getWorktreeSharedLinkPathsAsync(repo)),
@@ -175,11 +175,11 @@ export async function removeRegisteredLocalWorktree(
             ...localWorktreeGitOptions,
             ...guard.markerOptions,
             checkoutDeleteSignal,
-            beforeCheckoutDelete: guard.verify
+            beforeCheckoutDelete: prepared.verifyBeforeDelete
           }
           removalResult = preserveBranchHeadFallback(
             await withWorktreeRemoveStageSpan('git_remove', 'local', async () =>
-              removeWorktree(repo.path, canonicalWorktreePath, args.force ?? false, removeOptions)
+              removeWorktree(repo.path, canonicalWorktreePath, force, removeOptions)
             ),
             refreshedRegisteredWorktree.head
           )
@@ -205,7 +205,7 @@ export async function removeRegisteredLocalWorktree(
           // Git deregisters even when its recursive filesystem deletion fails partway.
           const recoveredRemovalResult = await recoverPartialLocalWorktreeRemoval({
             error,
-            force: args.force ?? false,
+            force,
             canonicalWorktreePath,
             repoPath: repo.path,
             localWorktreeGitOptions,
@@ -247,9 +247,7 @@ export async function removeRegisteredLocalWorktree(
             removalCompleted = true
             return worktreeRemovalOutcome(undefined, registration)
           } else {
-            throw new Error(
-              formatWorktreeRemovalError(error, canonicalWorktreePath, args.force ?? false)
-            )
+            throw new Error(formatWorktreeRemovalError(error, canonicalWorktreePath, force))
           }
         }
         removalCompleted = true
@@ -288,7 +286,7 @@ export async function removeRegisteredLocalWorktree(
         worktree: refreshedRegisteredWorktree,
         gitdir: guard.gitdir,
         deleteBranch,
-        force: args.force ?? false
+        force
       },
       run: async (stopSignal) => {
         const { result, notifyRemoved } = await finish(stopSignal)
