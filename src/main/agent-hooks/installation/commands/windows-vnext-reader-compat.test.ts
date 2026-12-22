@@ -35,6 +35,7 @@ import {
   parseWindowsNativeHookGuard
 } from './windows-native-hook-guard-command'
 import { wrapRuntimeHomeHookCommand } from './runtime-home-hook-command'
+import { wrapWindowsBatchHookCommand } from './windows-direct-cmd-hook-command'
 import { wrapWindowsPowerShellEncodedCommand } from './windows-powershell-hook-launcher'
 
 const PS_EXE = 'C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
@@ -658,5 +659,38 @@ describe('v-next Windows pane-guarded hook command reader compatibility', () => 
         `${rt.slice(0, rt.indexOf('; else ', rt.indexOf('-EncodedCommand ')) + 7)}${rt.slice(rt.indexOf('; fi; else '))}`
       ].some(mClaude)
     ).toBe(false)
+  })
+
+  it('emits owned cmd-guarded encoded commands for non-plain paths across policy branches', () => {
+    const userHook = { command: 'echo user-hook' }
+    const defaultPolicy =
+      'try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue } catch {}; '
+    const envPolicy = "$env:PSExecutionPolicyPreference='Bypass'; "
+    const decode = (cmd: string): string =>
+      Buffer.from(cmd.split('-EncodedCommand ')[1] ?? '', 'base64').toString('utf16le')
+
+    for (const [script, home, policy] of [
+      ['droid-hook.cmd', 'C:\\Users\\Alice Smith', defaultPolicy],
+      ['kimi-hook.cmd', 'C:\\Users\\José', envPolicy],
+      ['muse-hook.cmd', 'C:\\Users\\dev❤️', defaultPolicy],
+      ['command-code-hook.cmd', '\\\\server\\share', defaultPolicy]
+    ]) {
+      const path = `${home}\\.orca\\agent-hooks\\${script}`
+      const cmd = wrapWindowsBatchHookCommand(path, { cmdHost: true })
+      const m = createManagedCommandMatcher(script)
+      expect(cmd.startsWith(`(${PANE_CMD} exit 0) & `), home).toBe(true)
+      expect(decode(cmd), home).toBe(
+        `$ProgressPreference='SilentlyContinue'; ${psPane()}${policy}if (Test-Path -LiteralPath '${path}' -PathType Leaf) { & '${path}'; exit $LASTEXITCODE }; exit 0`
+      )
+      expect(m(cmd), home).toBe(true)
+      expect(m(`${cmd} & echo user`), home).toBe(false)
+      expect(removeManagedCommands([{ command: cmd }, userHook], m), home).toEqual([userHook])
+      expect(decode(wrapWindowsBatchHookCommand(path)), home).not.toContain('ORCA_AGENT_PANE')
+    }
+    expect(
+      wrapWindowsBatchHookCommand('C:\\Users\\dev\\.orca\\agent-hooks\\droid-hook.cmd', {
+        cmdHost: true
+      })
+    ).toBe('C:/Users/dev/.orca/agent-hooks/droid-hook.cmd')
   })
 })
