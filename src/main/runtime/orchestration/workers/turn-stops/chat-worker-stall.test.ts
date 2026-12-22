@@ -5,6 +5,8 @@ import type {
   AgentJournalRenderItem,
   AgentJournalToolCallItem
 } from '../../../../../shared/agent-session/journal/agent-session-journal-types'
+import { agentSessionFailureFact } from '../../../../../shared/agent-session/failures/agent-session-failure'
+import { agentSessionFailureWords } from '../../../../../shared/agent-session/failures/agent-session-failure-words'
 import { AGENT_JOURNAL_THREAD_SCOPE } from '../../../../../shared/agent-session/journal/agent-session-journal-types'
 import { formatOrcaSessionAddress } from '../../../../../shared/agent-session/identity/orca-session-address'
 import { testOrcaSessionId } from '../../../../../shared/agent-session/identity/orca-session-address-test-fixture'
@@ -267,6 +269,15 @@ it('shows the stall in worker status only while the silence lasts', async () => 
   expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
   watch.observe(SESSION, 'idle')
   expect(workerModelWaitStallCount()).toBe(beforeSecond)
+  expect(readWorkerModelWaitStall(dispatchId)).toBeUndefined()
+})
+
+it('ends the stall when the provider starts retrying, so a fallback never stops it as hung', async () => {
+  const { dispatchId, write } = chatWorker()
+  await vi.advanceTimersByTimeAsync(11 * MINUTE)
+  expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
+  const retrying = agentSessionFailureFact('providerRetrying')
+  write('retry', { kind: 'status', ...agentSessionFailureWords(retrying, { surface: 'row' }) })
   expect(readWorkerModelWaitStall(dispatchId)).toBeUndefined()
 })
 
