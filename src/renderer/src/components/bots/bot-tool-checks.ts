@@ -60,6 +60,17 @@ const unconfirmed = (tools: readonly BotOwnTool[], detail?: string): Problems =>
       .map((tool) => [tool.name, { kind: 'unconfirmed' as const, ...(detail ? { detail } : {}) }])
   )
 
+// One table per list, shared by every reader: its tools while a check runs.
+const checkingTables = new WeakMap<BotTools, Problems>()
+function checking(tools: BotTools): Problems {
+  let problems = checkingTables.get(tools)
+  if (!problems) {
+    problems = unconfirmed('own' in tools ? tools.own : [])
+    checkingTables.set(tools, problems)
+  }
+  return problems
+}
+
 const noSubscription = () => () => {}
 
 /**
@@ -69,7 +80,7 @@ const noSubscription = () => () => {}
 export function useBotTools(
   bot: BotRef | null,
   check: BotToolsCheck = 'check'
-): { view: BotToolsView } {
+): { view: BotToolsView; refreshing: boolean } {
   const current = useSyncExternalStore(subscribe, toolsRevision)
   const agent = useBots(bot !== null).find((entry) => bot && isSameBot(entry, bot))?.agent ?? null
   const botId = bot?.id ?? null
@@ -131,7 +142,7 @@ export function useBotTools(
             })
             return
           }
-          setView({ status: 'ready', tools, problems: unconfirmed(own) })
+          setView({ status: 'ready', tools, problems: checking(tools) })
           const [held, letGo] = holdCheck(read, scope)
           release = letGo
           // A check settles only the problems: the tools may have been read again since it started.
@@ -172,10 +183,26 @@ export function useBotTools(
     }
     return { status: 'ready', tools: list, problems: finishedProblems(problems ?? {}) }
   }, [list, problems])
+  // A change from this window reads again; meanwhile the same reader keeps its tools, so rows and
+  // editors stay, and a check's problems show as checking until the new check runs.
+  const kept =
+    result?.request.botId === botId &&
+    result.request.hostId === hostId &&
+    result.request.agent === agent &&
+    result.request.check === check
+      ? result
+      : undefined
+  const refreshing = kept !== undefined && kept.request !== request
+  const view = useMemo((): BotToolsView => {
+    const shown = kept?.view ?? LOADING
+    return refreshing && shown.status === 'ready' && check !== 'none'
+      ? { ...shown, problems: checking(shown.tools) }
+      : shown
+  }, [kept, refreshing, check])
   if (passive) {
-    return { view: passiveView }
+    return { view: passiveView, refreshing: false }
   }
-  return { view: result?.request === request ? result.view : LOADING }
+  return { view, refreshing }
 }
 
 export function readFinishedTools(bot: BotRef): BotToolsView {
