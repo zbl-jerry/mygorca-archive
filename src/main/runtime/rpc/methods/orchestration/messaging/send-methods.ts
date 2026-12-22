@@ -2,8 +2,8 @@ import { defineOrchestrationMethod } from '../access/orchestration-method-access
 import { OrchestrationError } from '../../../../orchestration/orchestration-error'
 import { isGroupAddress } from '../../../../orchestration/addressing/groups/group-addressing'
 import {
-  dispatchReportMailbox,
-  isDispatchReportType
+  currentImplicitReportMailbox,
+  fillOmittedDispatchReportRecipient
 } from '../../../../orchestration/workers/reports/dispatch-report-mailbox'
 import { SendParams } from './send-params'
 import { isDispatchMutationMessageType } from '../../../../../../shared/rpc-contract/orchestration/orchestration-params'
@@ -112,24 +112,17 @@ export const ORCHESTRATION_SEND_METHODS = [
         payload: runGroup ? undefined : params.payload,
         type: params.type
       })
+      const omittedRecipient = !params.to
       const finished = runGroup
         ? undefined
         : finishedWorkerSend(db, { ...sender, processIncarnation }, routing, params)
       ;({ params, routing } = finished ?? { params, routing })
       assertSendParamsDeliverable(params)
 
-      let to = params.to
-      if (
-        routing.run &&
-        (!to ||
-          ((params.type === 'worker_done' || params.type === 'heartbeat') && routing.dispatchId))
-      ) {
-        const reporting =
-          routing.dispatchId && isDispatchReportType(params.type)
-            ? db.getDispatchContextById(routing.dispatchId)
-            : undefined
-        to = reporting ? dispatchReportMailbox(db, reporting) : `run:${routing.run.id}`
-      }
+      const filled = fillOmittedDispatchReportRecipient(db, routing, params)
+      let to = filled.to
+      const reporting = filled.reporting ?? (omittedRecipient ? finished?.dispatch : undefined)
+      const implicitRecipient = omittedRecipient
       assertSendRecipient(to, routing)
 
       // `--to dispatch:<id> --item <n>`: new work for that item, which only a follow-up can take.
@@ -141,6 +134,7 @@ export const ORCHESTRATION_SEND_METHODS = [
       }
       to = botRoute.to
       params = botRoute.body === undefined ? params : { ...params, body: botRoute.body }
+      to = currentImplicitReportMailbox(db, reporting, to, implicitRecipient)
 
       const sendWarnings: SendRecipientWarning[] = []
       let messageRunId = routing.run?.id
@@ -151,6 +145,7 @@ export const ORCHESTRATION_SEND_METHODS = [
         params
       )
       const sentSessionRequest = capture && (await capture)
+      to = currentImplicitReportMailbox(db, reporting, to, implicitRecipient)
       if (!isGroupAddress(to) && !to.startsWith('run:') && !to.startsWith('dispatch:')) {
         const recipient = resolveBareOrchestrationRecipient({
           runtime,
@@ -264,6 +259,12 @@ export const ORCHESTRATION_SEND_METHODS = [
         // A Dispatch's worker reply already roots through that Dispatch.
         const groupMailCaller = addressedDispatchId ? undefined : orchestrationCaller
         const bindGroupMail = await prepareGroupMailBinding(runtime, groupMailCaller)
+        to = currentImplicitReportMailbox(db, reporting, to, implicitRecipient)
+        // Why: a live creator that now coordinates another Run keeps that Run's matching mailbox.
+        if (implicitRecipient && reporting && to === `run:${reporting.run_id}`) {
+          addressedDispatchId = undefined
+          messageRunId = reporting.run_id
+        }
         const admit = admitPointToPointDelivery(context, to, params, fed, addressedDispatchId)
         const takenByWaiter = admit instanceof Promise ? await admit : admit
         if (admit instanceof Promise && addressedDispatchId) {
