@@ -31,6 +31,7 @@ import { BotChatPaging, BotChatRowEnd } from './BotChatRowControls'
 import { BotChatTreeWorkerRow } from './BotChatTreeWorkerRow'
 import { BotChatContextMenu, BotChatMoreButton, botChatHasMenu } from './BotChatRowMenu'
 import { openWorkspaceChatRow } from './bot-session-open'
+import { openBotChatInCenter } from './bot-chat-open-in-center'
 
 /** A chat's second line in the picker, or just its preview when live state is shown elsewhere. */
 export function BotChatLine({
@@ -247,12 +248,14 @@ export function BotChatTreeGroup({
       openWorkspaceChatRow(bot, chat, workspaceId)
     }
   }
+  const openInCenter = (): void => openBotChatInCenter(bot, chat, workspaceId)
   return (
     <div className="flex flex-col">
       <BotChatContextMenu
         bot={bot}
         chat={chat}
         onOpen={() => openWorkspaceChatRow(bot, chat, workspaceId)}
+        onOpenInCenter={openInCenter}
       >
         <div className="group/bot-chat relative flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-1.5 hover:bg-accent has-focus-visible:bg-accent has-[[data-chat-menu]_[data-state=open]]:bg-accent">
           <button
@@ -303,6 +306,7 @@ export function BotChatTreeGroup({
                       bot={bot}
                       chat={chat}
                       onOpen={() => openWorkspaceChatRow(bot, chat, workspaceId)}
+                      onOpenInCenter={openInCenter}
                     />
                   ) : null
                 }
