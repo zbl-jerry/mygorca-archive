@@ -15,6 +15,10 @@ import {
 import { RateLimitServiceFetchControl } from './service-fetch-control'
 import { isClaudeNonSubscriptionUsage } from '../providers/claude/claude-usage-result'
 import {
+  hasUnverifiableGrokPlanRejectionIdentity,
+  isGrokCliPlanUnsupportedUsage
+} from '../providers/grok/grok-usage-result'
+import {
   API_SPEND_PROVIDERS,
   API_SPEND_SLOTS,
   isSameApiSpend,
@@ -211,8 +215,9 @@ export abstract class RateLimitServiceResultPolicy extends RateLimitServiceFetch
     }
 
     // Unavailability, a signed-out or API-key Claude setup, and a rejected or usage-less Codex login clear prior windows.
+    // An account-specific Grok CLI plan rejection cannot read usage via this command, but does not expire a recent unreset reading.
     if (
-      fresh.status === 'unavailable' ||
+      (fresh.status === 'unavailable' && !isGrokCliPlanUnsupportedUsage(fresh)) ||
       (fresh.provider === 'claude' && fresh.usageMetadata?.failureKind === 'missing-credentials') ||
       isCodexUsageSignInRequired(fresh) ||
       isCodexUsageUnavailable(fresh) ||
@@ -221,7 +226,11 @@ export abstract class RateLimitServiceResultPolicy extends RateLimitServiceFetch
       return fresh
     }
 
-    if (!previous || hasKnownProvenanceChange(previous, fresh)) {
+    if (
+      !previous ||
+      hasKnownProvenanceChange(previous, fresh) ||
+      hasUnverifiableGrokPlanRejectionIdentity(previous, fresh)
+    ) {
       return fresh
     }
 
@@ -252,9 +261,10 @@ export abstract class RateLimitServiceResultPolicy extends RateLimitServiceFetch
       usageMetadata: {
         ...previous.usageMetadata,
         ...fresh.usageMetadata,
-        // Error kind and attempt belong to this failure, not an older snapshot.
+        // Error kind and auth failure belong to this attempt; unstamped errors keep prior attemptedAccount.
         failureKind: fresh.usageMetadata?.failureKind,
-        attemptedAccount: fresh.usageMetadata?.attemptedAccount,
+        attemptedAccount:
+          fresh.usageMetadata?.attemptedAccount ?? previous.usageMetadata?.attemptedAccount,
         authFailureAccount: fresh.usageMetadata?.authFailureAccount,
         lastSuccessfulSource:
           previous.usageMetadata?.lastSuccessfulSource ?? previous.usageMetadata?.source
