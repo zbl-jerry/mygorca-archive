@@ -1,12 +1,18 @@
 // Layout commands from windows and clients that touch a split workspace: S6 transfers and S7 claim joins.
 
-import { joinAnchorGroupClaim } from '../../../shared/window-ownership/window-group-claims'
+import {
+  clearGroupReturnTo,
+  joinAnchorGroupClaim,
+  updateGroupReturnToAnchors
+} from '../../../shared/window-ownership/window-group-claims'
 import type { WorkspaceIdentity } from '../../../shared/window-ownership/window-claims'
+import { rewriteFoldedRemoteMoveTab } from '../../../shared/workspace-layout/client-views/fold-popped-out-groups'
 import type { LayoutClientVisibility } from '../../../shared/workspace-layout/client-views/workspace-layout-client-visibility'
 import type {
   LayoutApplyReply,
   LayoutCommandResult
 } from '../../../shared/workspace-layout/workspace-layout-command-types'
+import type { WorkspaceLayout } from '../../../shared/workspace-layout/workspace-layout-model'
 import {
   claimedGroupsOf,
   finishHeld,
@@ -18,6 +24,7 @@ import {
   type Committed,
   type GroupTransferContext
 } from './window-group-commit'
+import { poppedOutGroupFoldsOf } from './window-group-ownership'
 
 /** The tabs a cross-owner command moves, whose panes hold input during the transfer. */
 export function movedTabIdsOf(command: GroupLayoutCommand): string[] {
@@ -63,6 +70,36 @@ function newGroupIdOf(
   return splitAnchorOf(command) !== undefined && 'groupId' in command ? command.groupId : undefined
 }
 
+/** Route a remote same-group moveTab across folded popped-out tabs to canonical order + updated returnTo anchors. */
+export function routeFoldedRemoteMoveTab(
+  ctx: GroupTransferContext,
+  ws: WorkspaceIdentity,
+  layout: Pick<WorkspaceLayout, 'groups' | 'tabs'>,
+  command: GroupLayoutCommand,
+  visibility: LayoutClientVisibility | undefined
+): Promise<LayoutApplyReply> | null {
+  if (visibility?.group !== undefined || command.type !== 'moveTab') {
+    return null
+  }
+  const foldedMove = rewriteFoldedRemoteMoveTab(
+    layout,
+    poppedOutGroupFoldsOf(ctx.state, ws),
+    command,
+    visibility
+  )
+  // Pass undefined visibility so canonical coordinates are not re-translated as visible gaps.
+  return foldedMove
+    ? executeSplitWorkspaceCommand(
+        ctx,
+        ws,
+        foldedMove.command,
+        undefined,
+        false,
+        foldedMove.returnToUpdates
+      )
+    : null
+}
+
 /** A busy transfer answers as a changed group set: the sender redraws from main's next frame and may retry. */
 const BUSY: LayoutApplyReply = { ok: false, code: 'group_set_changed' }
 
@@ -75,7 +112,8 @@ export async function executeSplitWorkspaceCommand(
   ws: WorkspaceIdentity,
   command: GroupLayoutCommand,
   visibility: LayoutClientVisibility | undefined,
-  crossesOwners: boolean
+  crossesOwners: boolean,
+  returnToUpdates?: ReadonlyMap<string, string | null>
 ): Promise<LayoutApplyReply> {
   if (crossesOwners && command.type === 'movePaneToTab') {
     return { ok: false, code: 'window_not_owned' }
@@ -108,6 +146,8 @@ export async function executeSplitWorkspaceCommand(
       return BUSY
     }
     let committed: Committed & { reply?: LayoutApplyReply } = { ok: false, code: 'commit_failed' }
+    let clearedReturnTo = false
+    let updatedReturnTo = false
     try {
       // Re-validated after quiesce: a destination that closed or changed hands meanwhile refuses.
       if (destination === destinationOf() && (!destination || ports.windows.isLive(destination))) {
@@ -117,10 +157,21 @@ export async function executeSplitWorkspaceCommand(
           ws,
           command,
           (windows, result) => {
+            if (returnToUpdates && returnToUpdates.size > 0) {
+              const updated = updateGroupReturnToAnchors(windows, ws, returnToUpdates)
+              updatedReturnTo = updated.affectedWindowKeys.length > 0
+              return updated
+            }
             const made = newGroupIdOf(command, result)
-            return anchor && made && made !== anchor.groupId
-              ? joinAnchorGroupClaim(windows, anchor, made)
-              : noClaimChange(windows)
+            if (anchor && made && made !== anchor.groupId) {
+              return joinAnchorGroupClaim(windows, anchor, made)
+            }
+            if (!anchor && command.type === 'splitGroup' && made) {
+              const cleared = clearGroupReturnTo(windows, ws, made)
+              clearedReturnTo = cleared.affectedWindowKeys.length > 0
+              return cleared
+            }
+            return noClaimChange(windows)
           },
           held,
           'claim',
@@ -132,6 +183,9 @@ export async function executeSplitWorkspaceCommand(
       }
     } finally {
       finishHeld(ctx, held, held.transfers, committed.ok)
+    }
+    if (committed.ok && (clearedReturnTo || updatedReturnTo)) {
+      ports.layout.publishOwnerChange([ws])
     }
     if (!committed.ok) {
       // The sender redraws from main's next frame.
