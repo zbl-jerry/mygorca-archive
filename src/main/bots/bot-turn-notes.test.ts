@@ -15,10 +15,15 @@ import { botShareAsker } from './team-share/bot-share-chats'
 import { createBotTurnAudience } from './bot-turn-audience'
 import { createBotTurnContext } from './bot-turn-context'
 import { createBotTurnNotes } from './bot-turn-notes'
+import type { BotChatContextScope } from '../../shared/bots/bot-chat-context'
+import type { BotWorkerSummary } from '../../shared/bots/bot-work-list'
+import type { BotWorkAddress } from './bot-work-store'
 
 const BOT = 'bot-1'
 const OWNER_CHAT = '11111111-1111-4111-8111-111111111111'
 const TEAMMATE_CHAT = '22222222-2222-4222-8222-222222222222'
+const OTHER_OWNER_CHAT = '33333333-3333-4333-8333-333333333333'
+const HOME_CHAT = '44444444-4444-4444-8444-444444444444'
 const NOW = 1_800_000_000_000
 
 let directory = ''
@@ -66,6 +71,8 @@ beforeEach(() => {
   }
 })
 afterEach(() => {
+  workers = []
+  dispatchLinks = {}
   items.dispose()
   db.close()
   rmSync(directory, { recursive: true, force: true })
@@ -80,15 +87,53 @@ const runtime = () =>
         list: async (query: Parameters<BotItemsStore['list']>[0]) => items.list(query)
       }),
       views: async (records: BotItemRecord[]) =>
-        records.map((record) => ({ ...record, links: [], wait: null, chat: { id: record.chatId } }))
+        records.map((record) => ({
+          ...record,
+          links: dispatchLinks[record.title]
+            ? [{ kind: 'dispatch' as const, ref: dispatchLinks[record.title]! }]
+            : [],
+          wait: null,
+          chat: { id: record.chatId }
+        }))
     },
-    botWork: { listActive: async () => [] }
+    botWork: {
+      listActive: async (
+        _botId: string,
+        keep?: (address: BotWorkAddress, dispatchId: string) => boolean
+      ) =>
+        workers
+          .filter(({ address, summary }) => !keep || keep(address, summary.dispatchId))
+          .map(({ summary }) => summary)
+    }
   }) as never
+
+let workers: { address: BotWorkAddress; summary: BotWorkerSummary }[] = []
+// Item title -> the dispatch it links, as the item views report it.
+let dispatchLinks: Record<string, string> = {}
+const worker = (chatId: string, title: string) => ({
+  address: { source: 'chat' as const, externalId: chatId },
+  summary: {
+    id: `row-${title}`,
+    title,
+    agent: 'claude',
+    state: 'working' as const,
+    dispatchId: `dispatch-${title}`,
+    workspace: null,
+    server: null,
+    pr: null,
+    startedAt: NOW,
+    source: { source: 'app' as const, title: null }
+  }
+})
 
 async function turnText(
   sessionId: string,
   typedBy?: AgentJournalMessageItem['typedBy'],
-  { agent, recentTitle = 'Owner debugging chat' }: { agent?: BotAgent; recentTitle?: string } = {}
+  {
+    agent,
+    recentTitle = 'Owner debugging chat',
+    chatContext
+  }: { agent?: BotAgent; recentTitle?: string; chatContext?: BotChatContextScope } = {}
 ): Promise<string> {
   const notes = createBotTurnNotes({
     audience: createBotTurnAudience({
@@ -121,7 +166,8 @@ async function turnText(
       readBotActiveWork(runtime(), botId, scope, sessionAgent),
     bot: () => ({ shares: [KIM_SHARE] }),
     // Each fixture chat is its own session.
-    routeIdleItems: () => (chatId) => chatId
+    routeIdleItems: () => (chatId) => chatId,
+    ...(chatContext ? { chatContext: () => chatContext } : {})
   })
   const context = createBotTurnContext(
     localBotHomeFilesystem,
@@ -224,4 +270,93 @@ it("keeps a recent chat's and an item's `$name` from naming a Codex skill", asyn
   const claude = await turnText(OWNER_CHAT, undefined, { agent: 'claude', recentTitle })
   expect(claude).toContain('"Notes on $sample-orchard"')
   expect(claude).toContain('"Planning $sample-harvest"')
+})
+
+it("narrows only an owner chat's context to its own items or nothing, and leaves the default as it was", async () => {
+  items.add(
+    {
+      ownerBotId: BOT,
+      chatId: OTHER_OWNER_CHAT,
+      source: { kind: 'home', title: null },
+      actsForAccounts: null,
+      title: 'Owner other topic',
+      status: 'working',
+      links: []
+    },
+    { kind: 'bot', botId: BOT, chatId: OTHER_OWNER_CHAT }
+  )
+  // A handoff this chat made to the Home Chat is one it was involved in.
+  items.add(
+    {
+      ownerBotId: BOT,
+      chatId: HOME_CHAT,
+      source: { kind: 'home', title: null },
+      madeBy: { botId: BOT, chatId: OWNER_CHAT },
+      actsForAccounts: null,
+      title: 'Handed to Home',
+      status: 'working',
+      links: []
+    },
+    { kind: 'bot', botId: BOT, chatId: HOME_CHAT }
+  )
+  workers = [worker(OWNER_CHAT, 'Worker from here'), worker(OTHER_OWNER_CHAT, 'Worker from there')]
+  const all = await turnText(OWNER_CHAT)
+  expect(all).toBe(await turnText(OWNER_CHAT, undefined, { chatContext: 'all' }))
+  for (const shown of [
+    'Owner invite delay',
+    'Owner other topic',
+    'Owner debugging chat',
+    'Worker from there'
+  ]) {
+    expect(all).toContain(shown)
+  }
+  expect(all).not.toContain('your owner set this chat')
+
+  const own = await turnText(OWNER_CHAT, undefined, { chatContext: 'own' })
+  for (const shown of ['Owner invite delay', 'Handed to Home', 'Worker from here']) {
+    expect(own).toContain(shown)
+  }
+  expect(own).toContain('your owner set this chat to hear only')
+  for (const hidden of [
+    'Owner other topic',
+    'Owner debugging chat',
+    'Teammate report draft',
+    'Worker from there'
+  ]) {
+    expect(own).not.toContain(hidden)
+  }
+
+  const none = await turnText(OWNER_CHAT, undefined, { chatContext: 'none' })
+  expect(none).toContain('your owner set this chat apart')
+  for (const hidden of ['Owner invite delay', 'Owner other topic', 'Owner debugging chat']) {
+    expect(none).not.toContain(hidden)
+  }
+
+  // A teammate's chat is scoped by whom it is for, never by the owner's choice.
+  const teammate = await turnText(TEAMMATE_CHAT, undefined, { chatContext: 'none' })
+  expect(teammate).toContain('Teammate report draft')
+  expect(teammate).not.toContain('your owner set this chat')
+})
+
+it('keeps, for an own chat, a worker another chat started when it is linked to one of its items', async () => {
+  // Newer items push the linked one past what the read lists, so only the worker can show it.
+  for (let n = 0; n < 13; n++) {
+    items.add(
+      {
+        ownerBotId: BOT,
+        chatId: OWNER_CHAT,
+        source: { kind: 'home', title: null },
+        actsForAccounts: null,
+        title: `Newer item ${n}`,
+        status: 'working',
+        links: []
+      },
+      { kind: 'bot', botId: BOT, chatId: OWNER_CHAT }
+    )
+  }
+  workers = [worker(OTHER_OWNER_CHAT, 'Linked worker'), worker(OTHER_OWNER_CHAT, 'Stranger')]
+  dispatchLinks = { 'Owner invite delay': 'dispatch-Linked worker' }
+  const own = await turnText(OWNER_CHAT, undefined, { chatContext: 'own' })
+  expect(own).toContain('Linked worker')
+  expect(own).not.toContain('Stranger')
 })

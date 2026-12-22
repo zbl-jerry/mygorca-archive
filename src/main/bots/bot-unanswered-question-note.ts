@@ -12,7 +12,7 @@ export const UNANSWERED_QUESTION_NOTE_EVERY_TURNS = 5
 export const BOT_UNANSWERED_QUESTION_NOTE = `[Orca: if you asked your owner a question in this chat that's clearly still unanswered and still matters, put it on an item as Needs you. Skip questions already on an item and items your owner snoozed. Read the item with ${BOT_ORCA_CLI} bot item show <n>, then use ${BOT_ORCA_CLI} bot item set <n> --expected-version <Version from show> --status needs-you --comment '<context>' --ask '<question>', adding --option '...' per choice when it has choices. Add an item if you need one.]`
 
 /** The id items name a chat by: its /clear root. */
-function chatRoot(sessionId: string): string {
+export function chatRoot(sessionId: string): string {
   return isOrcaSessionId(sessionId) ? canonicalOrcaSessionId(sessionId) : sessionId
 }
 
