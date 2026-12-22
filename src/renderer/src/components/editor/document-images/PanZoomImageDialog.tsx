@@ -1,7 +1,17 @@
 import React, { useRef, useState } from 'react'
 import { useComposedRefs } from 'radix-ui/internal'
 import { useCopyConfirmation } from '@/hooks/clipboard/use-copy-confirmation'
-import { Check, ChevronLeft, ChevronRight, Copy, Maximize, X, ZoomIn, ZoomOut } from 'lucide-react'
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  Maximize,
+  X,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -16,6 +26,7 @@ import {
 } from '@/lib/clipboard/images/clipboard-image-copy'
 import { IMAGE_VIEWER_ZOOM_STEP } from '../viewer-viewport/image-viewer-zoom'
 import { imageClipboardPngDataUrl } from './image-png-export'
+import { downloadImage } from './pan-zoom-image-download'
 import type { PanZoomSize } from '../../../../../shared/document-preview/pan-zoom-view'
 import { PanZoomImageSurface } from './PanZoomImageSurface'
 import { usePanZoomViewport } from '../viewer-viewport/use-pan-zoom-viewport'
@@ -372,6 +383,18 @@ function PanZoomImageCanvas({
               {message ? <Check className="text-status-success" /> : <Copy />}
             </ToolbarButton>
             {canCopy && imageSrc && content ? statusRegion : null}
+            <ToolbarButton
+              label={t('auto.components.editor.PanZoomImageDialog.download', 'Download')}
+              disabled={!canCopy || !imageSrc || !content}
+              onClick={() =>
+                canCopy &&
+                imageSrc &&
+                content &&
+                void downloadImage(imageSrc, title, content, background)
+              }
+            >
+              <Download />
+            </ToolbarButton>
             {toolbarActions}
             <ToolbarButton
               label={t('auto.components.editor.PanZoomImageDialog.close', 'Close')}
