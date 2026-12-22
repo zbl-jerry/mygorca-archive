@@ -154,6 +154,8 @@ export type BotGroupItems = {
   readers: React.ReactNode
   /** The merged list, for the rows and the open item's walk. */
   list: BotItemWalkList & { groups: BotItemGroups }
+  boardGroups: BotItemGroups
+  counts: { done: number; canceled: number }
   /** Every shown member's item read has landed with its seen mark. */
   ready: boolean
   /** A shown member's item read failed and none is left loading: its Retry. */
@@ -319,7 +321,7 @@ export function useBotGroupItems(
     shownReads.every(
       (read) => read.list.read !== null && read.seenEventId !== null && read.chatReady
     )
-  const groups = useMemo(() => {
+  const { groups, boardGroups } = useMemo(() => {
     const grouped = groupBotsItems(
       shownReads.map((read) => ({
         items: read.list.shown,
@@ -332,7 +334,8 @@ export function useBotGroupItems(
     const settled = new Set(
       botItemsClosedInTimeOrder(shownReads.map(memberClosed)).map((item) => item.uid)
     )
-    return { ...grouped, closed: grouped.closed.filter((item) => settled.has(item.uid)) }
+    const groups = { ...grouped, closed: grouped.closed.filter((item) => settled.has(item.uid)) }
+    return { groups, boardGroups: grouped }
   }, [shownReads, now])
   const botByUid = useMemo(() => {
     const map = new Map<string, Bot>()
@@ -391,8 +394,13 @@ export function useBotGroupItems(
       ),
     [reads, memberFilters]
   )
+  const closed = filter.needsYou ? [] : shownReads
+  const count = (status: 'done' | 'canceled'): number =>
+    closed.reduce((sum, { list }) => sum + (list.read?.counts[status] ?? 0), 0)
   return {
     readers,
+    boardGroups,
+    counts: { done: count('done'), canceled: count('canceled') },
     list: {
       groups,
       closedTotal: shownReads.reduce((sum, read) => sum + read.list.closedTotal, 0),

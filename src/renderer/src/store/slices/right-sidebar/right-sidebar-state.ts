@@ -15,6 +15,8 @@ export type RightSidebarState = {
   /** In memory, set only on a bot page: the workspace choice its panel stands in for, which is what persists. */
   rightSidebarOpenBeforeBots: boolean | null
   rightSidebarWidth: number
+  /** In memory until the next resize, including while the board is unmounted. */
+  rightSidebarRestoreWidth: number | null
   rightSidebarTab: ActiveRightSidebarTab
   /** In memory, set only on a bot page: the workspace tab its panel stands in for, which is what persists. */
   rightSidebarTabBeforeBots: ActiveRightSidebarTab | null
@@ -38,7 +40,7 @@ export type RightSidebarState = {
   activityBarPosition: ActivityBarPosition
   toggleRightSidebar: () => void
   setRightSidebarOpen: (open: boolean) => void
-  setRightSidebarWidth: (width: number) => void
+  setRightSidebarWidth: (width: number, options?: { restoreWidth: number }) => void
   setRightSidebarTab: (tab: ActiveRightSidebarTab, options?: { focusVaultSearch?: boolean }) => void
   showRightSidebarFiles: () => void
   showRightSidebarSearch: (payload?: {
@@ -56,6 +58,7 @@ export function createRightSidebarState(set: EditorSet, _get: EditorGet): RightS
     rightSidebarOpen: false,
     rightSidebarOpenBeforeBots: null,
     rightSidebarWidth: 280,
+    rightSidebarRestoreWidth: null,
     rightSidebarTab: 'explorer',
     rightSidebarTabBeforeBots: null,
     rightSidebarExplorerView: 'files',
@@ -74,7 +77,8 @@ export function createRightSidebarState(set: EditorSet, _get: EditorGet): RightS
     setActivityBarHidden: (activityBarHidden) => set({ activityBarHidden }),
     toggleRightSidebar: () => set((s) => ({ rightSidebarOpen: !s.rightSidebarOpen })),
     setRightSidebarOpen: (open) => set({ rightSidebarOpen: open }),
-    setRightSidebarWidth: (width) => set({ rightSidebarWidth: width }),
+    setRightSidebarWidth: (width, options) =>
+      set({ rightSidebarWidth: width, rightSidebarRestoreWidth: options?.restoreWidth ?? null }),
     setRightSidebarTab: (tab, options) =>
       set((s) => ({
         rightSidebarTab: tab,

@@ -287,6 +287,7 @@ function BotActivityTab({
       />
     )
   }
+  const panelContents = `contents ${search.open ? BOT_PANEL_STICKY_HEADER_SEARCH_CLEARANCE : BOT_PANEL_STICKY_HEADER_CLEARANCE}`
   return (
     <div
       data-bot-items-scroller=""
@@ -323,16 +324,15 @@ function BotActivityTab({
         {search.open ? <BotItemsSearchBar search={search} /> : null}
       </BotPanelStickyHeader>
       {/* Items act for a teammate as for the owner; only the agent's settings stay the owner's. */}
-      <fieldset
-        disabled={offline}
-        className={`contents ${search.open ? BOT_PANEL_STICKY_HEADER_SEARCH_CLEARANCE : BOT_PANEL_STICKY_HEADER_CLEARANCE}`}
-      >
+      <fieldset disabled={offline} className={panelContents}>
         {list.read ? (
           <BotItemsFilterChips filter={filter} onFilter={setFilter} people={personPick} />
         ) : null}
         {list.read && shownRead.refreshFailed ? (
           <BotItemsReadFailed stale onRetry={shownRead.retry} />
         ) : null}
+      </fieldset>
+      <div className={panelContents}>
         {/* Asks lead Needs you in every item-read state: loading, failed or empty. */}
         <BotItemsSection
           bot={bot}
@@ -357,6 +357,8 @@ function BotActivityTab({
             onClear: () => search.dismiss(true)
           }}
         />
+      </div>
+      <fieldset disabled={offline} className={panelContents}>
         {!search.searching ? (
           <>
             <BotProjectContextChip
