@@ -69,7 +69,15 @@ export function launchSleepingAgentSession(
     agent: record.agent,
     providerSession: record.providerSession,
     cmdOverrides: state.settings?.agentCmdOverrides ?? {},
-    ...resolveResumeLaunchRecipe(launchConfig, record.agent, record.providerSession),
+    ...resolveResumeLaunchRecipe(
+      launchConfig,
+      record.agent,
+      record.providerSession,
+      state.settings,
+      {
+        platform: resumeTarget.agentHostPlatform ?? resumeTarget.platform
+      }
+    ),
     platform: resumeTarget.platform,
     agentHostPlatform: resumeTarget.agentHostPlatform,
     shell: resumeTarget.shell,
