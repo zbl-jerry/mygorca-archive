@@ -188,6 +188,31 @@ describe('grokUpdateCheckRelease channel and config cache invalidation', () => {
     expect(runProcess).toHaveBeenCalledTimes(3)
   })
 
+  it('disables lazy mise/aqua tool installs for the background check', async () => {
+    const source = { program: '/shims/grok', installed: '2.0.15', env: { GROK_HOME: grokHome } }
+    runProcess.mockResolvedValueOnce(says({ latestVersion: '2.0.15' }))
+
+    const { grokUpdateCheckRelease } = await import('./grok-update-check')
+
+    expect(await grokUpdateCheckRelease(source, false, 60_000)).toEqual({
+      value: '2.0.15',
+      fresh: true
+    })
+    expect(runProcess).toHaveBeenCalledWith(
+      expect.objectContaining({
+        env: {
+          GROK_HOME: grokHome,
+          MISE_OFFLINE: '1',
+          MISE_AUTO_INSTALL: '0',
+          MISE_EXEC_AUTO_INSTALL: '0',
+          MISE_NOT_FOUND_AUTO_INSTALL: '0',
+          AQUA_DISABLE_LAZY_INSTALL: 'true'
+        }
+      }),
+      'tail'
+    )
+  })
+
   it('normalizes Windows case-insensitive env vars and detects channel switches through them', async () => {
     const platform = process.platform
     Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
