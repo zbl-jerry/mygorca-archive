@@ -13,10 +13,7 @@ import {
 import type { BotHomeOf } from '../../shared/bots/bot-home-of'
 import { botHomeOfChat } from './bot-conversation-acts-for'
 import type { OrchestrationSessionWorker } from '../../shared/orchestration-session-workers'
-import {
-  readAgentSessionRecordStore,
-  type AgentSessionRecordReader
-} from '../runtime/orchestration/addressing/session-lineage/structured-session-lineage'
+import * as sessionRecords from '../runtime/orchestration/addressing/session-lineage/structured-session-lineage'
 import type { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { BotBackgroundRuns } from './bot-background-run-records'
@@ -48,7 +45,7 @@ import type { BotNewChatOptions } from './bot-start-options'
 
 export type BotChatTreeHost = BotActivityHost & {
   /** The chat records, which live in the chat host that opens lazily. */
-  sessionRecords: () => Promise<AgentSessionRecordReader | null>
+  sessionRecords: () => Promise<sessionRecords.AgentSessionRecordReader | null>
   db: () => OrchestrationDb
   dispatchWorkers: (dispatchIds: readonly string[]) => Promise<OrchestrationSessionWorker[]>
   backgroundRuns: BotBackgroundRuns
@@ -103,7 +100,7 @@ function workerStatusEvidence(
     )}`
 }
 
-async function readBotChatBase(host: BotChatTreeHost, bot: Bot) {
+export async function readBotChatBase(host: BotChatTreeHost, bot: Bot) {
   const store = await host.sessionRecords()
   const inputs = readBotChatInputs(host, bot)
   // The index keeps the base between reads; without one, a read builds it from every record.
@@ -304,7 +301,7 @@ export function runtimeBotChatTreeHost(
     ...runtimeBotActivityHost(runtime),
     sessionRecords: async () => {
       await runtime.ensureStructuredAgentSessionHost().catch(() => undefined)
-      return readAgentSessionRecordStore()
+      return sessionRecords.readAgentSessionRecordStore()
     },
     db: () => runtime.getOrchestrationDb(),
     dispatchWorkers: async (dispatchIds) => {
@@ -330,7 +327,7 @@ export function runtimeBotChatTreeIndex(runtime: OrcaRuntimeService): BotChatTre
   const activity = runtimeBotActivityHost(runtime)
   return createBotChatTreeIndex({
     bots: () => runtime.bots.list(),
-    records: readAgentSessionRecordStore,
+    records: sessionRecords.readOpenedAgentSessionRecords,
     db: () => runtime.getOrchestrationDb(),
     backgroundRuns: runtime.lookAround,
     inputs: (bot) => readBotChatInputs(activity, bot),
