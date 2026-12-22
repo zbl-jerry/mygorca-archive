@@ -183,6 +183,7 @@ export function buildAgentStatusLiveEntry(
   const entry: AgentStatusEntry = {
     state: payload.state,
     workingMode: payload.workingMode,
+    passiveWaitReason: payload.passiveWaitReason,
     ...(payload.commandOnly ? { commandOnly: true as const } : {}),
     prompt: payload.prompt,
     updatedAt,
