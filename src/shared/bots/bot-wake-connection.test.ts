@@ -29,6 +29,7 @@ const BOT_FIELD_WAKE_CLASSIFICATION: Record<keyof Bot, 'wake' | 'other'> = {
   launch: 'other',
   fallbackMode: 'other',
   fallbackAgents: 'other',
+  fallbackEntries: 'other',
   lastFallback: 'other',
   notifications: 'other',
   members: 'other',
