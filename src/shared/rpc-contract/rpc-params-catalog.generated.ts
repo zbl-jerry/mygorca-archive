@@ -449,6 +449,7 @@ import {
   SaveImageAsTempFile,
   StartImageUpload
 } from './clipboard/clipboard-params'
+import { ComputerCancelRunParams, ComputerRunStepsParams } from './computer/computer-batch-params'
 import {
   ComputerCapabilitiesParams,
   ComputerPermissionsStatusParams
@@ -1830,6 +1831,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'clipboard.commitImageUpload': CommitImageUpload,
   'clipboard.saveImageAsTempFile': SaveImageAsTempFile,
   'clipboard.startImageUpload': StartImageUpload,
+  'computer.cancelRun': ComputerCancelRunParams,
   'computer.capabilities': ComputerCapabilitiesParams,
   'computer.click': Click,
   'computer.drag': DragOfComputerSchemasParams,
@@ -1843,6 +1845,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'computer.permissions': ComputerPermissions,
   'computer.permissionsStatus': ComputerPermissionsStatusParams,
   'computer.pressKey': PressKey,
+  'computer.runSteps': ComputerRunStepsParams,
   'computer.scroll': ScrollOfComputerSchemasParams,
   'computer.setValue': SetValue,
   'computer.typeText': TypeText,

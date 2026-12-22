@@ -62,6 +62,25 @@ export const getExperimentalSearchEntry = createLocalizedCatalog(
           )
         ]
       },
+      computerBatch: {
+        title: translate('settings.experimental.computerBatch.title', 'Fast computer use'),
+        description: translate(
+          'settings.experimental.computerBatch.description',
+          'Agents send several computer-use steps in one request, shown on screen with a Stop button. Do not leave it running unattended.'
+        ),
+        keywords: [
+          ...translateSearchKeyword(
+            'auto.components.settings.experimental.search.0d24759f14',
+            'experimental'
+          ),
+          ...translateSearchKeyword(
+            'settings.experimental.computerBatch.keyword.computer',
+            'computer use'
+          ),
+          ...translateSearchKeyword('settings.experimental.computerBatch.keyword.batch', 'batch'),
+          ...translateSearchKeyword('settings.experimental.computerBatch.keyword.mcp', 'mcp')
+        ]
+      },
       agentDashboard: {
         title: translate(
           'auto.components.settings.experimental.search.agentDashboard.eaf17a7214',

@@ -17,6 +17,7 @@ import { useTranslate } from '@/i18n/use-translate'
 import { AgentDashboardExperimentalSetting } from '../../dashboard/settings/AgentDashboardExperimentalSetting'
 import { EphemeralVmsExperimentalSetting } from '../virtual-machines/recipes/EphemeralVmsExperimentalSetting'
 import { BunAotRuntimeExperimentalSetting } from './BunAotRuntimeExperimentalSetting'
+import { ComputerBatchExperimentalSetting } from './ComputerBatchExperimentalSetting'
 import { ActivityCenterExperimentalSetting } from '../../activity/settings/ActivityCenterExperimentalSetting'
 import {
   LOCAL_SETTINGS_HOST_SCOPE,
@@ -146,6 +147,8 @@ export function ExperimentalPane({
             </div>
           </SearchableSetting>
         ) : null}
+
+        <ComputerBatchExperimentalSetting settings={settings} updateSettings={updateSettings} />
 
         {showAgentHibernation ? (
           <SearchableSetting

@@ -8,6 +8,8 @@ import { deleteEnvKeys, nodeModeEnv } from '../../../shared/runtime/install-sibl
 import { buildOrcaInternalChildArgs } from '../../../shared/runtime/orcad-internal-child'
 import { getAppEnvironment, hasAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
 import { RuntimeClientError } from '../runtime-client-error'
+import { forwardComputerBatchStep } from '../batch/computer-batch-step-events'
+import { isSidecarResponse } from './computer-sidecar-response'
 import { COMPUTER_SIDECAR_DEV_BUILD_ENV } from './computer-sidecar-dev-build-env'
 import { isComputerSidecarDiagnostic, logComputerDiagnostic } from './computer-sidecar-diagnostics'
 import { packagedProviderPathEnv } from './computer-sidecar-provider-path-env'
@@ -29,16 +31,14 @@ export type ComputerSidecarMethod =
   | 'hotkey'
   | 'pasteText'
   | 'setValue'
+  | 'runSteps'
+  | 'cancelRun'
 
 type ComputerSidecarRequest = {
   id: number
   method: ComputerSidecarMethod
   params: unknown
 }
-
-type ComputerSidecarResponse =
-  | { id: number; ok: true; result: unknown }
-  | { id: number; ok: false; error: { code: string; message: string } }
 
 type PendingRequest = {
   resolve: (value: unknown) => void
@@ -92,6 +92,11 @@ export class ComputerSidecarProcess {
       }
     })
     return result
+  }
+
+  /** Skips the queue, which the batch being stopped holds. Null when no sidecar runs, so nothing can be running. */
+  callStop(params: unknown): Promise<unknown> | null {
+    return this.child && !this.child.killed ? this.send('cancelRun', params) : null
   }
 
   private async send(method: ComputerSidecarMethod, params: unknown): Promise<unknown> {
@@ -228,7 +233,7 @@ export class ComputerSidecarProcess {
       logComputerDiagnostic(message.message)
       return
     }
-    if (!isSidecarResponse(message)) {
+    if (forwardComputerBatchStep(message) || !isSidecarResponse(message)) {
       return
     }
     const pending = this.pending.get(message.id)
@@ -317,12 +322,4 @@ export class ComputerSidecarProcess {
     }, IDLE_SHUTDOWN_MS)
     this.idleTimer.unref()
   }
-}
-
-function isSidecarResponse(message: unknown): message is ComputerSidecarResponse {
-  if (!message || typeof message !== 'object') {
-    return false
-  }
-  const record = message as Record<string, unknown>
-  return typeof record.id === 'number' && typeof record.ok === 'boolean'
 }

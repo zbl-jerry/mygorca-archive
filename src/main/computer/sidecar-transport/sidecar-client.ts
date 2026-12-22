@@ -6,12 +6,18 @@ import type {
   ComputerProviderCapabilities,
   ComputerSnapshotResult
 } from '../../../shared/computer/computer-use-runtime-types'
+import type {
+  ComputerBatchResult,
+  ComputerCancelRunResult
+} from '../../../shared/computer/computer-batch-types'
 import {
   normalizeComputerActionResult,
   rejectContradictedComputerAction
 } from '../action-contracts/computer-action-verification-normalization'
 import { validateComputerSidecarPasteText } from '../action-contracts/computer-sidecar-paste-validation'
+import { isComputerBatchApprovalPending } from '../batch/computer-batch-oversight'
 import { assertTeamAllowsComputerUse } from '../computer-team-policy'
+import { RuntimeClientError } from '../runtime-client-error'
 import { getForkedChildEntryPath } from '../../worker-threads/forked-child-entry-path'
 import {
   ComputerSidecarProcess,
@@ -52,13 +58,39 @@ export async function callComputerSidecarSnapshot(
   return (await getComputerSidecar().call('getAppState', params)) as ComputerSnapshotResult
 }
 
+export async function callComputerSidecarRunSteps(params: unknown): Promise<ComputerBatchResult> {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sidecar returns the batch executor's result unchanged, like its sibling calls.
+  return (await getComputerSidecar().call('runSteps', params)) as ComputerBatchResult
+}
+
+export async function callComputerSidecarCancelRun(
+  params: unknown
+): Promise<ComputerCancelRunResult> {
+  // Why: stopping must work even where starting is refused, and must never start a sidecar.
+  const stopped = sidecar?.callStop(params)
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sidecar returns the batch executor's cancel result unchanged.
+  return stopped ? ((await stopped) as ComputerCancelRunResult) : { cancelled: false }
+}
+
 export async function callComputerSidecarAction(
   method: Exclude<
     ComputerSidecarMethod,
-    'capabilities' | 'listApps' | 'launchApp' | 'listWindows' | 'getAppState'
+    | 'capabilities'
+    | 'listApps'
+    | 'launchApp'
+    | 'listWindows'
+    | 'getAppState'
+    | 'runSteps'
+    | 'cancelRun'
   >,
   params: unknown
 ): Promise<ComputerActionResult> {
+  if (isComputerBatchApprovalPending()) {
+    throw new RuntimeClientError(
+      'computer_approval_pending',
+      'Orca is asking the user whether agents may control an app. No computer action runs until they answer.'
+    )
+  }
   const validation = validateComputerSidecarPasteText(method, params)
   if (validation) {
     await validation
