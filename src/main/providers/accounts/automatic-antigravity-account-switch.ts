@@ -1,11 +1,20 @@
 import {
+  resolveAntigravityAutoSwitchStrategy,
+  sameAntigravityAutoSwitchStrategy
+} from '../../../shared/agent-accounts/antigravity/antigravity-account-switch-settings'
+import {
   automaticAccountSwitchAfter,
   cutCooldownResetAt,
+  formatHandledSwitchWalkEntry,
   readAutomaticAccountSwitchHandledCuts,
   readHandledSwitchRoot
 } from '../../../shared/settings/host-owned-settings'
 import { readPausedAccountIds } from '../../../shared/settings/paused-accounts'
-import { readAgySwitchBackups } from '../../antigravity/agy-quota-group'
+import {
+  agyQuotaGroupMatchesAutoSwitchStrategy,
+  isAgyQuotaTrigger,
+  readAgySwitchBackups
+} from '../../antigravity/agy-quota-group'
 import { antigravityChatSignIn } from '../../antigravity/antigravity-chat-account'
 import { antigravitySignInHoldsNativeLogin } from '../../antigravity/antigravity-chat-sign-in'
 import { findAntigravitySessionTranscript } from '../../antigravity/antigravity-transcript-import'
@@ -27,6 +36,7 @@ import {
   SWITCH_LOCAL_OP_TIMEOUT_MS
 } from './automatic-switch-onward'
 import { prepareAgyOnwardCut } from './automatic-switch-onward-cuts'
+import { recordHandledSwitchCuts } from './automatic-switch-reason'
 import { recordAgySourceCooldowns } from './automatic-switch-source-recording'
 import * as quotaCuts from './automatic-antigravity-quota-cuts'
 import { openAgyAttempt, saveLateAgyCooldowns } from './automatic-antigravity-switch-deferral'
@@ -77,6 +87,10 @@ export async function switchAntigravityAfterLimit(
     const sameSettings = (latest = deps.settings()) =>
       !antigravitySignInHoldsNativeLogin() &&
       sameAutomaticSwitchSettings('antigravity', settings, latest) &&
+      sameAntigravityAutoSwitchStrategy(
+        latest.antigravityAutoSwitchStrategy,
+        settings.antigravityAutoSwitchStrategy
+      ) &&
       latest.antigravityChatAuth === settings.antigravityChatAuth &&
       latest.nativeChatInheritShellEnvironment === settings.nativeChatInheritShellEnvironment &&
       latest.nativeChatShellEnvironmentVariables === settings.nativeChatShellEnvironmentVariables
@@ -152,6 +166,22 @@ export async function switchAntigravityAfterLimit(
         continue
       }
       const handled = readAutomaticAccountSwitchHandledCuts(settings, 'antigravity')
+      const strategy = resolveAntigravityAutoSwitchStrategy(settings.antigravityAutoSwitchStrategy)
+      if (isAgyQuotaTrigger(trigger) && !agyQuotaGroupMatchesAutoSwitchStrategy(group, strategy)) {
+        if (onward) {
+          const root = readHandledSwitchRoot(handled, cutId)
+          if (root.present && !root.stopped && !root.visited.has(source)) {
+            deps.saveState(
+              recordHandledSwitchCuts(deps.settings(), 'antigravity', [
+                formatHandledSwitchWalkEntry(cutId, [source], true)
+              ])
+            )
+            settings = deps.settings()
+            await boundedSwitchAwait(deps.flushState(), deadlineAt, deps.now).catch(() => {})
+          }
+        }
+        continue
+      }
       const onwardState = await prepareAgyOnwardCut(
         { trigger, cutId, source, handled, snapshot, service, stillValid },
         {

@@ -2,7 +2,12 @@ import { expect, it } from 'vitest'
 import { createHookListenerState } from '../../shared/agent-hook-listener/listener-state'
 import { normalizeAntigravityEvent } from '../../shared/agent-hook-listener/providers/antigravity/antigravity-events'
 import { antigravityQuotaFailure } from '../acp/acp-dialects/antigravity-quota-notice'
-import { agyQuotaGroup, readAgySwitchBackups } from './agy-quota-group'
+import {
+  agyQuotaGroup,
+  agyQuotaGroupMatchesAutoSwitchStrategy,
+  isAgyQuotaTrigger,
+  readAgySwitchBackups
+} from './agy-quota-group'
 import type { StoredAntigravityAccount } from './native-account-store'
 import { parseAntigravityNativeCredential } from './native-credential-codec'
 import { credential } from './native-account-test-fixtures'
@@ -62,4 +67,25 @@ it('files a real agy 1.5.24 quota Stop under its Gemini model group', () => {
     usageLimit: { resetsAt: at + ((106 * 60 + 34) * 60 + 52) * 1000 }
   })
   expect(agyQuotaGroup(row?.model)).toBe('gemini')
+})
+
+it('filters quota groups according to the configured auto-switch strategy', () => {
+  expect(agyQuotaGroupMatchesAutoSwitchStrategy('gemini', 'either')).toBe(true)
+  expect(agyQuotaGroupMatchesAutoSwitchStrategy('3p', 'either')).toBe(true)
+  expect(agyQuotaGroupMatchesAutoSwitchStrategy('all', 'either')).toBe(true)
+
+  expect(agyQuotaGroupMatchesAutoSwitchStrategy('gemini', 'gemini')).toBe(true)
+  expect(agyQuotaGroupMatchesAutoSwitchStrategy('3p', 'gemini')).toBe(false)
+  expect(agyQuotaGroupMatchesAutoSwitchStrategy('all', 'gemini')).toBe(false)
+
+  expect(agyQuotaGroupMatchesAutoSwitchStrategy('gemini', '3p')).toBe(false)
+  expect(agyQuotaGroupMatchesAutoSwitchStrategy('3p', '3p')).toBe(true)
+  expect(agyQuotaGroupMatchesAutoSwitchStrategy('all', '3p')).toBe(false)
+
+  expect(isAgyQuotaTrigger({ cut: {} })).toBe(true)
+  expect(isAgyQuotaTrigger({ cut: { switchOnly: true } })).toBe(false)
+  expect(isAgyQuotaTrigger({ cut: {}, onward: { cause: 'quota' } })).toBe(true)
+  expect(isAgyQuotaTrigger({ cut: {}, onward: { cause: 'prediction-denied' } })).toBe(false)
+  expect(isAgyQuotaTrigger({ cut: {}, onward: { cause: 'signed-out' } })).toBe(false)
+  expect(isAgyQuotaTrigger({ cut: {}, onward: {} })).toBe(false)
 })

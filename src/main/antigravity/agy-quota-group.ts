@@ -1,3 +1,4 @@
+import type { AntigravityAutoSwitchStrategy } from '../../shared/agent-accounts/antigravity/antigravity-account-switch-settings'
 import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
 import { agentSessionProviderHandleChainHead } from '../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
 import type {
@@ -21,6 +22,16 @@ import { antigravityOAuthGrant, storedAntigravityReading } from './native-accoun
 import { pickAutomaticSwitchSkipReason } from '../providers/accounts/automatic-switch-reason'
 
 export type AgyQuotaGroup = 'gemini' | '3p' | 'all'
+
+export const agyQuotaGroupMatchesAutoSwitchStrategy = (
+  group: AgyQuotaGroup,
+  strategy: AntigravityAutoSwitchStrategy
+): boolean => (strategy === 'either' ? true : group === strategy)
+
+export const isAgyQuotaTrigger = (trigger: {
+  cut: { switchOnly?: true }
+  onward?: { cause?: string }
+}): boolean => (trigger.onward ? trigger.onward.cause === 'quota' : !trigger.cut.switchOnly)
 
 /** Maps an Antigravity model id to its shared quota group; unknown models cool all groups. */
 export const agyQuotaGroup = (model?: string): AgyQuotaGroup => {
@@ -223,7 +234,7 @@ type AgySwitchCutLike = {
     switchOnly?: true
   }
   home: AgentSessionRecord['accountHome']
-  onward?: { accountId: string; signedOutAt: number }
+  onward?: { accountId: string; signedOutAt: number; cause?: string }
 }
 
 export function parseEligibleAgySwitchCut<T extends AgySwitchCutLike>(
