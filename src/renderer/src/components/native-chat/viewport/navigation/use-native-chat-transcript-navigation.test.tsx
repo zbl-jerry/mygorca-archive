@@ -2,11 +2,15 @@
 import { runInNewContext } from 'node:vm'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { useRef } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   targetBotLinkItem,
   useBotLinkItemTarget
 } from '@/lib/agent-session/open/bot-link-item-target'
+import {
+  targetBotLinkItemAndTell,
+  useToldBotLinkPrompt
+} from '@/lib/agent-session/open/bot-link-item-outcome'
 import type { NativeChatMessage } from '../../../../../../shared/native-chat/native-chat-types'
 import type { NativeChatMessageSlot } from '../../conversation/slots/native-chat-transcript-slots'
 import { NativeChatVisualFrame } from '../../media/visuals/NativeChatVisualFrame'
@@ -55,10 +59,26 @@ const railItem = (id: string, slotIndex: number | null): NativeChatRailItem => (
   timestamp: null
 })
 
+/** Where every row draws; the transcript's viewport is 0 to 100. */
+let rowTop = 0
+beforeEach(() => {
+  rowTop = 0
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.hasAttribute('data-reveal-index')
+      ? new DOMRect(0, 0, 100, 100)
+      : new DOMRect(0, rowTop, 100, 20)
+  })
+})
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   useBotLinkItemTarget.setState({ target: null, prompt: null })
 })
+
+const nextFrames = () =>
+  new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 
 const visual = { html: '', path: 'wheel.html', revision: 'wheel-test' }
 
@@ -167,7 +187,8 @@ function mountNavigation(withVisual = false) {
     resolveHistory: () => {
       change({ memberMounted: true, historyLoaded: true })
       page.resolve('applied')
-    }
+    },
+    endHistory: () => page.resolve('exhausted')
   }
 }
 
@@ -227,6 +248,83 @@ it('abandons the pending fold as soon as an item link starts paging', async () =
 
   await act(async () => chat.resolveHistory())
   await waitFor(() => expect(chat.activate).toHaveBeenCalledExactlyOnceWith(older.id))
+})
+
+it('tells who linked an item whether it is shown, once older history has loaded', async () => {
+  const chat = mountNavigation()
+  const settled = vi.fn()
+  await act(async () => targetBotLinkItemAndTell('bot-home', older.id, settled))
+  expect(chat.loadEarlier).toHaveBeenCalledOnce()
+  expect(settled).not.toHaveBeenCalled()
+
+  await act(async () => chat.resolveHistory())
+  await waitFor(() => expect(settled).toHaveBeenCalledExactlyOnceWith('shown'))
+})
+
+it('tells who linked an item only once its row is drawn in view', async () => {
+  rowTop = 5_000
+  const chat = mountNavigation()
+  const settled = vi.fn()
+  await act(async () => targetBotLinkItemAndTell('bot-home', older.id, settled))
+  await act(async () => chat.resolveHistory())
+  await waitFor(() => expect(chat.land).toHaveBeenCalled())
+  await nextFrames()
+  expect(settled).not.toHaveBeenCalled()
+  rowTop = 10
+  await waitFor(() => expect(settled).toHaveBeenCalledExactlyOnceWith('shown'))
+})
+
+it("never takes the row now in a linked item's old place for the item", async () => {
+  rowTop = 5_000
+  const chat = mountNavigation()
+  const settled = vi.fn()
+  await act(async () => targetBotLinkItemAndTell('bot-home', older.id, settled))
+  await act(async () => chat.resolveHistory())
+  await waitFor(() => expect(chat.land).toHaveBeenCalled())
+  // The item leaves before it is in view, and the row after it takes its index.
+  await act(async () => chat.change({ historyLoaded: false }))
+  rowTop = 10
+  await nextFrames()
+  expect(settled).not.toHaveBeenCalled()
+})
+
+it('tells who linked a pending prompt only where its card is drawn', () => {
+  const settled = vi.fn()
+  targetBotLinkItemAndTell('bot-home', 'prompt-1', settled)
+  function Card({ prompts }: { prompts: { itemId: string }[] }) {
+    return <>{useToldBotLinkPrompt('bot-home', prompts)?.itemId}</>
+  }
+  const view = render(<Card prompts={[{ itemId: 'prompt-2' }]} />)
+  expect(settled).not.toHaveBeenCalled()
+  view.rerender(<Card prompts={[{ itemId: 'prompt-2' }, { itemId: 'prompt-1' }]} />)
+  expect(view.container.textContent).toBe('prompt-1')
+  expect(settled).toHaveBeenCalledExactlyOnceWith('shown')
+})
+
+it('tells who linked an item that the history ended without it', async () => {
+  const chat = mountNavigation()
+  const settled = vi.fn()
+  await act(async () => targetBotLinkItemAndTell('bot-home', 'gone', settled))
+  await act(async () => chat.endHistory())
+  await waitFor(() => expect(settled).toHaveBeenCalledExactlyOnceWith('not_found'))
+})
+
+it('says a folded item is shown once it has mounted, and never when the jump is cancelled', async () => {
+  const chat = mountNavigation()
+  const settled = vi.fn()
+  await act(async () => targetBotLinkItemAndTell('bot-home', member.id, settled))
+  expect(settled).not.toHaveBeenCalled()
+  await act(async () => chat.showMember())
+  await waitFor(() => expect(settled).toHaveBeenCalledExactlyOnceWith('shown'))
+
+  cleanup()
+  const left = mountNavigation()
+  const cancelled = vi.fn()
+  await act(async () => targetBotLinkItemAndTell('bot-home', member.id, cancelled))
+  fireEvent.click(left.view.getByRole('button', { name: 'Jump to Latest' }))
+  await act(async () => left.showMember())
+  expect(left.land).not.toHaveBeenCalled()
+  expect(cancelled).not.toHaveBeenCalled()
 })
 
 it('keeps the folded jump when the visual consumes the wheel', async () => {
