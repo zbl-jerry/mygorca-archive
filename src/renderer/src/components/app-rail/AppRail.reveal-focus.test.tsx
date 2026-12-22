@@ -55,24 +55,60 @@ async function settle(): Promise<void> {
   })
 }
 
-it('shows Reveal current then Workspace board above the account button only on Workspaces', () => {
+it('shows Reveal current, Workspace board, Settings, then Account at the bottom on Workspaces', () => {
   renderRail()
   const reveal = item('revealCurrent')
   expect(reveal).not.toBeNull()
   expect(reveal?.parentElement).toBe(item('account')?.parentElement)
   expect(reveal?.nextElementSibling).toBe(item('workspaceBoard'))
-  expect(item('workspaceBoard')?.nextElementSibling).toBe(item('account'))
+  expect(item('workspaceBoard')?.nextElementSibling).toBe(item('settings'))
+  expect(item('settings')?.nextElementSibling).toBe(item('account'))
   act(() => useAppStore.setState({ activeView: 'tasks' }))
   expect(item('revealCurrent')).toBeNull()
   expect(item('workspaceBoard')).toBeNull()
+  expect(item('settings')?.nextElementSibling).toBe(item('account'))
 })
 
-it('hands focus to the account button when Reveal current goes away under focus', async () => {
+it('hands focus to the Settings button when Reveal current goes away under focus', async () => {
   renderRail()
   act(() => item('revealCurrent')?.focus())
   act(() => useAppStore.setState({ activeView: 'tasks' }))
   await settle()
-  expect(document.activeElement).toBe(item('account'))
+  expect(document.activeElement).toBe(item('settings'))
+})
+
+it('marks the Settings button as current instead of Account when Settings is active', () => {
+  renderRail()
+  expect(item('settings')?.getAttribute('aria-current')).toBeNull()
+  expect(item('account')?.getAttribute('aria-current')).toBeNull()
+
+  act(() => useAppStore.setState({ activeView: 'settings' }))
+  expect(item('settings')?.getAttribute('aria-current')).toBe('page')
+  expect(item('account')?.getAttribute('aria-current')).toBeNull()
+  expect(item('settings')?.getAttribute('tabindex')).toBe('0')
+})
+
+it('moves focus across Settings and Account with arrow keys without wrapping past Account', () => {
+  renderRail()
+  const settingsButton = item('settings')
+  const accountButton = item('account')
+  act(() => settingsButton?.focus())
+  expect(document.activeElement).toBe(settingsButton)
+
+  act(() => {
+    settingsButton?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  })
+  expect(document.activeElement).toBe(accountButton)
+
+  act(() => {
+    accountButton?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  })
+  expect(document.activeElement).toBe(accountButton)
+
+  act(() => {
+    accountButton?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+  })
+  expect(document.activeElement).toBe(settingsButton)
 })
 
 it('keeps focus on the rail when leaving Workspaces turns More back into Customize', async () => {
