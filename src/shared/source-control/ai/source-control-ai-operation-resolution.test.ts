@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveSourceControlAiForOperation } from './source-control-ai-operation-resolution'
+import { getCommitMessageAgentSpec } from './generation/commit-message-agent-spec'
+import { getTextGenerationModels } from './settings/source-control-ai-model-selection'
 import { getDefaultSourceControlAiSettings } from './settings/source-control-ai-settings'
 import type { CommitMessageAiModelCapability } from './generation/commit-message-ai-types'
 import type { SourceControlAiSettings } from './settings/source-control-ai-settings-types'
@@ -66,5 +68,28 @@ describe('resolveSourceControlAiForOperation with an account model listing', () 
         discoveredAtByAgentByHost: { local: { codex: dayAndAMinuteAgo } }
       })
     ).toBe('gpt-6.2-new')
+  })
+
+  it('keeps Codex Config default selectable alongside a fresh account listing', () => {
+    expect(resolveCodexModel({ selectedModelByAgent: { codex: 'default' } })).toBe('default')
+
+    const spec = getCommitMessageAgentSpec('codex')!
+    const pickerModels = getTextGenerationModels(
+      spec.models,
+      {
+        ...getDefaultSourceControlAiSettings(),
+        agentId: 'codex',
+        discoveredModelsByAgentByHost: { local: { codex: ACCOUNT_LISTING } },
+        discoveredAtByAgentByHost: { local: { codex: NOW } }
+      },
+      undefined,
+      'local',
+      'codex'
+    )
+    expect(pickerModels.map((model) => model.id)).toEqual([
+      'default',
+      'gpt-6.1-terra',
+      'gpt-6-luna'
+    ])
   })
 })
