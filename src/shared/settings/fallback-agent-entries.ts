@@ -67,7 +67,11 @@ export function fallbackModelRefusal(agent: string, model: string): string | und
 
 /** Whether `model` (on `agent`) offers `effort`, as a bot's launch keeps only offered efforts. */
 export function fallbackEffortOffered(agent: string, model: string, effort: string): boolean {
-  return optionsModelOffers(optionCatalogAgent(agent), model, { effort }).effort === effort
+  // An agent with no catalog here (a worker's configured alias) is checked once it resolves.
+  return (
+    !catalogOf(agent) ||
+    optionsModelOffers(optionCatalogAgent(agent), model, { effort }).effort === effort
+  )
 }
 
 /** The models Orca's launch catalog lists for `agent`, for the Settings picker. */
