@@ -1,8 +1,15 @@
 import { voiceModelUnloadDelayMs } from '../../shared/speech/models/voice-model-unload'
 import type { ModelManager } from './model-manager'
+import {
+  resolveCloudTranscriptionTarget,
+  type CloudTranscriptionTarget
+} from './cloud-transcription-target'
 import type { OpenAiTranscriptionSession } from './openai-transcription-client'
 import type { SttEventSink } from './stt-service'
 import type { SpawnSttWorkerProcess, SttWorkerProcess } from './stt-worker-process'
+
+/** A dictation uploads once at stop; an open mic uploads each phrase and posts its text itself. */
+export type CloudSttSession = Pick<OpenAiTranscriptionSession, 'feedAudio' | 'finish' | 'cancel'>
 
 // Each session holds its own stream on the shared recognizer; this bounds decode load and memory.
 export const MAX_STT_SESSIONS = 4
@@ -36,8 +43,10 @@ export type SttSession = {
   modelId: string
   /** Spellings this dictation's stream tells the engine to expect. */
   vocabulary: string[]
+  /** A conversation: the stream commits each phrase at its pause and posts partials while it is spoken. */
+  openMic: boolean
   engine: SttEngine | null
-  cloud: OpenAiTranscriptionSession | null
+  cloud: CloudSttSession | null
   phase: 'starting' | 'active' | 'stopping'
   stopPromise: Promise<void> | null
 }
@@ -55,11 +64,14 @@ export type SttSessionState = {
   prewarmFailedModelId: string | null
   /** Bumped by each pre-warm and unload; an older pre-warm that sees a newer one stops. */
   prewarmGeneration: number
+  /** Reads the key only when audio is ready to upload. */
+  resolveCloudTarget: (modelId: string) => Promise<CloudTranscriptionTarget>
 }
 
 export function createSttSessionState(
   modelManager: ModelManager,
-  spawnWorker: SpawnSttWorkerProcess
+  spawnWorker: SpawnSttWorkerProcess,
+  resolveCloudTarget = resolveCloudTranscriptionTarget
 ): SttSessionState {
   return {
     spawnWorker,
@@ -70,7 +82,8 @@ export function createSttSessionState(
     idleTeardownTimer: null,
     idleUnloadMs: voiceModelUnloadDelayMs(undefined),
     prewarmFailedModelId: null,
-    prewarmGeneration: 0
+    prewarmGeneration: 0,
+    resolveCloudTarget
   }
 }
 

@@ -168,6 +168,23 @@ export const getExperimentalSearchEntry = createLocalizedCatalog(
       },
       activityCenter: getActivityCenterSearchEntry(),
       ephemeralVms: getEphemeralVmsSearchEntry(),
+      liveCall: {
+        title: translate('settings.experimental.liveCall.title', 'Call in chats'),
+        description: translate(
+          'settings.experimental.liveCall.description',
+          'Talk to a chat with the microphone open. Each thing you say is sent to its agent when you pause.'
+        ),
+        keywords: [
+          ...translateSearchKeyword(
+            'auto.components.settings.experimental.search.0d24759f14',
+            'experimental'
+          ),
+          ...translateSearchKeyword('settings.experimental.liveCall.kw.call', 'call'),
+          ...translateSearchKeyword('settings.experimental.liveCall.kw.voice', 'voice'),
+          ...translateSearchKeyword('settings.experimental.liveCall.kw.microphone', 'microphone'),
+          ...translateSearchKeyword('settings.experimental.liveCall.kw.speech', 'speech')
+        ]
+      },
       bunAotRuntime: {
         title: translate('settings.experimental.bunAotRuntime.title', 'Bun AOT runtime'),
         description: translate(

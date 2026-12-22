@@ -45,8 +45,12 @@ function cleanTranscriptEvents(sink: SttEventSink, clean: (text: string) => stri
 export class SttService {
   private readonly state: SttSessionState
 
-  constructor(modelManager: ModelManager, spawnWorker: SpawnSttWorkerProcess) {
-    this.state = createSttSessionState(modelManager, spawnWorker)
+  constructor(
+    modelManager: ModelManager,
+    spawnWorker: SpawnSttWorkerProcess,
+    resolveCloudTarget?: SttSessionState['resolveCloudTarget']
+  ) {
+    this.state = createSttSessionState(modelManager, spawnWorker, resolveCloudTarget)
     modelManager.setProgressCallback((modelId) => {
       if (sileroVadLanded(modelManager, modelId)) {
         void this.reloadForVad()
@@ -76,7 +80,8 @@ export class SttService {
     sink: SttEventSink,
     terms: readonly DictationTerm[] = [],
     owner = 'desktop',
-    voice?: Partial<DictationTextSettings>
+    voice?: Partial<DictationTextSettings>,
+    options: { openMic?: boolean } = {}
   ): Promise<void> {
     const clean = createDictationTextPipeline(getCatalogModel(modelId), voice, terms)
     return startSttDictation(
@@ -85,7 +90,8 @@ export class SttService {
       clean ? cleanTranscriptEvents(sink, clean) : sink,
       dictationVocabulary(terms),
       owner,
-      voice?.dictationLanguage
+      voice?.dictationLanguage,
+      options.openMic === true
     )
   }
 
