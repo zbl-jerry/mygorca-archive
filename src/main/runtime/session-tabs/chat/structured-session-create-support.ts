@@ -151,7 +151,7 @@ export abstract class OrcaRuntimeWithGetStructuredAgentSessionCreateSupport exte
           context: {
             launchEnv: NodeJS.ProcessEnv
             location: AgentSessionExecutionLocation
-            sessionId?: string | null
+            sessionId?: string
           },
           permissionMode?: string
         ) => AgentSessionAccountHome | Promise<AgentSessionAccountHome>)

@@ -16,9 +16,6 @@ import { normalizeCodexRuntimeSelection } from '../../../codex-accounts/account-
 import { getCompatibleSelectedCodexHomePath } from '../../../ipc/pty/host-env/codex-home'
 import { agentSessionRefusalError } from '../../../../shared/agent-session/failures/agent-session-wire-refusals'
 
-// Widens the resolver's optional sessionId (a catalog read has none) without a type assertion.
-const NO_SESSION: string | null = null
-
 export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRuntimeWithStructuredSessionCliWriterHost {
   // Single-flight and memoized per host Codex selection so concurrent/repeated non-Codex spawns prepare once.
   private preparedNonCodexChatCodexHome: {
@@ -48,7 +45,7 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     if (!registration) {
       return null
     }
-    return async ({ launchEnv, location, sessionId = NO_SESSION }, permissionMode?: string) =>
+    return async ({ launchEnv, location, sessionId = '' }, permissionMode?: string) =>
       registration.resolveAccountHome(
         {
           launchEnv,
