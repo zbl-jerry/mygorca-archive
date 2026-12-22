@@ -1,7 +1,7 @@
 import { RateLimitServiceExplicitProviderCycles } from './service-explicit-provider-cycles'
 import * as readingFetch from './antigravity-reading-fetch'
 import { providerDisabledUsageSnapshot } from './disabled-usage-snapshot'
-import { MIN_REFETCH_MS } from './service-types'
+import { MIN_REFETCH_MS, type ActiveRateLimitProvider } from './service-types'
 import * as cf from './service-claude-freshness'
 
 type FetchCycle = (signal: AbortSignal) => Promise<void>
@@ -19,6 +19,7 @@ type BooleanQueuedFlag =
   | 'deepseekOnlyFetchQueued'
 
 export abstract class RateLimitServiceFetchQueue extends RateLimitServiceExplicitProviderCycles {
+  protected readonly resetReads = new Set<ActiveRateLimitProvider>()
   private missingKimiFetchQueued = false
 
   protected clearQueuedKimiFetch(): void {
@@ -58,6 +59,9 @@ export abstract class RateLimitServiceFetchQueue extends RateLimitServiceExplici
       !this.isWithinRefetchLimit(this.antigravityFetchStartedAt)
     ) {
       void this.fetchAntigravityOnly({ force: options?.force ?? false }).catch(() => {})
+    }
+    if (!this.isFetching || options?.scheduled) {
+      this.resetReads.clear()
     }
     if (this.isFetching) {
       if (options?.force || options?.scheduled) {
