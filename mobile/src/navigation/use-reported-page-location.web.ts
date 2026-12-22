@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useGlobalSearchParams, useSegments } from 'expo-router'
 import { usePageBridgeClient } from '../transport/connection/client-context.web'
 import { firstParam, readWorkspaceRouteExecutionHost } from './route-param-reader'
@@ -8,8 +8,10 @@ import { stringifyRouteHref } from './route-href'
 import { STANDALONE_SESSION_PARAM } from './host-stack-navigation'
 import { useWorkspacePeerRouteSupport } from './use-workspace-peer-route-support.web'
 
-// Tell the shell which session this document shows, so it can treat a notification for it as already seen.
-export function useReportedPageLocation(): void {
+// Tell the shell which session this document shows, so it can treat a notification for it as already seen,
+// and the stack that led there, so a document that replaces this one can rebuild it. `trail` is null when it cannot be rebuilt.
+// Nothing is reported while `settling`: the shell would take the missing stack as one to forget.
+export function useReportedPageLocation(trail: readonly string[] | null, settling: boolean): void {
   const client = usePageBridgeClient()
   const supportsPeerRoutes = useWorkspacePeerRouteSupport()
   const segments = useSegments()
@@ -38,9 +40,27 @@ export function useReportedPageLocation(): void {
       expectedPeerFingerprint: firstParam(params.expectedPeerFingerprint)
     })
   )
+  const trailKey = trail === null ? null : trail.join('\n')
+  // Keyed on the joined hrefs so a new array with the same entries does not re-notify.
+  const stableTrail = useMemo(
+    () => (trailKey === null ? undefined : [...(trail ?? [])]),
+    [trailKey]
+  )
   useEffect(() => {
+    if (settling) {
+      return
+    }
     client.notifyPageLocation(
-      !supportsPeerRoutes && firstParam(params.expectedPeerFingerprint) ? host : pinned
+      !supportsPeerRoutes && firstParam(params.expectedPeerFingerprint) ? host : pinned,
+      stableTrail
     )
-  }, [client, pinned, supportsPeerRoutes, params.expectedPeerFingerprint, host])
+  }, [
+    client,
+    pinned,
+    supportsPeerRoutes,
+    params.expectedPeerFingerprint,
+    host,
+    stableTrail,
+    settling
+  ])
 }

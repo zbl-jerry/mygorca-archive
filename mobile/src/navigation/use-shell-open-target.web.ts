@@ -12,10 +12,15 @@ import { usePageBridgeClient } from '../transport/connection/client-context.web'
 import { createRefusalReporter, handOffRoute, servedHere } from './route-handoff.web'
 import { paramExecutionHost } from './host-stack-route-match'
 import { isStandaloneSessionHref } from './host-stack-navigation'
+import { seedTrailPane } from './restore/session-trail-pane'
 
 type StackState = ReturnType<typeof Navigator.useContext>['state']
 type StackRoute = { name: string; params?: object }
-type OpenSplice = { target: string; state: object }
+type OpenSplice = {
+  target: string | null
+  state: object
+  panes?: readonly (readonly [routeKey: string, paneKey: string])[]
+}
 
 function openTargetOf(route: BridgeInitRoute | null | undefined): string {
   return route?.params?.[BRIDGE_OPEN_ROUTE_PARAM] ?? ''
@@ -81,6 +86,47 @@ function planOpenSplice(
   return { target, state: { ...state, index: routes.length - 1, routes } }
 }
 
+// Rebuild the stack the replaced document had, so Back still returns through the screens that led here.
+// All of it or none: a stack missing an entry would send Back somewhere the user never was.
+function planTrailSplice(
+  state: StackState,
+  linking: ExpoLinkingOptions | undefined,
+  route: BridgeInitRoute | null | undefined,
+  opensHere: (target: string) => boolean
+): OpenSplice | null {
+  const [only, ...others] = state.routes
+  const trail = route?.trail
+  if (only === undefined || others.length > 0 || !route || !trail) {
+    return null
+  }
+  // The shell sends the last place as `open` too, for when this stack cannot be rebuilt; the stack already ends there.
+  const { [BRIDGE_OPEN_ROUTE_PARAM]: _reopen, ...ownParams }: Record<string, unknown> = {
+    ...only.params
+  }
+  const routes: object[] = []
+  const panes: (readonly [string, string])[] = []
+  for (const [index, href] of trail.entries()) {
+    const own = index === 0 && decodedPathnameOf(href) === decodedPathnameOf(route.pathname)
+    const opened =
+      own || opensHere(href) ? stackRouteForHref(href, linking, state.routeNames) : null
+    if (opened === null) {
+      return null
+    }
+    // The document's own screen keeps the params its shell gave it.
+    const key = own ? only.key : `${opened.name}-restored-${index}`
+    routes.push(own ? { ...only, params: { ...opened.params, ...ownParams } } : { ...opened, key })
+    const paneKey = new URL(href, 'orca-page://document').searchParams.get('paneKey')
+    if (paneKey) {
+      panes.push([key, paneKey])
+    }
+  }
+  return {
+    target: openTargetOf(route) || null,
+    state: { ...state, index: routes.length - 1, routes },
+    panes
+  }
+}
+
 function decodedPathnameOf(href: string): string {
   try {
     return decodeURIComponent(new URL(href, 'orca-page://document').pathname)
@@ -101,14 +147,19 @@ export function useShellOpenTarget(): boolean {
   const container = useNavigationContainerRef()
   const { state, navigation } = Navigator.useContext()
   const linking = use(RouterConfigContext)?.linking
-  const [splice] = useState(() =>
-    planOpenSplice(state, linking, (target) => opensInDocument(client, target))
-  )
+  const [splice] = useState(() => {
+    const opensHere = (target: string): boolean => opensInDocument(client, target)
+    return (
+      planTrailSplice(state, linking, client.getShellSession()?.route, opensHere) ??
+      planOpenSplice(state, linking, opensHere)
+    )
+  })
   const [opening, setOpening] = useState(splice !== null)
 
   // Seeded navigation state can no longer be rewritten by the router, so splice before the first paint.
   useLayoutEffect(() => {
     if (opening && splice !== null) {
+      splice.panes?.forEach(([routeKey, paneKey]) => seedTrailPane(routeKey, paneKey))
       navigation.dispatchSync({ type: 'RESET', payload: splice.state })
       setOpening(false)
     }
