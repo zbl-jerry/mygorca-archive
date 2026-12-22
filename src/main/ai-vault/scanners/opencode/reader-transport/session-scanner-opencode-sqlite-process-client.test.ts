@@ -90,6 +90,58 @@ describe('OpenCode SQLite process teardown', () => {
     expect(launcher.kill).not.toHaveBeenCalled()
   })
 
+  it('reassembles a Markdown response split across SQLite process frames', async () => {
+    vi.useRealTimers()
+    const launcher = mockSpawnedLauncher()
+    const client = createOpenCodeSqliteProcessClient({ executable: 'wsl.exe', args: [] })
+    launcher.stdin.once('data', (bytes: Buffer) => {
+      const { id } = JSON.parse(bytes.toString())
+      launcher.stdout.write(`${JSON.stringify({ id, ok: true, markdownChunk: 'first\n\n' })}\n`)
+      launcher.stdout.write(`${JSON.stringify({ id, ok: true, value: '    last  ' })}\n`)
+    })
+    try {
+      expect(await client.conversationMarkdown({ dbPath: '/db', sessionId: 'chat' })).toBe(
+        'first\n\n    last  '
+      )
+    } finally {
+      client.dispose()
+    }
+  })
+
+  it('serves a history read while a Devin export occupies a worker, then retires only the export', async () => {
+    const exportProcess = mockSpawnedLauncher()
+    const client = createOpenCodeSqliteProcessClient({
+      executable: 'wsl.exe',
+      args: [],
+      requestTimeoutMs: 1_000
+    })
+    const pending = expect(
+      client.conversationMarkdown({ dbPath: '/devin.db', sessionId: 'large', agent: 'devin' })
+    ).rejects.toThrow('timed out')
+    await vi.advanceTimersByTimeAsync(0)
+    const preview = mockSpawnedLauncher()
+    preview.stdin.on('data', (bytes: Buffer) => {
+      const { id } = JSON.parse(bytes.toString())
+      preview.stdout.write(`${JSON.stringify({ id, ok: true, value: { messageCount: 1 } })}\n`)
+    })
+    const read = () =>
+      client.readNativeChat({ kind: 'native-signal', dbPath: '/db', sessionId: 'other' })
+    try {
+      await expect(read()).resolves.toEqual({ messageCount: 1 })
+      await vi.advanceTimersByTimeAsync(1000)
+      await pending
+      expect(exportProcess.stdin.writableEnded).toBe(true)
+      expect(preview.stdin.writableEnded).toBe(false)
+      await expect(read()).resolves.toEqual({ messageCount: 1 })
+    } finally {
+      client.dispose()
+      for (const launcher of [exportProcess, preview]) {
+        launcher.exitCode = 0
+        launcher.emit('exit', 0, null)
+      }
+    }
+  })
+
   it('kills a launcher that outlives the EOF grace', async () => {
     const launcher = await spawnThenRetire()
 
