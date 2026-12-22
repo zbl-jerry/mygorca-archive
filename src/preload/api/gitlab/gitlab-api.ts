@@ -189,6 +189,7 @@ export type GitLabApi = {
       path: string
       iid: number
       type: 'issue' | 'mr'
+      preview?: boolean
     }
   ) => Promise<Omit<GitLabWorkItem, 'repoId'> | null>
 }
