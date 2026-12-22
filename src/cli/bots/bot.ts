@@ -9,9 +9,17 @@ import {
 } from '../../shared/bot-roster'
 import type { BotConnectors } from '../../shared/bot-event-sources'
 import type { CommandHandler, HandlerContext } from '../dispatch/dispatch'
-import { getOptionalStringFlag, getPresentStringFlag } from '../arguments/flags'
+import {
+  getOptionalPromptFlag,
+  getOptionalStringFlag,
+  getPresentStringFlag,
+  getRequiredStringFlag
+} from '../arguments/flags'
+import { BOT_AGENTS } from '../../shared/bots/bot-agents'
+import { ORCA_SESSION_ADDRESS_PREFIX } from '../../shared/agent-session/identity/orca-session-address-prefix'
+import type { AgentSendResult } from '../../shared/agent-conversations/agent-conversation-contracts'
 import { printResult } from '../output/command-result-output'
-import { RuntimeClientError } from '../runtime/connection/types'
+import { RuntimeClientError, RuntimeRpcFailureError } from '../runtime/connection/types'
 import { callerChat } from '../automations/automation-caller-chat'
 import { formatBotChats, type BotChatsResult } from './bot-chats-format'
 import { formatBotAsks, type BotAsksResult } from './bot-asks-format'
@@ -84,6 +92,35 @@ export async function findBot(
   }
 }
 
+function promptSendError(error: unknown, sessionId: string): RuntimeClientError {
+  const cause =
+    error instanceof RuntimeClientError
+      ? error
+      : new RuntimeClientError(
+          'runtime_error',
+          error instanceof Error ? error.message : String(error)
+        )
+  const data: Record<string, unknown> = {
+    ...(cause.data && typeof cause.data === 'object' ? cause.data : {}),
+    sessionId
+  }
+  // Replaying the combined command could start another chat and send twice.
+  delete data.originalCommand
+  const requestId = data.orchestrationRequestId
+  const next =
+    typeof requestId === 'string'
+      ? `Check \`orca agent wait ${requestId}\` on the same host before sending again.`
+      : 'Check the chat before sending again.'
+  const message = `Chat ${ORCA_SESSION_ADDRESS_PREFIX}${sessionId} started, but prompt delivery could not be confirmed. ${cause.message} ${next}`
+  if (cause instanceof RuntimeRpcFailureError) {
+    return new RuntimeRpcFailureError({
+      ...cause.response,
+      error: { ...cause.response.error, message, data }
+    })
+  }
+  return new RuntimeClientError(cause.code, message, data)
+}
+
 export const BOT_HANDLERS: Record<string, CommandHandler> = {
   'bot new-chat': async ({ flags, client, json }) => {
     const selector = getPresentStringFlag(flags, 'bot')
@@ -129,6 +166,49 @@ export const BOT_HANDLERS: Record<string, CommandHandler> = {
     const botToken = readInjectedBotToken()
     const result = await callBots<BotAsksResult>(client, 'bots.asks', botToken ? { botToken } : {})
     printResult(result, json, (value) => formatBotAsks(value))
+  },
+  'bot chats new': async ({ flags, client, json }) => {
+    const selector = getRequiredStringFlag(flags, 'bot')
+    const prompt = getOptionalPromptFlag(flags)
+    const agent = getPresentStringFlag(flags, 'agent')
+    if (agent !== undefined && !BOT_AGENTS.some((known) => known === agent)) {
+      throw new RuntimeClientError(
+        'invalid_argument',
+        `Unknown --agent ${agent}. A bot can run on: ${BOT_AGENTS.join(', ')}`
+      )
+    }
+    const bot = await findBot(client, selector)
+    const started = await callBots<{ sessionId: string }>(client, 'bots.session.start', {
+      botId: bot.id,
+      ...(agent ? { agent } : {})
+    })
+    const id = started.result.sessionId.startsWith(ORCA_SESSION_ADDRESS_PREFIX)
+      ? started.result.sessionId
+      : `${ORCA_SESSION_ADDRESS_PREFIX}${started.result.sessionId}`
+    const chat = `Started a new chat with ${bot.name}: ${id}`
+    if (!prompt) {
+      printResult(started, json, () => chat)
+      return
+    }
+    const sessionId = id.slice(ORCA_SESSION_ADDRESS_PREFIX.length)
+    const sent = await client
+      .call<AgentSendResult>('agent.send', { id, text: prompt })
+      .catch((error: unknown) => {
+        throw promptSendError(error, sessionId)
+      })
+    if (sent.result.status === 'refused') {
+      throw new RuntimeClientError(
+        sent.result.code,
+        `${sent.result.message} The chat ${id} was started, but the prompt was not sent.`,
+        { sessionId }
+      )
+    }
+    const { requestId } = sent.result.receipt
+    printResult(
+      { ...started, result: { ...started.result, requestId } },
+      json,
+      () => `${chat}\nPrompt accepted. Request ID: ${requestId}`
+    )
   },
   'bot chats open': async ({ flags, client, json }) => {
     const chatId = getOptionalStringFlag(flags, 'chat')

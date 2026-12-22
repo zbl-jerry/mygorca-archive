@@ -88,6 +88,15 @@ export const BOT_COMMAND_SPECS: CommandSpec[] = [
     allowedFlags: [...GLOBAL_FLAGS]
   },
   {
+    path: ['bot', 'chats', 'new'],
+    summary: 'Start a bot chat with an optional agent override and first message',
+    usage: 'orca bot chats new --bot <name> [--agent <id>] [--prompt <text>] [--json]',
+    allowedFlags: [...GLOBAL_FLAGS, 'bot', 'agent', 'prompt'],
+    notes: [
+      'Reuses an open empty chat when possible. Use the session ID with `orca agent send`. With --prompt, use the returned request ID with `orca agent wait` on the same host.'
+    ]
+  },
+  {
     path: ['bot', 'chats', 'open'],
     summary: "Open one of a bot's chats in its tab bar, by the id `orca bot chats` prints",
     usage: 'orca bot chats open <chat-id> [--bot <name>] [--focus] [--json]',
