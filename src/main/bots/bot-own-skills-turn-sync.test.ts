@@ -137,7 +137,8 @@ describe('mid-chat own-skill copy sync on Windows Antigravity', () => {
         endFirstRun: async () => {},
         memory: createBotMemoryRecord(localBotHomeFilesystem),
         setHome: async () => bot,
-        homeCleared: async () => {}
+        homeCleared: async () => {},
+        update: async () => bot
       },
       chats: NO_BOT_CHAT_JOURNAL,
       work: { turnNote: async () => null, handedOver: noop, turnEnded: noop },
