@@ -35,6 +35,7 @@ import {
   resetAvatarRequestsForTests,
   setWaitingPicture,
   startAvatarRequest,
+  stopBotPictureGeneration,
   useWaitingPicture,
   type AvatarRequestHost
 } from './avatar-generation-requests'
@@ -133,6 +134,49 @@ describe('avatar generation requests', () => {
     expect(again.result.current.run).toEqual({ kind: 'idle' })
     await land(made)
     expect(waitingFor(BOT_KEY)).toBeNull()
+  })
+
+  it("stops a bot's run with its picker closed, drops the late result, and lets the next run land", async () => {
+    const landFirst = nextRun()
+    const { id } = startFor({ kind: 'bot', bot: bot() })
+    releaseAvatarRequest(id)
+
+    stopBotPictureGeneration({ hostId: 'local', id: 'b1' })
+    await landFirst(made)
+    await flush()
+
+    expect(mocks.cancel).toHaveBeenCalledWith({ requestId: id })
+    expect(waitingFor(BOT_KEY)).toBeNull()
+    expect(mocks.toast).not.toHaveBeenCalled()
+
+    const landSecond = nextRun()
+    startFor({ kind: 'bot', bot: bot() })
+    await landSecond(made)
+    await flush()
+
+    expect(waitingFor(BOT_KEY)).toEqual({ png: 'CROPPED', description: 'a fox' })
+  })
+
+  it('stops a run with its picker open and puts that host back to idle', () => {
+    nextRun()
+    const { host: at } = startFor({ kind: 'bot', bot: bot() })
+
+    stopBotPictureGeneration({ hostId: 'local', id: 'b1' })
+
+    expect(at.ended).toHaveBeenCalledTimes(1)
+    expect(at.failed).not.toHaveBeenCalled()
+  })
+
+  it("leaves another bot's run alone", async () => {
+    const land = nextRun()
+    startFor({ kind: 'bot', bot: bot({ id: 'b2' }) })
+
+    stopBotPictureGeneration({ hostId: 'local', id: 'b1' })
+    await land(made)
+    await flush()
+
+    expect(mocks.cancel).not.toHaveBeenCalled()
+    expect(waitingFor(NEW_BOT_KEY)).toEqual({ png: 'CROPPED', description: 'a fox' })
   })
 
   it('tries again with the same description from a picker mounted later, unless text was typed', async () => {
