@@ -3,11 +3,13 @@ import { safeFit, safeFitAndThen } from '@/lib/pane-manager/terminal-fit/pane-fi
 import { getFitOverrideForPty } from '@/lib/pane-manager/terminal-fit/mobile-fit-overrides'
 import { waitForTerminalReplayWritesParsed } from '../../snapshots/replay-guard'
 import {
+  ABORT_TRUNCATED_CONTROL_STRING,
   POST_REPLAY_LIVE_AGENT_SNAPSHOT_RESET,
   POST_REPLAY_LIVE_SNAPSHOT_RESET,
   POST_REPLAY_LIVE_TUI_RESET,
   POST_REPLAY_DEAD_TUI_RESET,
   POST_REPLAY_REATTACH_RESET,
+  REPLAY_BASELINE_TERMINAL_RESET,
   RESET_AFTER_BYTE_GAP,
   buildKittyKeyboardRestore
 } from '../../../../../../shared/terminal/protocol/input-modes/terminal-mode-reset-profiles'
@@ -30,6 +32,10 @@ import { restoredSnapshotPaintsPrintableContent } from '../../snapshots/restored
 import { recordTerminalFreezeBreadcrumb } from '../../render-health/diagnostics/terminal-freeze-breadcrumbs'
 
 import type { ConnectPanePtySession } from '../connect-pane-pty-session'
+
+const ESC = '\x1b'
+const CSI_ERASE_SEQUENCE = new RegExp(`${ESC}\\[[0-3]?[JK]`, 'gu')
+const ALT_SCREEN_ENTER_SEQUENCE = new RegExp(`${ESC}\\[\\?(?:1049|1047|47)h`, 'u')
 
 export function bindHiddenOutputRestoreSnapshot(session: ConnectPanePtySession): void {
   // Abandonment discards bytes the mirror already scanned; restore its Kitty flags into xterm after grounding.
@@ -159,11 +165,23 @@ export function bindHiddenOutputRestoreSnapshot(session: ConnectPanePtySession):
               readProposedTerminalCols(session.pane)
             )
           // Why: an imageless success is not proof the pane is empty; normal replay clears screen and scrollback.
-          const snapshotCarriesNoImage =
-            snapshot.alternateScreen !== true && snapshot.data === '' && !snapshot.scrollbackAnsi
+          const snapshotCarriesNoImage = !restoredSnapshotPaintsPrintableContent(snapshot)
           if (snapshotCarriesNoImage) {
-            // An imageless result still follows a byte gap; ground its pen with the live profile because no repaint resets it.
-            session.writeReplayData(RESET_AFTER_BYTE_GAP)
+            // Restore buffer selection and mode negotiation from escape-only snapshots without erasing painted cells.
+            const rawModeRestore = snapshot.frameRestoreAnsi ?? snapshot.data
+            const modeRestoreAnsi = rawModeRestore.replace(CSI_ERASE_SEQUENCE, '')
+            const bufferSwitchAnsi =
+              snapshot.alternateScreen === true &&
+              !session.isPaneOnAlternateScreen() &&
+              !ALT_SCREEN_ENTER_SEQUENCE.test(modeRestoreAnsi)
+                ? '\x1b[?1049h'
+                : snapshot.alternateScreen === false && session.isPaneOnAlternateScreen()
+                  ? '\x1b[?1049l'
+                  : ''
+            const baselineReset = modeRestoreAnsi
+              ? `${ABORT_TRUNCATED_CONTROL_STRING}${REPLAY_BASELINE_TERMINAL_RESET}`
+              : RESET_AFTER_BYTE_GAP
+            session.writeReplayData(`${baselineReset}${bufferSwitchAnsi}${modeRestoreAnsi}`)
             session.requestRemoteProgramRedraw('restore-imageless')
           } else {
             for (const replayChunk of buildMainModelSnapshotReplayWrites(snapshot, {

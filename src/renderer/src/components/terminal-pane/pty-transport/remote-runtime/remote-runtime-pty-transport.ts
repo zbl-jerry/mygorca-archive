@@ -3254,6 +3254,7 @@ export function createRemoteRuntimePtyTransport(
     let transportClosed = false
     let subscriptionAttached = false
     let subscriptionSnapshotHadContent = false
+    let initialSubscriptionSnapshotPending = true
     // Why: the ack can arrive before subscribeTerminal resolves; install replays in that order.
     let installedStream: RemoteRuntimeMultiplexedTerminal | null = null
     // Why: viewport handed to subscribe; a resize during the round-trip falls back to the refresh-only one-shot RPC, replayed through the stream below once current.
@@ -3290,7 +3291,14 @@ export function createRemoteRuntimePtyTransport(
           // Why: an empty snapshot can still carry a pending mid-escape tail that must replay so the next live chunk completes it.
           if ((data || meta?.pendingEscapeTailAnsi) && isCurrentSubscription()) {
             // Why printable: a host model holding only mode/cursor bytes paints a cursor-only pane.
-            subscriptionSnapshotHadContent ||= restoredSnapshotPaintsPrintableContent({ data })
+            const isInitialReconnectSnapshot =
+              initialSubscriptionSnapshotPending && expectedRecoveryEpoch !== undefined
+            initialSubscriptionSnapshotPending = false
+            const paintsPrintable = restoredSnapshotPaintsPrintableContent({ data })
+            subscriptionSnapshotHadContent ||= paintsPrintable
+            if (isInitialReconnectSnapshot && !paintsPrintable && !meta?.pendingEscapeTailAnsi) {
+              return
+            }
             if (subscribedPtyId && bufferPtyShutdownReplayData(subscribedPtyId, data)) {
               return
             }
@@ -3378,6 +3386,7 @@ export function createRemoteRuntimePtyTransport(
           if (!isCurrentSubscription()) {
             return
           }
+          initialSubscriptionSnapshotPending = false
           if (installedStream) {
             // Why: hosts without a subscribed ack never reach the ack replay.
             replayRecoveryDeferredViewport(installedStream)
