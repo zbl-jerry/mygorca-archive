@@ -42,6 +42,7 @@ import { updateBotReporting } from './bot-update-reporting'
 import { useBotPictureSetting } from '../settings/bots/use-bot-picture-setting'
 import { BotChatsSkeleton } from './BotChatsSkeleton'
 import { BotChatsPersonFilter } from './BotChatsPersonFilter'
+import { useBotChatMarkLookup } from './use-bot-chat-mark'
 import { botPersonPickName, useBotPeoplePick } from './BotPersonPickItems'
 import {
   botChatPickParam,
@@ -106,7 +107,8 @@ export function BotChatsTab({
   const pick = botPersonPick(entries, picked)
   const own = entries?.[0] !== undefined && sameBotPersonPick(pick, entries[0].pick)
   const pickName = entries && !own ? botPersonPickName(pick, entries) : null
-  const chats = useMemo(() => orderChatsTab(tree.chats), [tree.chats])
+  const isMarked = useBotChatMarkLookup(bot)
+  const chats = useMemo(() => orderChatsTab(tree.chats, isMarked), [tree.chats, isMarked])
   // Its home's chats and runs, and each listed worker's own workspace.
   const stopWorkspaces = useMemo(
     () => [

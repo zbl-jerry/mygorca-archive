@@ -159,6 +159,7 @@ export const UiUpdateFields = lazyZodSchema(() =>
       botSidebarView: BotSidebarViewParam.optional(),
       botsVisibleHostIds: z.array(z.string()).nullable().optional(),
       botChatFolds: z.record(z.string(), z.enum(['open', 'folded'])).optional(),
+      botChatMarks: z.record(z.string(), z.literal(true)).optional(),
       botItemActivityMarks: BotItemActivityMarksParam.optional(),
       activityMarkSeeds: StringArray.optional(),
       agentsShowChildAgents: z.boolean().optional(),

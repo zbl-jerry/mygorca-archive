@@ -213,11 +213,17 @@ export function botChatListView(
   }
 }
 
-/** The Chats tab's one list: chats with something going (replying, waiting on the owner, or a worker
- *  running) first, then the rest; newest first in each. */
-export function orderChatsTab(chats: readonly BotChatTreeChat[]): BotChatTreeChat[] {
+/** The Chats tab's one list: marked chats first, then chats with something going (replying, waiting
+ *  on the owner, or a worker running), then the rest; newest first in each. */
+export function orderChatsTab(
+  chats: readonly BotChatTreeChat[],
+  isMarked?: (chatId: string) => boolean
+): BotChatTreeChat[] {
   return [...chats].sort(
-    (a, b) => Number(chatIsGoing(b)) - Number(chatIsGoing(a)) || b.lastActiveAt - a.lastActiveAt
+    (a, b) =>
+      Number(isMarked?.(b.chatId) === true) - Number(isMarked?.(a.chatId) === true) ||
+      Number(chatIsGoing(b)) - Number(chatIsGoing(a)) ||
+      b.lastActiveAt - a.lastActiveAt
   )
 }
 
