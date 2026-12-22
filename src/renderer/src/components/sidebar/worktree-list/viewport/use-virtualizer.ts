@@ -9,6 +9,7 @@ import {
   estimateRenderRowSize,
   extractWorktreeVirtualRowIndexes,
   getStickyHeaderIndexes,
+  isPinnedHeaderRow,
   type ActiveStickyIndexes,
   getVirtualRowIndex,
   WORKTREE_SIDEBAR_VIRTUAL_ROW_GAP
@@ -48,7 +49,9 @@ export function useWorktreeListVirtualizer(args: {
   const hasHostHeaders = stickyHeaderIndexes.some(
     (index) => renderRows[index]?.type === 'host-header'
   )
+  const hasPinnedHeader = stickyHeaderIndexes.some((index) => isPinnedHeaderRow(renderRows[index]))
   const activeStickyRef = useRef<ActiveStickyIndexes>({
+    pinnedIndex: null,
     hostIndex: null,
     groupIndex: null,
     hostPush: null,
@@ -171,7 +174,7 @@ export function useWorktreeListVirtualizer(args: {
     overscan: 10,
     gap: WORKTREE_SIDEBAR_VIRTUAL_ROW_GAP,
     // Why: the sticky group header lives inside the virtual list, so scroll math needs the same top inset as the DOM reveal.
-    scrollPaddingStart: getWorktreeSidebarRevealTopInset(hasHostHeaders),
+    scrollPaddingStart: getWorktreeSidebarRevealTopInset(hasHostHeaders, hasPinnedHeader),
     // Why: seed scrollOffset from the ref (not 0) so the first getVirtualItems() after remount picks the right rows.
     initialOffset: () => scrollOffsetRef.current,
     scrollToFn: smoothReveal.scrollTo,

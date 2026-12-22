@@ -21,7 +21,7 @@ import { PINNED_GROUP_KEY } from '../../../../../../shared/sidebar-list/sections
 import '../../workspace-status/presentation/workspace-status'
 import { getWorkspaceStatusFromGroupKey } from '../../../../../../shared/workspace/status/workspace-statuses'
 import { translateWorkspaceStatusHeaderLabel } from '../../workspace-status/presentation/workspace-board-status-label'
-import { getStickyHeaderRowProps, type StickyPushRange } from '../viewport/virtual-rows'
+import type { StickyPushRange } from '../viewport/virtual-rows'
 import { canCollapseSectionHeader, getSidebarHeaderVisual } from './header-visuals'
 import { resolveProjectGroupHeaderColor } from './project-header-color'
 import { ProjectHeaderActions } from './ProjectHeaderActions'
@@ -45,11 +45,15 @@ import {
   ProjectGroupHeaderMenu
 } from './project-group-header-actions'
 import { RepoHeaderMenuScope, RepoHeaderRepoButtons } from './repo-header-project-actions'
-import { shouldIgnoreRepoHeaderToggle, toggleSectionHeaderCollapse } from './header-event-guards'
+import { toggleSectionHeaderCollapse } from './header-event-guards'
 import { SectionHeaderCollapseAffordance } from './SectionHeaderCollapseAffordance'
 import { getWorktreeOptionId } from './option-dom'
 import type { SectionHeaderRowContext } from './section-header-row-context'
 import type { Translate } from '@/i18n/use-translate'
+import {
+  getSectionHeaderRowHandlers,
+  getSectionHeaderStickyPresentation
+} from './section-header-row-surface'
 
 export function renderWorktreeSectionHeaderRow(
   args: {
@@ -57,6 +61,7 @@ export function renderWorktreeSectionHeaderRow(
     row: GroupHeaderRow
     vItem: VirtualItem
     isActiveStickyHeader: boolean
+    hasStickyPinned: boolean
     hasStickyHost: boolean
     stickyPush: StickyPushRange | null
     hasHeaderTopSpacing: boolean
@@ -170,6 +175,28 @@ export function renderWorktreeSectionHeaderRow(
       onToggle={toggleHeader}
     />
   ) : null
+  const { stickyProps, stickyStyle } = getSectionHeaderStickyPresentation({
+    vItem,
+    isActiveStickyHeader,
+    isPinnedHeader,
+    hasStickyPinned: args.hasStickyPinned,
+    hasStickyHost: args.hasStickyHost,
+    stickyPush: args.stickyPush
+  })
+  const isHeaderActionable = canToggle || isPinnedHeader
+  const rowHandlers = getSectionHeaderRowHandlers({
+    ctx,
+    headerDrag,
+    row,
+    isPinnedHeader,
+    isHeaderActionable,
+    headerRepo,
+    isDraggableRepoHeader,
+    isDraggableProjectGroupHeader,
+    projectGroupDragIdForHeader,
+    headerWorkspaceStatus,
+    toggleHeader
+  })
   return (
     <div
       key={vItem.key}
@@ -180,19 +207,17 @@ export function renderWorktreeSectionHeaderRow(
       data-worktree-sticky-header-active={isActiveStickyHeader ? '' : undefined}
       data-index={vItem.index}
       ref={args.measureVirtualRowElement}
+      data-worktree-pinned-header={isPinnedHeader ? '' : undefined}
       className={cn(
         'left-0 right-0',
         // Why: drop the inter-group spacer once the header pins so it sits flush at top (see getActiveStickyHeaderIndexForScroll).
         args.hasHeaderTopSpacing && !isActiveStickyHeader && 'pt-1',
         isActiveStickyHeader
-          ? cn(
-              'sticky z-20 bg-worktree-sidebar',
-              // Why: when a host card is pinned, the group tier pins flush beneath it, not at the viewport top.
-              args.hasStickyHost ? 'top-[35px]' : '-top-px'
-            )
+          ? cn('sticky bg-worktree-sidebar', isPinnedHeader ? 'z-40' : 'z-20')
           : 'absolute top-0'
       )}
-      {...getStickyHeaderRowProps(vItem, isActiveStickyHeader, args.stickyPush)}
+      {...stickyProps}
+      style={stickyStyle}
     >
       <ProjectHeaderHostTooltip label={label} context={hostContext}>
         <RepoHeaderMenuScope
@@ -205,10 +230,19 @@ export function renderWorktreeSectionHeaderRow(
           <div
             id={getWorktreeOptionId(row.key)}
             // Why: a header with nothing to toggle is not a button; `group` keeps its host label nameable.
-            role={canToggle ? 'button' : hostContext ? 'group' : undefined}
-            tabIndex={canToggle ? 0 : undefined}
-            aria-label={hostContext ? `${label} — ${hostContext.label}` : undefined}
-            aria-expanded={showHeaderCollapseAffordance ? !isHeaderCollapsed : undefined}
+            role={isHeaderActionable ? 'button' : hostContext ? 'group' : undefined}
+            tabIndex={isHeaderActionable ? 0 : undefined}
+            aria-label={
+              hostContext ? `${label} — ${hostContext.label}` : isPinnedHeader ? label : undefined
+            }
+            aria-haspopup={isPinnedHeader ? 'dialog' : undefined}
+            aria-expanded={
+              isPinnedHeader
+                ? undefined
+                : showHeaderCollapseAffordance
+                  ? !isHeaderCollapsed
+                  : undefined
+            }
             data-root-project-header-key={rootProjectHeaderKey}
             data-root-project-header-host={rootProjectHeaderKey ? (row.hostId ?? '') : undefined}
             data-root-project-header-section-end={
@@ -265,51 +299,7 @@ export function renderWorktreeSectionHeaderRow(
                   ? getProjectGroupHeaderPaddingLeft(row.projectGroupDepth ?? 0)
                   : sectionPaddingLeft
             }}
-            onDragOver={
-              isPinnedHeader
-                ? ctx.onWorkspacePinDragOver
-                : headerWorkspaceStatus
-                  ? (event) => ctx.onWorkspaceStatusDragOver(event, headerWorkspaceStatus)
-                  : undefined
-            }
-            onDragLeave={
-              isPinnedHeader
-                ? ctx.onWorkspacePinDragLeave
-                : headerWorkspaceStatus
-                  ? ctx.onWorkspaceStatusDragLeave
-                  : undefined
-            }
-            onDrop={
-              headerWorkspaceStatus
-                ? (event) => ctx.onWorkspaceStatusDrop(event, headerWorkspaceStatus)
-                : undefined
-            }
-            onPointerDown={
-              isDraggableRepoHeader && headerRepo
-                ? (event) => headerDrag.repoDrag.onHandlePointerDown(event, headerRepo)
-                : isDraggableProjectGroupHeader && projectGroupDragIdForHeader
-                  ? (event) =>
-                      headerDrag.projectGroupDrag.onHandlePointerDown(
-                        event,
-                        projectGroupDragIdForHeader
-                      )
-                  : undefined
-            }
-            onClick={(event) => {
-              if (!shouldIgnoreRepoHeaderToggle(event)) {
-                toggleHeader(event)
-              }
-            }}
-            onKeyDown={
-              canToggle
-                ? (e) => {
-                    if (!shouldIgnoreRepoHeaderToggle(e) && (e.key === 'Enter' || e.key === ' ')) {
-                      e.preventDefault()
-                      toggleHeader(e)
-                    }
-                  }
-                : undefined
-            }
+            {...rowHandlers}
           >
             {/* Stretch the title’s grab area to row height; action attributes exclude buttons while padding still arms drag. */}
             <div

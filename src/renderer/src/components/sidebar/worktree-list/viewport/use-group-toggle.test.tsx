@@ -34,7 +34,9 @@ const recordedAnchor: NonNullable<VirtualizedScrollAnchor> = {
   scrollTop: 300
 }
 
-function renderToggle(activeSticky: Pick<ActiveStickyIndexes, 'groupIndex' | 'hostIndex'>) {
+function renderToggle(
+  activeSticky: Pick<ActiveStickyIndexes, 'groupIndex' | 'hostIndex' | 'pinnedIndex'>
+) {
   const scrollElement = document.createElement('div')
   const scrollAnchorRef: React.MutableRefObject<VirtualizedScrollAnchor> = { current: null }
   scrollElement.addEventListener(VIRTUALIZED_SCROLL_ANCHOR_RECORD_EVENT, () => {
@@ -55,14 +57,22 @@ function renderToggle(activeSticky: Pick<ActiveStickyIndexes, 'groupIndex' | 'ho
 
 describe('useGroupToggleWithScrollAnchor', () => {
   it('lands a section collapse on the pinned heading before the next visible section', () => {
-    const { result, scrollAnchorRef, toggleGroup } = renderToggle({ groupIndex: 1, hostIndex: 0 })
+    const { result, scrollAnchorRef, toggleGroup } = renderToggle({
+      groupIndex: 1,
+      hostIndex: 0,
+      pinnedIndex: null
+    })
     result.current.toggleGroupWithScrollAnchor('a')
     expect(toggleGroup).toHaveBeenCalledWith('a')
     expect(scrollAnchorRef.current?.fallbackKeys).toEqual(['hdr:a', 'host:local', 'wt:a2', 'hdr:b'])
   })
 
   it('records collapse-all through the same pinned-heading anchor', () => {
-    const { result, scrollAnchorRef } = renderToggle({ groupIndex: 1, hostIndex: null })
+    const { result, scrollAnchorRef } = renderToggle({
+      groupIndex: 1,
+      hostIndex: null,
+      pinnedIndex: null
+    })
     result.current.recordSectionToggleScrollAnchor()
     expect(scrollAnchorRef.current).toEqual({
       ...recordedAnchor,
@@ -71,7 +81,11 @@ describe('useGroupToggleWithScrollAnchor', () => {
   })
 
   it('keeps lineage toggles on the visible-row fallbacks', () => {
-    const { result, scrollAnchorRef, toggleGroup } = renderToggle({ groupIndex: 1, hostIndex: 0 })
+    const { result, scrollAnchorRef, toggleGroup } = renderToggle({
+      groupIndex: 1,
+      hostIndex: 0,
+      pinnedIndex: null
+    })
     render(<button type="button" onClick={result.current.getLineageToggleHandler('lineage:a1')} />)
     fireEvent.click(screen.getByRole('button'))
     expect(toggleGroup).toHaveBeenCalledWith('lineage:a1')

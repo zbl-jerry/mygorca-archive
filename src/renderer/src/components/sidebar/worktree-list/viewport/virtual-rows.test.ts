@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import type { VirtualItem } from '@tanstack/react-virtual'
 import type { ExecutionHostId } from '../../../../../../shared/execution-host/execution-host'
 import type { RenderRow } from '../listing/render-row'
+import { PINNED_GROUP_KEY } from '../../../../../../shared/sidebar-list/sections/group-keys'
 import {
+  extractWorktreeVirtualRowIndexes,
   getActiveStickyIndexesForScroll,
   getStickyHeaderIndexes,
-  getStickyHeaderRowProps
+  getStickyHeaderRowProps,
+  getStickyHeaderTopOffset
 } from './virtual-rows'
 
 function hostRow(hostId: ExecutionHostId): RenderRow {
@@ -24,6 +27,16 @@ function hostRow(hostId: ExecutionHostId): RenderRow {
 
 function groupRow(key: string): RenderRow {
   return { type: 'header', key, label: key, count: 1, icon: { kind: 'project' } }
+}
+
+function pinnedRow(): RenderRow {
+  return {
+    type: 'header',
+    key: PINNED_GROUP_KEY,
+    label: 'Pinned',
+    count: 1,
+    icon: { kind: 'pinned' }
+  }
 }
 
 function virtualItem(index: number, start: number, size: number): VirtualItem {
@@ -45,6 +58,7 @@ describe('getActiveStickyIndexesForScroll', () => {
     })
 
     expect(active).toEqual({
+      pinnedIndex: null,
       hostIndex: 0,
       groupIndex: 1,
       hostPush: { start: 564, end: 600 },
@@ -63,6 +77,7 @@ describe('getActiveStickyIndexesForScroll', () => {
         virtualItems: [virtualItem(0, 0, 34), virtualItem(1, 300, 46)]
       })
     ).toEqual({
+      pinnedIndex: null,
       hostIndex: null,
       groupIndex: 0,
       hostPush: null,
@@ -101,6 +116,156 @@ describe('getActiveStickyIndexesForScroll', () => {
         virtualItems: [virtualItem(0, 0, 34), virtualItem(1, 300, 34)]
       })
     ).toMatchObject({ groupIndex: 0, groupPush: null })
+  })
+
+  it('keeps the pinned header at the top while groups pin below it', () => {
+    const rows = [pinnedRow(), groupRow('a')]
+    const items = [virtualItem(0, 0, 28), virtualItem(1, 300, 34)]
+    const stickyHeaderIndexes = getStickyHeaderIndexes(rows)
+    const atTop = getActiveStickyIndexesForScroll({
+      rows,
+      rangeStartIndex: 0,
+      scrollOffset: 0,
+      stickyHeaderIndexes,
+      virtualItems: items
+    })
+    expect(atTop).toEqual({
+      pinnedIndex: 0,
+      hostIndex: null,
+      groupIndex: null,
+      hostPush: null,
+      groupPush: null
+    })
+
+    const atGroupSlot = getActiveStickyIndexesForScroll({
+      rows,
+      rangeStartIndex: 0,
+      scrollOffset: 272,
+      stickyHeaderIndexes,
+      virtualItems: items
+    })
+    expect(atGroupSlot).toMatchObject({ pinnedIndex: 0, hostIndex: null, groupIndex: 1 })
+  })
+
+  it('activates a host-scoped pinned copy only when its flow position reaches the top', () => {
+    const rows = [hostRow('ssh:build'), pinnedRow(), hostRow('local'), pinnedRow()]
+    const stickyHeaderIndexes = getStickyHeaderIndexes(rows)
+    const items = [
+      virtualItem(0, 0, 42),
+      virtualItem(1, 42, 28),
+      virtualItem(2, 600, 42),
+      virtualItem(3, 642, 28)
+    ]
+
+    expect(
+      getActiveStickyIndexesForScroll({
+        rows,
+        rangeStartIndex: 0,
+        scrollOffset: 0,
+        stickyHeaderIndexes,
+        virtualItems: items
+      })
+    ).toEqual({
+      pinnedIndex: null,
+      hostIndex: 0,
+      groupIndex: null,
+      hostPush: { start: 564, end: 600 },
+      groupPush: null
+    })
+
+    expect(
+      getActiveStickyIndexesForScroll({
+        rows,
+        rangeStartIndex: 1,
+        scrollOffset: 42,
+        stickyHeaderIndexes,
+        virtualItems: items
+      })
+    ).toEqual({
+      pinnedIndex: 1,
+      hostIndex: 0,
+      groupIndex: null,
+      hostPush: { start: 536, end: 572 },
+      groupPush: null
+    })
+
+    // The outgoing pinned copy stays pinned until the next of-host copy reaches its slot.
+    expect(
+      getActiveStickyIndexesForScroll({
+        rows,
+        rangeStartIndex: 2,
+        scrollOffset: 590,
+        stickyHeaderIndexes,
+        virtualItems: items
+      })
+    ).toMatchObject({ pinnedIndex: 1, hostIndex: 2, hostPush: null })
+
+    expect(
+      getActiveStickyIndexesForScroll({
+        rows,
+        rangeStartIndex: 3,
+        scrollOffset: 642,
+        stickyHeaderIndexes,
+        virtualItems: items
+      })
+    ).toMatchObject({ pinnedIndex: 3, hostIndex: 2, hostPush: null })
+  })
+
+  it('pushes host and group under a pinned tier before the next host takes its slot', () => {
+    const rows = [hostRow('ssh:build'), pinnedRow(), groupRow('a'), hostRow('local')]
+    const items = [
+      virtualItem(0, 0, 42),
+      virtualItem(1, 42, 28),
+      virtualItem(2, 80, 34),
+      virtualItem(3, 600, 42)
+    ]
+    expect(
+      getActiveStickyIndexesForScroll({
+        rows,
+        rangeStartIndex: 2,
+        scrollOffset: 560,
+        stickyHeaderIndexes: getStickyHeaderIndexes(rows),
+        virtualItems: items
+      })
+    ).toEqual({
+      pinnedIndex: 1,
+      hostIndex: 0,
+      groupIndex: 2,
+      hostPush: { start: 536, end: 572 },
+      groupPush: { start: 508, end: 572 }
+    })
+  })
+
+  it('offsets each sticky tier below the pinned header', () => {
+    expect(
+      getStickyHeaderTopOffset({ tier: 'pinned', hasPinnedTier: true, hasHostTier: true })
+    ).toBe(-1)
+    expect(getStickyHeaderTopOffset({ tier: 'host', hasPinnedTier: true, hasHostTier: true })).toBe(
+      27
+    )
+    expect(
+      getStickyHeaderTopOffset({ tier: 'group', hasPinnedTier: true, hasHostTier: true })
+    ).toBe(63)
+    expect(
+      getStickyHeaderTopOffset({ tier: 'group', hasPinnedTier: true, hasHostTier: false })
+    ).toBe(27)
+    expect(
+      getStickyHeaderTopOffset({ tier: 'group', hasPinnedTier: false, hasHostTier: true })
+    ).toBe(35)
+  })
+})
+
+describe('extractWorktreeVirtualRowIndexes', () => {
+  it('keeps the active pinned copy mounted even when later groups are pinned', () => {
+    const rows = [pinnedRow(), groupRow('a'), groupRow('b')]
+    const stickyHeaderIndexes = getStickyHeaderIndexes(rows)
+    const indexes = extractWorktreeVirtualRowIndexes({
+      range: { startIndex: 2, endIndex: 2, overscan: 0, count: rows.length },
+      rows,
+      stickyHeaderIndexes
+    })
+    expect(indexes).toContain(0)
+    expect(indexes).toContain(2)
   })
 })
 
