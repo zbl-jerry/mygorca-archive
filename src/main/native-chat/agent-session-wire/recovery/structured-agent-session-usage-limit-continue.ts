@@ -62,7 +62,8 @@ export class StructuredAgentSessionUsageLimitContinue {
   private readonly schedule: UsageLimitSweepSchedule
   private shown = new Set<string>()
   private readonly limitedProviders: UsageLimitProviderTracker
-  private readonly fallback: Fallback
+  /** Also moves a chat whose agent could not start, ended mid-turn or lost its provider. */
+  readonly fallback: Fallback
   private readonly limitReached = new AutomaticSwitchLimitReachedDeduper()
   private readonly startedAt: number
   private readonly told = new Set<(sessionId?: string) => void>()

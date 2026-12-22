@@ -35,6 +35,7 @@ import type { JournalInputRead, JournalInputReadResult } from './journal-input-r
 import type { HostUsageLimitCut } from '../agent-session-wire/recovery/structured-agent-session-usage-limit-chain'
 import type { JournalStatusState } from './journal-status-state'
 import type { NativeChatOrcaStopCut } from '../../../shared/native-chat/transcript/continuation/native-chat-orca-stop-cut'
+import type { HostUnresponsiveCut } from './journal-sql-unresponsive-cut'
 import type {
   JournalStatusIndicatorRead,
   JournalStatusIndicators
@@ -98,6 +99,7 @@ export type JournalSqlPointRead = {
     | { kind: 'usage-limit-sweep-cut' }
     | { kind: 'usage-limit-cut-bounded'; maxRows: number }
     | { kind: 'orca-stop-cut' }
+    | { kind: 'unresponsive-cut' }
     | { kind: 'input-read'; operation: JournalInputRead }
     | { kind: 'metadata' }
     | { kind: 'item'; itemId: string }
@@ -156,6 +158,7 @@ export type JournalSqlPointReadResult =
   | { kind: 'usage-limit-sweep-cut'; cut: HostUsageLimitCut | null }
   | { kind: 'usage-limit-cut-bounded'; bounded: boolean; cut: HostUsageLimitCut | null }
   | { kind: 'orca-stop-cut'; cut: NativeChatOrcaStopCut | null }
+  | { kind: 'unresponsive-cut'; cut: HostUnresponsiveCut | null }
   | { kind: 'input-read'; result: JournalInputReadResult }
   | {
       kind: 'metadata'

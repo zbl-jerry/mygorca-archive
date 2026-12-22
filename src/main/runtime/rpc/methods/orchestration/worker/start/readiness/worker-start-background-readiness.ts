@@ -20,6 +20,7 @@ import type { WorkerSetupReceipt } from '../placement/worker-placement-topology'
 import type { SetupEndWatch } from './worker-setup-end-watch'
 import { watchStructuredSetup, type StructuredSetupWait } from './structured-setup-background-wait'
 import { registerWorkerStartWait } from './worker-start-waits'
+import { nextOutput } from './worker-start-next-output'
 import { TUI_IDLE_QUIESCENCE_MS } from '../../../../../../terminal/wait/terminal-idle-policy'
 import { WORKER_AWAITING_AGENT_STAGE } from '../../../../../../orchestration/db/worker-dispatch/worker-awaiting-agent-stage'
 
@@ -136,14 +137,14 @@ async function watch(start: AwaitingWorkerStart, signal: AbortSignal, clock: Rea
     return
   }
   const ptyId = () => workerPanePtyId(runtime, terminalHandle, start.readiness)
+  let blocked = start.blockedReason
   // The clock ran out, or Setup failed and no agent will start: either way the start ends here.
   const expire = async () => {
     await (clock.setupFailed()
       ? start.fail(new Error('Setup failed, so its agent never started.'), 'setup_wait')
-      : failNeverReady(start))
+      : failNeverReady(start, blocked === undefined))
   }
   try {
-    let blocked = start.blockedReason
     if (blocked) {
       await reportBlockedWorkerStart(
         runtime,
@@ -290,7 +291,7 @@ function readyClock(setupEnd: SetupEndWatch | null, launchedAt: number): ReadyCl
 }
 
 /** Ten minutes on, the start fails once with what its screen shows; the terminal stays for a look. */
-async function failNeverReady(start: AwaitingWorkerStart): Promise<void> {
+async function failNeverReady(start: AwaitingWorkerStart, unresponsive: boolean): Promise<void> {
   const { runtime, db, dispatchId, terminalHandle } = start
   const screen = await readWorkerStartScreen(runtime, terminalHandle)
   const worker = db.getWorkerDispatch(dispatchId)
@@ -308,8 +309,13 @@ async function failNeverReady(start: AwaitingWorkerStart): Promise<void> {
     'agent_readiness',
     `Its agent wasn't ready within ${deadlineText()}, so Orca never typed its brief.`
   )
-  reportNeverReadyWorkerStart(db, failed, screen, (handle, type) =>
-    runtime.notifyMessageArrived(handle, type)
+  // An agent that never answered moves to a fallback agent; one held on a person's screen does not.
+  reportNeverReadyWorkerStart(
+    db,
+    failed,
+    screen,
+    (handle, type) => runtime.notifyMessageArrived(handle, type),
+    unresponsive ? workerAgentFallbackHandOff(runtime) : undefined
   )
 }
 
@@ -319,27 +325,4 @@ async function stillBlocked({ runtime, terminalHandle }: AwaitingWorkerStart): P
     .waitForTerminal(terminalHandle, { condition: 'tui-idle', launchReadiness: true, timeoutMs: 1 })
     .catch(() => null)
   return probe?.satisfied === false && probe.blockedReason !== undefined
-}
-
-/** Resolves on the pane's next output, its exit or an abort, whichever is first. */
-function nextOutput(
-  runtime: Pick<OrcaRuntimeService, 'subscribeToTerminalData' | 'waitForTerminal'>,
-  handle: string,
-  ptyId: string | null,
-  signal: AbortSignal
-): Promise<void> {
-  const stop = new AbortController()
-  return new Promise<void>((resolve) => {
-    if (signal.aborted) {
-      resolve()
-      return
-    }
-    const unsubscribe = ptyId ? runtime.subscribeToTerminalData(ptyId, () => resolve()) : () => {}
-    signal.addEventListener('abort', () => resolve(), { once: true, signal: stop.signal })
-    runtime.waitForTerminal(handle, { condition: 'exit', signal: stop.signal }).then(
-      () => resolve(),
-      () => resolve()
-    )
-    stop.signal.addEventListener('abort', () => unsubscribe())
-  }).finally(() => stop.abort())
 }

@@ -31,6 +31,7 @@ import {
   readJournalSqlUsageLimitCutBounded,
   readJournalSqlOrcaStopCut
 } from './journal-sql-status-cuts'
+import { readJournalSqlUnresponsiveCut } from './journal-sql-unresponsive-cut'
 import { readTerminalUsageLimitStatus } from './journal-sql-usage-limit-lookup'
 import { readJournalSqlSweepCut } from './journal-sql-signed-out-continue'
 import { readJournalSqlStatusState } from './journal-sql-status-state'
@@ -209,8 +210,12 @@ function read(
     case 'usage-limit-cut':
     case 'usage-limit-sweep-cut':
     case 'usage-limit-cut-bounded':
-    case 'orca-stop-cut': {
+    case 'orca-stop-cut':
+    case 'unresponsive-cut': {
       const state = new JournalSqlStatusContext(scope)
+      if (operation.kind === 'unresponsive-cut') {
+        return { kind: 'unresponsive-cut', cut: readJournalSqlUnresponsiveCut(state) }
+      }
       if (operation.kind === 'usage-limit-cut-bounded') {
         return {
           kind: 'usage-limit-cut-bounded',
