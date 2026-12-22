@@ -8,8 +8,6 @@ import type {
   BrowserGeolocationResult,
   BrowserInterceptEnableResult,
   BrowserInterceptDisableResult,
-  BrowserCaptureStartResult,
-  BrowserCaptureStopResult,
   BrowserConsoleResult,
   BrowserNetworkLogResult
 } from '../../../shared/browser/runtime/runtime-browser-contracts'
@@ -32,6 +30,10 @@ import {
   type AgentBrowserConsoleOutput,
   type AgentBrowserNetworkOutput
 } from './observation/agent-browser-log-entries'
+import {
+  assertBrowserPasswordAgentMayRead,
+  claimBrowserPasswordAgentScript
+} from '../../browser-passwords/browser-password-agent-page-guard'
 import { BrowserWindow } from 'electron'
 import { applyAgentViewport } from './commands/agent-browser-viewport'
 
@@ -146,7 +148,9 @@ export class AgentBrowserBridge extends AgentBrowserBridgeInteractionCommands {
     worktreeId?: string,
     browserPageId?: string
   ): Promise<BrowserInterceptEnableResult> {
-    return this.enqueueTargetedCommand(worktreeId, browserPageId, async (sessionName) => {
+    return this.enqueueTargetedCommand(worktreeId, browserPageId, async (sessionName, target) => {
+      // A route sees the sign-in request, password included.
+      assertBrowserPasswordAgentMayRead(target.webContentsId, '`intercept enable`')
       const urlPattern = patterns?.[0] ?? '**/*'
       const args = ['network', 'route', urlPattern]
       const result = (await this.execAgentBrowser(
@@ -192,42 +196,6 @@ export class AgentBrowserBridge extends AgentBrowserBridgeInteractionCommands {
   }
 
   // TODO: Per-request continue/block requires agent-browser support.
-
-  async captureStart(
-    worktreeId?: string,
-    browserPageId?: string
-  ): Promise<BrowserCaptureStartResult> {
-    return this.enqueueTargetedCommand(worktreeId, browserPageId, async (sessionName) => {
-      const result = (await this.execAgentBrowser(sessionName, [
-        'network',
-        'har',
-        'start'
-      ])) as BrowserCaptureStartResult
-      const session = this.sessions.get(sessionName)
-      if (session) {
-        session.activeCapture = true
-      }
-      return result
-    })
-  }
-
-  async captureStop(
-    worktreeId?: string,
-    browserPageId?: string
-  ): Promise<BrowserCaptureStopResult> {
-    return this.enqueueTargetedCommand(worktreeId, browserPageId, async (sessionName) => {
-      const result = (await this.execAgentBrowser(sessionName, [
-        'network',
-        'har',
-        'stop'
-      ])) as BrowserCaptureStopResult
-      const session = this.sessions.get(sessionName)
-      if (session) {
-        session.activeCapture = false
-      }
-      return result
-    })
-  }
 
   async consoleLog(
     limit?: number,
@@ -285,6 +253,7 @@ export class AgentBrowserBridge extends AgentBrowserBridgeInteractionCommands {
       worktreeId,
       browserPageId,
       async (sessionName, target) => {
+        claimBrowserPasswordAgentScript(target.webContentsId, 'exec')
         try {
           const result = await this.execAgentBrowser(sessionName, args, { cliArgv: true })
           this.notePassthroughFrameScope(sessionName, target.webContentsId, args, result)
