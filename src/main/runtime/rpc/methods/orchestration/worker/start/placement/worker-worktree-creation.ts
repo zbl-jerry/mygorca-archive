@@ -155,6 +155,7 @@ export async function createWorkerWorktree(args: {
   promisedAgentChat?: boolean
   onWorkspaceCreated?: (worktreeId: string) => void
   launchPreferences?: AgentLaunchPreferences
+  acceptedEfforts?: readonly string[]
   startupPrompt?: string
   onStartupPromptCarry?: (carried: boolean) => void
   effects: WorkerEffect[]
@@ -209,7 +210,8 @@ export async function createWorkerWorktree(args: {
           startupSuppressUpdatePrompt: true,
           ...(args.startupPrompt ? { startupPrompt: args.startupPrompt } : {}),
           ...(args.onStartupPromptCarry ? { onStartupPromptCarry: args.onStartupPromptCarry } : {}),
-          ...(args.launchPreferences ? { startupLaunchPreferences: args.launchPreferences } : {})
+          ...(args.launchPreferences ? { startupLaunchPreferences: args.launchPreferences } : {}),
+          ...(args.acceptedEfforts ? { startupAcceptedEfforts: args.acceptedEfforts } : {})
         }
       : {}),
     activate: false,

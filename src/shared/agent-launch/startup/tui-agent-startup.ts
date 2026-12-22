@@ -54,6 +54,7 @@ type AgentStartupPlanArgs = {
   antigravityAgentViewOnStart?: true
   /** Orca pastes a prompt or draft into this launch after start rather than carrying it on the line. */
   pastesPromptAfterStart?: boolean
+  acceptedEfforts?: readonly string[]
 }
 
 export function buildAgentStartupPlan(args: AgentStartupPlanArgs): AgentStartupPlan | null {
@@ -79,7 +80,8 @@ function planAgentStartup(args: AgentStartupPlanArgs): AgentStartupPlan | null {
     // Agent View on Start takes whatever Orca types or pastes after start; an argv prompt reaches the composer.
     suppressAntigravityAgentView:
       args.antigravityAgentViewOnStart &&
-      Boolean(args.suppressStartupUpdatePrompt || args.pastesPromptAfterStart)
+      Boolean(args.suppressStartupUpdatePrompt || args.pastesPromptAfterStart),
+    acceptedEfforts: args.acceptedEfforts
   })
   if (!baseCommand.ok) {
     return null
@@ -244,6 +246,7 @@ export function buildAgentDraftLaunchPlan(args: {
   sessionOptions?: Record<string, SessionOptionValue>
   sessionOptionsOverrideAgentArgs?: boolean
   isRemote?: boolean
+  acceptedEfforts?: readonly string[]
 }): AgentDraftLaunchPlan | null {
   const { agent, draft, cmdOverrides, platform } = args
   const shell = resolveStartupShell(platform, args.shell)
@@ -260,7 +263,8 @@ export function buildAgentDraftLaunchPlan(args: {
     agentArgs: args.agentArgs,
     sessionOptions: args.sessionOptions,
     sessionOptionsOverrideAgentArgs: args.sessionOptionsOverrideAgentArgs,
-    isRemote: args.isRemote
+    isRemote: args.isRemote,
+    acceptedEfforts: args.acceptedEfforts
   })
   if (!baseCommand.ok) {
     return null

@@ -31,7 +31,8 @@ export function agentLaunchFolderWorkspaceCreator(
     launchSource,
     paneKey,
     options,
-    accountEnv
+    accountEnv,
+    acceptedEfforts
   }) => {
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: AgentLaunch validated this payload before selecting its create factory.
     const params = create as FolderWorkspaceCreateParams
@@ -56,9 +57,10 @@ export function agentLaunchFolderWorkspaceCreator(
       launchSource,
       startupPaneKey: paneKey,
       startupLaunchPreferences: startupAgent
-        ? toAgentLaunchPreferences(options, startupAgent)
+        ? toAgentLaunchPreferences(options, startupAgent, acceptedEfforts)
         : undefined,
       ...(startupSessionOptions ? { startupSessionOptions } : {}),
+      ...(acceptedEfforts ? { startupAcceptedEfforts: acceptedEfforts } : {}),
       startupAccountEnv: accountEnv ? { ...accountEnv } : undefined,
       onWorkspaceCreated,
       onStartupTerminalCreated: (terminal) => {

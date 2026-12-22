@@ -193,6 +193,7 @@ async function buildRuntimeAgentTerminalStartupOptions(
           ...(opts.extraAgentArgs !== undefined ? { extraAgentArgs: opts.extraAgentArgs } : {}),
           shell: agentLaunchQuotingShell(runtime),
           sessionOptions: sessionOptions ?? host.toSessionOptions(opts.launchPreferences),
+          ...(opts.acceptedEfforts ? { acceptedEfforts: opts.acceptedEfforts } : {}),
           ...(opts.suppressStartupUpdatePrompt ? { suppressStartupUpdatePrompt: true } : {})
         })
       ),

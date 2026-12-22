@@ -80,6 +80,9 @@ export abstract class OrcaRuntimeWithGroupFolderSetup extends OrcaRuntimeWithGet
             sessionOptions:
               inputs?.startupSessionOptions ??
               this.toAgentSessionOptions(inputs?.startupLaunchPreferences),
+            ...(inputs?.startupAcceptedEfforts
+              ? { acceptedEfforts: inputs.startupAcceptedEfforts }
+              : {}),
             launchSource,
             settings: store.getSettings(),
             getLaunchRuntime: (agent) => resolveStartupAgentLaunchRuntime(store, scope, agent)

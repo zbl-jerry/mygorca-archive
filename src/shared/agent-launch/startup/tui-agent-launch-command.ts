@@ -95,6 +95,8 @@ export function resolveAgentLaunchCommand(args: {
   suppressAntigravityAgentView?: boolean
   /** OS that runs the agent when `platform` only picks quoting; null when unreported. */
   agentHostPlatform?: NodeJS.Platform | null
+  /** Host-verified efforts for this launch's model (e.g. Antigravity discovered catalog). */
+  acceptedEfforts?: readonly string[]
 }): ResolvedAgentLaunchCommand {
   const override = args.cmdOverrides[args.agent]
   const command =
@@ -135,7 +137,8 @@ export function resolveAgentLaunchCommand(args: {
     !args.sessionOptionsOverrideAgentArgs,
     trailingTokens.tokens,
     modelContext,
-    effortContext
+    effortContext,
+    args.acceptedEfforts
   )
   if (override && args.sessionOptionsOverrideAgentArgs) {
     const overrideTokens = tokenizeStartupCommand(override, args.shell)
@@ -149,7 +152,8 @@ export function resolveAgentLaunchCommand(args: {
       false,
       overrideTokens.tokens,
       modelContext,
-      effortContext
+      effortContext,
+      args.acceptedEfforts
     )
     if (
       Object.entries(resolvedOptions.appliedValues).some(
