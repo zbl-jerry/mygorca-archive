@@ -12,6 +12,15 @@ import {
 import type { SectionHeaderRowContext } from './section-header-row-context'
 import { shouldIgnoreRepoHeaderToggle } from './header-event-guards'
 import type { WorktreeSidebarHeaderDrag } from '../drag/use-header-drag'
+import { translate } from '@/i18n/i18n'
+
+export function getSectionHeaderCollapseLabel(collapsed: boolean, title: string): string {
+  return translate(
+    collapsed ? 'sidebar.projectsSection.expand' : 'sidebar.projectsSection.collapse',
+    collapsed ? 'Expand {{title}}' : 'Collapse {{title}}',
+    { title }
+  )
+}
 
 export function getSectionHeaderStickyPresentation(args: {
   vItem: VirtualItem
@@ -92,29 +101,34 @@ export function getSectionHeaderRowHandlers(args: {
               headerDrag.projectGroupDrag.onHandlePointerDown(event, projectGroupDragIdForHeader)
           : undefined,
     onClick: (event) => {
-      if (shouldIgnoreRepoHeaderToggle(event)) {
-        return
-      }
       if (isPinnedHeader) {
-        ctx.onOpenPinnedPicker(event.currentTarget)
+        if (
+          event.target instanceof Element &&
+          event.target.closest('[data-repo-header-collapse-affordance]')
+        ) {
+          return
+        }
+        const anchor =
+          event.currentTarget.querySelector<HTMLElement>('[data-pinned-header-trigger]') ??
+          event.currentTarget
+        ctx.onOpenPinnedPicker(anchor)
         return
       }
-      toggleHeader(event)
+      if (!shouldIgnoreRepoHeaderToggle(event)) {
+        toggleHeader(event)
+      }
     },
-    onKeyDown: isHeaderActionable
-      ? (event) => {
-          if (
-            !shouldIgnoreRepoHeaderToggle(event) &&
-            (event.key === 'Enter' || event.key === ' ')
-          ) {
-            event.preventDefault()
-            if (isPinnedHeader) {
-              ctx.onOpenPinnedPicker(event.currentTarget)
-            } else {
+    onKeyDown:
+      isPinnedHeader || !isHeaderActionable
+        ? undefined
+        : (event) => {
+            if (
+              !shouldIgnoreRepoHeaderToggle(event) &&
+              (event.key === 'Enter' || event.key === ' ')
+            ) {
+              event.preventDefault()
               toggleHeader(event)
             }
           }
-        }
-      : undefined
   }
 }

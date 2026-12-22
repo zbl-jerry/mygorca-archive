@@ -20,7 +20,10 @@ import type { WorktreeOccurrencePlan } from '../../../../../../shared/sidebar-li
 import type { Repo } from '../../../../../../shared/repository/repo-types'
 import type { Worktree } from '../../../../../../shared/worktree/types'
 import type { ExecutionHostId } from '../../../../../../shared/execution-host/execution-host'
-import { useWorktreeActivityStatuses } from '../../workspace-card/activity/use-worktree-activity-statuses'
+import {
+  useHostScopedWorktreeActivityStatuses,
+  worktreeActivityKey
+} from '../../workspace-card/activity/use-worktree-activity-statuses'
 import { WorktreeParentPickerRow } from '../../workspace-actions/parenting/WorktreeParentPickerRow'
 import {
   clampWorktreeParentPickerIndex,
@@ -192,14 +195,15 @@ export function PinnedWorkspacePickerPopover({
     [scrollToOffset]
   )
 
-  const visibleWorktreeIds = useMemo(
+  const visibleWorktreeRefs = useMemo(
     () =>
-      virtualItems
-        .map((row) => filtered[row.index]?.worktree.id)
-        .filter((id): id is string => id !== undefined),
+      virtualItems.flatMap((row) => {
+        const candidate = filtered[row.index]
+        return candidate ? [{ id: candidate.worktree.id, hostId: candidate.executionHostId }] : []
+      }),
     [filtered, virtualItems]
   )
-  const statuses = useWorktreeActivityStatuses(visibleWorktreeIds)
+  const statuses = useHostScopedWorktreeActivityStatuses(visibleWorktreeRefs)
 
   const moveHighlight = useCallback(
     (nextIndex: number) => {
@@ -247,6 +251,7 @@ export function PinnedWorkspacePickerPopover({
         side="right"
         sideOffset={8}
         collisionPadding={PICKER_VIEWPORT_PADDING}
+        aria-label={t('sidebar.pinnedPicker.title', 'Pinned workspaces')}
         className="flex max-h-(--radix-popover-content-available-height) w-80 flex-col"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
@@ -311,7 +316,14 @@ export function PinnedWorkspacePickerPopover({
                       <WorktreeParentPickerRow
                         candidate={candidate.worktree}
                         repo={candidate.repo}
-                        status={statuses.get(candidate.worktree.id) ?? 'inactive'}
+                        status={
+                          statuses.get(
+                            worktreeActivityKey({
+                              id: candidate.worktree.id,
+                              hostId: candidate.executionHostId
+                            })
+                          ) ?? 'inactive'
+                        }
                         isCurrent={isActiveSidebarWorkspace(candidate.worktree, {
                           worktreeId: activeWorktreeId,
                           hostId: activeWorkspaceExecutionHostId

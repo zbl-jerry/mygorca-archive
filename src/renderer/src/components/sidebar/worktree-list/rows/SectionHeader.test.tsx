@@ -135,16 +135,22 @@ describe('renderWorktreeSectionHeaderRow', () => {
     const actions = container.querySelector('[data-repo-header-actions]')
     expect(actions).toBeNull()
 
-    const headerButton = container.querySelector('[role="button"]')
-    expect(headerButton?.getAttribute('aria-haspopup')).toBe('dialog')
+    const trigger = container.querySelector<HTMLButtonElement>('[data-pinned-header-trigger]')
+    expect(trigger?.tagName).toBe('BUTTON')
+    expect(trigger?.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(container.querySelector('[role="button"]')).toBeNull()
 
-    const affordance = container.querySelector('[data-repo-header-collapse-affordance]')
-    expect(affordance).not.toBeNull()
+    const affordance = container.querySelector<HTMLElement>(
+      '[data-repo-header-collapse-affordance]'
+    )
+    expect(affordance?.tagName).toBe('BUTTON')
+    expect(affordance?.getAttribute('aria-label')).toContain('Pinned')
+    expect(affordance?.getAttribute('aria-expanded')).toBe('false')
     expect(affordance?.getAttribute('class')).toContain('group-hover:bg-accent/50')
     expect(affordance?.getAttribute('class')).toContain('group-hover:text-foreground')
     // Collapsed keeps the chevron visible at rest so folded content stays discoverable.
     expect(affordance?.getAttribute('class')).not.toContain('can-hover:opacity-0')
-    expect(affordance?.previousElementSibling?.textContent).toBe('Pinned')
+    expect(affordance?.previousElementSibling).toBe(trigger)
 
     const svg = affordance?.querySelector('svg')
     expect(svg?.getAttribute('class')).toContain('-rotate-90')
@@ -154,7 +160,7 @@ describe('renderWorktreeSectionHeaderRow', () => {
     expect(toggleGroupWithScrollAnchor).toHaveBeenCalledWith(PINNED_GROUP_KEY)
   })
 
-  it('opens the pinned picker from row click or keyboard while the chevron toggles collapse', () => {
+  it('opens the pinned picker from its trigger or row while the separate chevron toggles collapse', () => {
     const toggleGroupWithScrollAnchor = vi.fn()
     const onOpenPinnedPicker = vi.fn()
     const onWorkspacePinDragOver = vi.fn()
@@ -178,10 +184,16 @@ describe('renderWorktreeSectionHeaderRow', () => {
       row
     })
 
-    const headerButton = container.querySelector<HTMLElement>('[data-workspace-pin-drop-target]')
-    expect(headerButton?.getAttribute('class')).toContain('bg-worktree-sidebar-accent')
+    const headerRow = container.querySelector<HTMLElement>('[data-workspace-pin-drop-target]')
+    expect(headerRow?.getAttribute('class')).toContain('bg-worktree-sidebar-accent')
+    const trigger = container.querySelector<HTMLButtonElement>('[data-pinned-header-trigger]')
+    expect(trigger?.tagName).toBe('BUTTON')
 
-    const affordance = container.querySelector('[data-repo-header-collapse-affordance]')
+    const affordance = container.querySelector<HTMLButtonElement>(
+      '[data-repo-header-collapse-affordance]'
+    )
+    expect(affordance?.tagName).toBe('BUTTON')
+    expect(affordance?.getAttribute('aria-expanded')).toBe('true')
     expect(affordance?.querySelector('svg')?.getAttribute('class')).not.toContain('-rotate-90')
     // Expanded hides the chevron until the row is hovered or focused.
     expect(affordance?.getAttribute('class')).toContain('can-hover:opacity-0')
@@ -192,15 +204,15 @@ describe('renderWorktreeSectionHeaderRow', () => {
     expect(toggleGroupWithScrollAnchor).toHaveBeenCalledWith('pinned:host:ssh:box')
     expect(onOpenPinnedPicker).not.toHaveBeenCalled()
 
-    fireEvent.click(headerButton!)
-    fireEvent.keyDown(headerButton!, { key: 'Enter' })
-    fireEvent.keyDown(headerButton!, { key: ' ' })
-    expect(onOpenPinnedPicker).toHaveBeenCalledTimes(3)
-    expect(onOpenPinnedPicker).toHaveBeenNthCalledWith(1, headerButton)
+    fireEvent.click(trigger!)
+    fireEvent.click(headerRow!)
+    expect(onOpenPinnedPicker).toHaveBeenCalledTimes(2)
+    expect(onOpenPinnedPicker).toHaveBeenNthCalledWith(1, trigger)
+    expect(onOpenPinnedPicker).toHaveBeenNthCalledWith(2, trigger)
     expect(toggleGroupWithScrollAnchor).toHaveBeenCalledTimes(1)
 
-    fireEvent.dragOver(headerButton!)
-    fireEvent.dragLeave(headerButton!)
+    fireEvent.dragOver(headerRow!)
+    fireEvent.dragLeave(headerRow!)
     expect(onWorkspacePinDragOver).toHaveBeenCalledTimes(1)
     expect(onWorkspacePinDragLeave).toHaveBeenCalledTimes(1)
   })

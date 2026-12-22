@@ -176,9 +176,6 @@ export const VirtualizedWorktreeViewport = React.memo(function VirtualizedWorktr
   }, [])
   const handlePinnedPickerOpenChange = useCallback((open: boolean) => {
     setPinnedPickerOpen(open)
-    if (!open) {
-      setPinnedPickerAnchor(null)
-    }
   }, [])
 
   const { virtualItems, measureVirtualRowElement } = useVirtualRowMeasurementSync({

@@ -162,18 +162,11 @@ export function extractWorktreeVirtualRowIndexes(args: {
   const host = getActiveStickyHeaderIndex(hostIndexes, args.range.startIndex)
   const pinnedIndexes = args.rows ? getPinnedStickyIndexes(args.rows, args.stickyHeaderIndexes) : []
   const pinned = getActiveStickyHeaderIndex(pinnedIndexes, args.range.startIndex)
-  const indexes = defaultRangeExtractor(args.range)
-  const missing: number[] = []
-  for (const index of [active, previous, host, pinned]) {
-    if (
-      index !== null &&
-      index < (missing[0] ?? indexes[0] ?? Number.POSITIVE_INFINITY) &&
-      !missing.includes(index)
-    ) {
-      missing.unshift(index)
-    }
-  }
-  return missing.length === 0 ? indexes : missing.concat(indexes)
+  const required = [active, previous, host, pinned].filter(
+    (index): index is number => index !== null
+  )
+  const indexes = new Set([...required, ...defaultRangeExtractor(args.range)])
+  return [...indexes].sort((left, right) => left - right)
 }
 
 export function getActiveStickyHeaderIndexForScroll(args: {

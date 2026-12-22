@@ -264,8 +264,18 @@ describe('extractWorktreeVirtualRowIndexes', () => {
       rows,
       stickyHeaderIndexes
     })
-    expect(indexes).toContain(0)
-    expect(indexes).toContain(2)
+    expect(indexes).toEqual([0, 1, 2])
+  })
+
+  it('retains an earlier host-scoped pinned copy regardless of insertion order', () => {
+    const rows = [hostRow('ssh:build'), pinnedRow(), groupRow('a'), groupRow('b')]
+    const stickyHeaderIndexes = getStickyHeaderIndexes(rows)
+    const indexes = extractWorktreeVirtualRowIndexes({
+      range: { startIndex: 3, endIndex: 3, overscan: 0, count: rows.length },
+      rows,
+      stickyHeaderIndexes
+    })
+    expect(indexes).toEqual([0, 1, 2, 3])
   })
 })
 
