@@ -18,18 +18,18 @@ import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire
 /** Chats an `alwaysNew` start opened for a caller that sends next: kept out of empty-chat reuse
  *  while still empty, so a plain New Chat cannot adopt the conversation a caller is about to write
  *  its first message into. In memory only, so a host restart releases the claim. */
-const claimedNewChats = new Set<string>()
-
-/** Bounds the claim set on hosts whose callers only ever start `alwaysNew` chats, so the
- *  empty-chat reuse scan cannot be their only cleanup. The oldest claims go first. */
-const MAX_CLAIMED_NEW_CHATS = 512
+const claimedNewChats = new Map<string, 'starting' | 'started'>()
 
 /** Whether a chat is empty right now, by the same fields `botChatRecordEmpty` reads.
- *  Undefined while its record is not there yet, so a start still creating it keeps its claim. */
-export function currentBotChatEmpty(chatId: string): boolean | undefined {
-  const record = getStructuredAgentSessionHost()?.deps.store.getConversation(chatId)
-  if (!record) {
+ *  Null when the host has no record of it, undefined while there is no host to ask. */
+export function currentBotChatEmpty(chatId: string): boolean | null | undefined {
+  const host = getStructuredAgentSessionHost()
+  if (!host) {
     return undefined
+  }
+  const record = host.deps.store.getConversation(chatId)
+  if (!record) {
+    return null
   }
   return (
     !record.lastTurn &&
@@ -39,30 +39,33 @@ export function currentBotChatEmpty(chatId: string): boolean | undefined {
   )
 }
 
-export function reserveNewBotChat(
+/** Runs a chat's start, claiming the chat from before it exists when `alwaysNew`. A failed start
+ *  drops its claim: no caller holds that chat, so a plain start may reuse it. */
+export async function claimingNewBotChat(
   sessionId: string,
-  alwaysNew?: boolean,
-  claimedChatEmpty?: (chatId: string) => boolean | undefined
-): string {
-  // Every start prunes claims whose chats received a turn, so hosts whose callers only ever
-  // start `alwaysNew` chats still release them without waiting for a plain start to scan.
-  if (claimedChatEmpty) {
-    for (const claimedId of claimedNewChats) {
-      if (claimedChatEmpty(claimedId) === false) {
-        claimedNewChats.delete(claimedId)
-      }
+  alwaysNew: boolean | undefined,
+  start: () => Promise<void>
+): Promise<string> {
+  // Every start prunes, so hosts whose callers only ever start `alwaysNew` chats release claims too.
+  // A chat that is still empty is never pruned, nor one whose record is still being created.
+  for (const [claimedId, state] of claimedNewChats) {
+    const empty = currentBotChatEmpty(claimedId)
+    if (empty === false || (empty === null && state === 'started')) {
+      claimedNewChats.delete(claimedId)
     }
   }
-  if (alwaysNew === true) {
-    claimedNewChats.add(sessionId)
-    while (claimedNewChats.size > MAX_CLAIMED_NEW_CHATS) {
-      const oldest = claimedNewChats.values().next().value
-      if (oldest === undefined) {
-        break
-      }
-      claimedNewChats.delete(oldest)
-    }
+  if (alwaysNew !== true) {
+    await start()
+    return sessionId
   }
+  claimedNewChats.set(sessionId, 'starting')
+  try {
+    await start()
+  } catch (error) {
+    claimedNewChats.delete(sessionId)
+    throw error
+  }
+  claimedNewChats.set(sessionId, 'started')
   return sessionId
 }
 
@@ -98,6 +101,19 @@ export function botEffectiveLaunchOptions(
     bot.agent,
     botStartOptions(() => settings, bot, true)
   )
+}
+
+/** The saved options the agent still offers; the ones it dropped are logged and left out. */
+export function offeredBotStartOptions(
+  agent: string,
+  saved: Record<string, string>
+): Record<string, string> {
+  const launch = supportedStructuredSeedOptions(agent, saved)
+  const dropped = Object.keys(saved).filter((key) => !(key in launch))
+  if (dropped.length) {
+    console.warn(`[bots] ${agent} no longer offers ${dropped.join(', ')}; starting without them`)
+  }
+  return launch
 }
 
 export function botEffectivePermissionMode(

@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { AgentChatPermissionMode } from '../../shared/agent-launch/permissions/agent-chat-permission-values'
 import type { StructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-host'
 import { setStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import {
   botEffectivePermissionMode,
-  findReusableEmptyBotChat,
-  reserveNewBotChat
+  claimingNewBotChat,
+  findReusableEmptyBotChat
 } from './bot-start-options'
 
 describe('findReusableEmptyBotChat permissionMode matching', () => {
@@ -45,37 +45,6 @@ describe('findReusableEmptyBotChat permissionMode matching', () => {
     expect(reuse(['empty-ask'], undefined, 'full-access')).toBeNull()
   })
 
-  it('releases a claim once its chat has a turn, without an ordinary start in between', () => {
-    const reusable = (chatIds: string[]) =>
-      findReusableEmptyBotChat(
-        chatIds.map((chatId) => ({ chatId, empty: true })),
-        new Set(chatIds),
-        { getRecord: () => ({ provider: 'claude' }) },
-        { agent: 'claude', permissionMode: undefined },
-        () => true,
-        { launchOptions: () => ({}), permissionMode: () => undefined }
-      )
-    reserveNewBotChat('prune-finished', true, () => true)
-    expect(reusable(['prune-finished'])).toBeNull()
-    reserveNewBotChat('prune-next', true, (id) => id !== 'prune-finished')
-    expect(reusable(['prune-finished'])).toBe('prune-finished')
-    expect(reusable(['prune-next'])).toBeNull()
-  })
-
-  it('keeps a claim while its chat has no record yet', () => {
-    reserveNewBotChat('prune-pending', true, () => undefined)
-    expect(
-      findReusableEmptyBotChat(
-        [{ chatId: 'prune-pending', empty: true }],
-        new Set(['prune-pending']),
-        { getRecord: () => ({ provider: 'claude' }) },
-        { agent: 'claude', permissionMode: undefined },
-        () => true,
-        { launchOptions: () => ({}), permissionMode: () => undefined }
-      )
-    ).toBeNull()
-  })
-
   it('skips a chat whose first turn landed after the chat list was read', () => {
     const conversation = (chatId: string) => ({
       lastTurn: chatId === 'now-active' ? { id: 't1' } : undefined,
@@ -102,5 +71,81 @@ describe('findReusableEmptyBotChat permissionMode matching', () => {
     } finally {
       setStructuredAgentSessionHost(null)
     }
+  })
+})
+
+describe('claims of alwaysNew starts', () => {
+  const chats = new Map<string, { lastTurn?: { id: string }; providerHandleChain: string[] }>()
+  const hostWithChats = () =>
+    setStructuredAgentSessionHost({
+      deps: { store: { getConversation: (chatId: string) => chats.get(chatId) } }
+    } as unknown as StructuredAgentSessionHost)
+  const persist = (chatId: string) => async () => {
+    chats.set(chatId, { providerHandleChain: [] })
+  }
+  // Rows still say empty, so only the claim can keep an empty chat from a plain start.
+  const reusable = (chatId: string) =>
+    findReusableEmptyBotChat(
+      [{ chatId, empty: true }],
+      new Set([chatId]),
+      { getRecord: () => ({ provider: 'claude' }) },
+      { agent: 'claude', permissionMode: undefined },
+      () => true,
+      { launchOptions: () => ({}), permissionMode: () => undefined }
+    ) === chatId
+
+  afterEach(() => {
+    chats.clear()
+    setStructuredAgentSessionHost(null)
+  })
+
+  it('keeps every empty chat claimed, however many starts follow', async () => {
+    hostWithChats()
+    await claimingNewBotChat('first', true, persist('first'))
+    for (let i = 0; i < 600; i++) {
+      await claimingNewBotChat(`later-${i}`, true, persist(`later-${i}`))
+    }
+    expect(reusable('first')).toBe(false)
+  })
+
+  it('keeps a claim while its chat is still being created', async () => {
+    hostWithChats()
+    let finish = () => {}
+    const creating = claimingNewBotChat(
+      'creating',
+      true,
+      () => new Promise<void>((resolve) => (finish = resolve))
+    )
+    await claimingNewBotChat('beside', true, persist('beside'))
+    await persist('creating')()
+    expect(reusable('creating')).toBe(false)
+    finish()
+    await creating
+    expect(reusable('creating')).toBe(false)
+  })
+
+  it('releases the claim of a start that fails after its chat was saved', async () => {
+    hostWithChats()
+    const failed = claimingNewBotChat('failed', true, async () => {
+      await persist('failed')()
+      throw new Error('undelivered')
+    })
+    await expect(failed).rejects.toThrow('undelivered')
+    expect(reusable('failed')).toBe(true)
+  })
+
+  it('releases claims of chats with a turn or no record at the next start', async () => {
+    hostWithChats()
+    await claimingNewBotChat('answered', true, persist('answered'))
+    await claimingNewBotChat('deleted', true, persist('deleted'))
+    chats.set('answered', { lastTurn: { id: 't1' }, providerHandleChain: [] })
+    chats.delete('deleted')
+    await claimingNewBotChat('next', true, persist('next'))
+    // Empty again only here, to see the claims themselves.
+    await persist('answered')()
+    await persist('deleted')()
+    expect(reusable('answered')).toBe(true)
+    expect(reusable('deleted')).toBe(true)
+    expect(reusable('next')).toBe(false)
   })
 })
