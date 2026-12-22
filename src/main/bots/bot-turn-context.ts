@@ -15,7 +15,12 @@ import {
   NO_BOT_TURN_LINKED_SKILLS,
   relinkedSkills
 } from './bot-turn-linked-skills'
-import type { BotTurnContext, BotFirstRun, Held } from './bot-turn-context-types'
+import type {
+  BotTurnContext,
+  BotFirstRun,
+  BotTurnMemoryRecord,
+  Held
+} from './bot-turn-context-types'
 import type { StructuredAgentSessionTurnContextPlan as TurnPlan } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
 import {
   botLaunchedInstructions,
@@ -38,7 +43,7 @@ import type { ChatAppSource } from '../../shared/connectors/chat-app-registry'
 import { readBotHomeFiles, type BotRulesOwner } from './bot-preamble'
 import { botTurnFirstRunRules, carriesBotFirstRunRules } from './bot-turn-first-run'
 import type { BotHomeFilesystem } from './bot-home'
-import { type BotMemoryRecord, createBotMemoryRecord } from './bot-memory-record'
+import { createBotMemoryRecord } from './bot-memory-record'
 
 export { BOT_MEMORY_UPDATED_NOTE } from '../../shared/bots/bot-memory-updated-note'
 
@@ -59,10 +64,7 @@ export function createBotTurnContext(
     message: AgentJournalMessageItem
   ) => Promise<string | null> = async () => null,
   /** Each bot's MEMORY.md as Orca last recorded it, which Forget also updates. */
-  record: Pick<
-    BotMemoryRecord,
-    'started' | 'version' | 'changedBesides' | 'removedSince' | 'after' | 'noted' | 'history'
-  > = createBotMemoryRecord(fs),
+  record: BotTurnMemoryRecord = createBotMemoryRecord(fs),
   linkedSkills: BotTurnLinkedSkills = NO_BOT_TURN_LINKED_SKILLS,
   /** The chats and live work visible to this turn. */
   recentChats: BotTurnNotes['recentChats'] = async () => null,
