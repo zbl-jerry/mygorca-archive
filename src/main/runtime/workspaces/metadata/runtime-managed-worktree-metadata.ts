@@ -1,4 +1,5 @@
 import type { MobileDiffReviewMutation } from '../../../../shared/file-review/diff-comment-types'
+import { omitUndefinedValues } from '../../../../shared/rpc-contract/client-ui/ui-update-value-tolerance-params'
 import { createRepoRowExecutionHostLookup } from '../../../../shared/execution-host/worktree-execution-host-resolution'
 import type { GitPushTarget, WorkspaceBotOwner, Worktree } from '../../../../shared/worktree/types'
 import type { WorktreeMeta } from '../../../../shared/worktree/meta-types'
@@ -65,6 +66,10 @@ export async function updateRuntimeManagedWorktreeMetadata(args: {
   updates: Updates
   store: RuntimeStore
   ports: Ports
+  /** Runs right before the write, with no await between; a throw leaves the metadata unchanged. */
+  beforeCommit?: () => void
+  /** Runs once the store accepted the write, before the re-read and notifications. */
+  afterCommit?: () => void
 }): Promise<Worktree> {
   const worktree = await args.ports.resolveWorktree(args.selector)
   const { lineage, handedOverBotOwner, ...metaUpdates } = args.updates
@@ -97,7 +102,7 @@ export async function updateRuntimeManagedWorktreeMetadata(args: {
   const normalized: Partial<WorktreeMeta> = clearPushTarget
     ? { ...metaUpdates, pushTarget: undefined }
     : (metaUpdates as Partial<WorktreeMeta>)
-  const persisted: Partial<WorktreeMeta> = omitUndefinedProperties(
+  const persisted: Partial<WorktreeMeta> = omitUndefinedValues(
     normalized.displayName !== undefined
       ? {
           ...normalized,
@@ -188,7 +193,9 @@ export async function updateRuntimeManagedWorktreeMetadata(args: {
   if (isRemovedFolderWorkspaceInstance(args.store, worktree.id, executionHostId)) {
     throw new Error('selector_not_found')
   }
+  args.beforeCommit?.()
   args.store.setWorktreeMeta(target, metadataUpdates)
+  args.afterCommit?.()
   // Push explicitly for CLI mutations outside renderer optimistic updates.
   args.ports.invalidateResolved()
   args.ports.notifyChanged(worktree.repoId)
@@ -291,12 +298,6 @@ function recordWorktreeParent(
     capture: { source: 'manual-action', confidence: 'explicit' },
     createdAt: Date.now()
   })
-}
-
-function omitUndefinedProperties<T extends Record<string, unknown>>(value: T): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(value).filter(([, entry]) => entry !== undefined)
-  ) as Partial<T>
 }
 
 /** `folder:<id>` or `id:folder:<id>` names a multi-repo folder workspace parent. */

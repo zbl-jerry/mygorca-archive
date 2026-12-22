@@ -13,6 +13,12 @@ import type { HostPRCache } from '../../github/pull-requests/refresh/host-pr-cac
 import { repoIdsWithCachedOpenPR } from '../../github/pull-requests/refresh/host-pr-cache-read'
 import { RuntimeGitCommands } from '../integrations/git/orca-runtime-git'
 import {
+  localGitOptionsForTarget,
+  requireLocalRuntimeGitRoute
+} from '../integrations/git/runtime-git-command-target'
+import { localAgentRuntimeTargetForTarget } from '../integrations/git/runtime-git-generation-context'
+import type { AiReviewTarget } from '../../ai-review/ai-review-host'
+import {
   LazyRuntimeGitHubRepositoryQueryCommands,
   LazyRuntimeHostedReviewCommands,
   LazyRuntimeRepositoryHooksCommands,
@@ -101,6 +107,26 @@ export abstract class OrcaRuntimeWithRepositoryCommands extends OrcaRuntimeWithF
 
   protected abstract getExistingTerminalHandlesForPtyId(ptyId: string): string[]
   abstract structuredAgentModelCatalog(): Promise<AgentModelCatalogService | undefined>
+
+  /** The worktree a Review with AI run uses, on this host; SSH hosts this process does not serve throw. */
+  async resolveAiReviewTarget(selector: string): Promise<AiReviewTarget> {
+    const target = await this.resolveRuntimeGitTarget(selector)
+    requireLocalRuntimeGitRoute(target)
+    const store = this.requireStore()
+    const settings = store.getSettings()
+    const instanceId = store.getWorktreeMeta(target.worktree.id)?.instanceId
+    return {
+      worktreeId: target.worktree.id,
+      selector: `id:${target.worktree.id}`,
+      ...(instanceId ? { instanceId } : {}),
+      cwd: target.worktree.path,
+      gitOptions: localGitOptionsForTarget(target),
+      agentEnvironment: this.accounts.getCommitMessageAgentEnvironment(),
+      agentRuntimeTarget: localAgentRuntimeTargetForTarget(target),
+      agentCmdOverrides: settings.agentCmdOverrides,
+      hostSettings: settings.aiReview
+    }
+  }
 
   abstract notifyBranchRenamed(repoId: string): void
   abstract assertNoLiveChildWorker(ids: string | readonly string[], hostId?: ExecutionHostId): void
