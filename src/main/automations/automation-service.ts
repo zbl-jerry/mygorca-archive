@@ -19,11 +19,7 @@ import { runKeyedSerializedOperation } from '../../shared/concurrency/keyed-seri
 import { createCoalescingKeyedRunner } from '../../shared/concurrency/coalescing-keyed-runner'
 import { clearAutomationDispatchTokens } from './ownership/dispatch-tokens'
 import { AutomationRunCompletionWatcher } from './observation/run-completion-watcher'
-import {
-  holdRestartCatchUp,
-  settleRestartCatchUp,
-  type RestartCatchUp
-} from './dispatch/automation-restart-catch-up'
+import { heldRowSettler, holdRestartCatchUp } from './dispatch/automation-restart-catch-up'
 import { createAutomationRunWriter, type CancellableRunWriter } from './run-history/run-writer'
 import { reportAutomationScheduleDrift } from './dispatch/schedule-drift-report'
 import {
@@ -33,6 +29,7 @@ import {
 } from './dispatch/dispatch-refusal'
 import type { RunTerminalRetention } from './terminal-retention/run-terminal-retention'
 import { AutomationWakeGate } from './dispatch/automation-wake-settle'
+import { AutomationLateRunSpacing } from './dispatch/automation-late-run-spacing'
 import type { AutomationsChangedPayload } from '../../shared/remote-runtime/session-graph/runtime-client-events'
 import type { AutomationRunEvent } from '../../shared/automation-event-triggers'
 import {
@@ -56,8 +53,8 @@ export class AutomationService {
   private stopped = false
   private dispatchGeneration = 0
   private readonly allowRemoteHostScheduling: boolean
-  /** Settled by the first admitted pass: held rows rerun within Grace, stranded owners hear of it. */
-  private restartCatchUp: RestartCatchUp | null = null
+  /** Settled from the first admitted pass on: held rows rerun within Grace, stranded owners hear of it. */
+  private restartCatchUp: ReturnType<typeof holdRestartCatchUp>['catchUp'] = null
   private readonly automationLanes = new Map<string, Promise<void>>()
   /** Shares this service's lanes and tick; `drain` closes unused completed run terminals. */
   readonly runTerminalRetention: RunTerminalRetention | null
@@ -70,6 +67,7 @@ export class AutomationService {
   /** Desktop automation traffic holds this lease to defer queued external probes. */
   externalProbePriority: (<T>(run: () => T) => T) | null = null
   readonly wakeGate = new AutomationWakeGate()
+  private readonly lateRuns = new AutomationLateRunSpacing()
 
   constructor(store: Store, opts: AutomationServiceOptions = {}) {
     this.opts = opts
@@ -105,6 +103,7 @@ export class AutomationService {
     }, this.tickMs)
     const { reconciled, catchUp } = holdRestartCatchUp(this.store, Boolean(this.completionWatcher))
     this.restartCatchUp = catchUp
+    this.lateRuns.restore(reconciled, Date.now())
     // Settles unclaimed pending rows before catch-up could claim one again.
     this.completionWatcher?.reconcileRetainedRuns(reconciled)
     reportAutomationScheduleDrift(this.store.listAutomations())
@@ -138,7 +137,7 @@ export class AutomationService {
       startedBy
     )
     // The saved pending row is the acknowledgement; the lane owns execution behind earlier launches.
-    this.launchInLane(automation, run, target, generation)
+    void this.launchInLane(automation, run, target, generation)
     return run
   }
 
@@ -149,16 +148,17 @@ export class AutomationService {
     target: AutomationRunTargetResult,
     generation: number,
     afterCreate?: () => Promise<unknown>
-  ): void {
-    void (async () => {
+  ): Promise<AutomationRun | undefined> {
+    return (async () => {
       // A blocked lane must not defer the schedule advance.
       await afterCreate?.()
-      await this.requestDispatch(automation, run, target, generation)
+      return this.requestDispatch(automation, run, target, generation)
     })()
       .catch((error: unknown) => this.recordFailedLaunch(run, generation, error))
-      .catch((writeError: unknown) =>
+      .catch((writeError: unknown) => {
         console.error('[automations] could not record a failed launch', writeError)
-      )
+        return undefined
+      })
   }
 
   /** Only an unlaunched run of this generation fails; a flush error after launch is not a launch failure. */
@@ -256,10 +256,7 @@ export class AutomationService {
           captureLegacyRunTarget(this.store, listed, this.allowRemoteHostScheduling),
         alert: (automation: Automation) => this.opts.onRunNotLaunched?.(automation)
       }
-      const catchUp = this.restartCatchUp
-      this.restartCatchUp = null
-      await settleRestartCatchUp(catchUp, pass)
-      await runDueAutomations(pass)
+      await runDueAutomations({ ...pass, settleHeld: heldRowSettler(this.restartCatchUp, pass) })
     }).catch((error: unknown) => console.error('[automations] scheduler pass failed', error))
   }
 
@@ -270,6 +267,7 @@ export class AutomationService {
       store: this.store,
       runs: this.runs,
       wakeGateDelayMs,
+      lateRuns: this.lateRuns,
       inLane: (automationId, operation) => this.runInAutomationLane(automationId, operation),
       describeRefusal: (target) => {
         const canDispatch = canDispatchTo(

@@ -9,19 +9,29 @@ import {
   onceStartRetryState
 } from '../../shared/automation-once'
 import { AutomationDispatchCancelledError } from './dispatch/automation-dispatch-cancelled-error'
+import { lateDueSlots } from './dispatch/automation-late-run-spacing'
 import { recordUnevaluableAutomation } from './dispatch/dispatch-refusal'
 import { runScheduledOccurrence, type AutomationTriggerRunContext } from './automation-trigger-runs'
 
-/** Runs what is due, in list order; a malformed one never stops the rest. */
+/** The due run a pass comes to; `lateSlot` when it is late. */
+export type NextDueRun = { automationId: string; lateSlot: number | undefined }
+
+/** Runs what is due, in list order, then late runs by slot; a malformed one never stops the rest. */
 export async function runDueAutomations(input: {
   ctx: AutomationTriggerRunContext
   now: number
   /** False once the service stops or restarts; nothing more starts. */
   isActive: () => boolean
   captureTarget: (listed: Automation) => Automation
+  /** Settles the rows a restart held that come before `next`, or all that are left. */
+  settleHeld?: (next?: NextDueRun) => Promise<void>
 }): Promise<void> {
-  const { ctx, now } = input
-  const automations = ctx.store.listAutomations()
+  const { ctx, now, settleHeld } = input
+  const lateSlots = lateDueSlots(ctx.store, now)
+  // Late runs go last, oldest slot first, so each one's turn counts from the one before it.
+  const automations = ctx.store
+    .listAutomations()
+    .toSorted((a, b) => (lateSlots.get(a.id) ?? 0) - (lateSlots.get(b.id) ?? 0))
   const waitIds = automations
     .filter((automation) => automation.once)
     .map((automation) => automation.id)
@@ -51,6 +61,7 @@ export async function runDueAutomations(input: {
     ) {
       continue
     }
+    await settleHeld?.({ automationId: automation.id, lateSlot: lateSlots.get(automation.id) })
     try {
       await (automation.once
         ? runOnceDue(ctx, automation.id, now, onceRuns)
@@ -64,6 +75,9 @@ export async function runDueAutomations(input: {
         await recordUnevaluableAutomation({ runs: ctx.runs, automation, error })
       }
     }
+  }
+  if (input.isActive()) {
+    await settleHeld?.()
   }
 }
 
@@ -215,6 +229,6 @@ export async function runOnceDue(
   })
   if (admitted) {
     // Detached like scheduled runs so a slow once-wait launch or retry never stalls the scheduler pass.
-    ctx.launch(admitted.automation, admitted.run, admitted.target)
+    void ctx.launch(admitted.automation, admitted.run, admitted.target)
   }
 }
