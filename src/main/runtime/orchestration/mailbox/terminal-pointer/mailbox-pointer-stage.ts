@@ -12,6 +12,12 @@ import type {
   OrchestrationMailboxDeliveryFlight,
   OrchestrationMailboxPointerState
 } from './mailbox-pointer-state'
+import { MAILBOX_POINTER_WRITE_ATTEMPTED } from '../../db/messages/mailbox-pointer-enter-state'
+import {
+  releasePointerReservation,
+  submitPointerThroughChannel,
+  type AgentPromptChannel
+} from './mailbox-pointer-channel-submit'
 import {
   submitOrchestrationMailboxPointer,
   type OrchestrationMailboxPointerSubmitTarget
@@ -85,6 +91,7 @@ export function stageOrchestrationMailboxPointer<TWaiter extends OrchestrationMe
       args.redrive(args.mailboxHandle)
       return
     }
+    args.state.claims.staged(ptyId, flight)
   } catch {
     // The reservation may already be durable; recovery decides whether redrive is safe.
     args.settle(ptyId, flight)
@@ -92,13 +99,9 @@ export function stageOrchestrationMailboxPointer<TWaiter extends OrchestrationMe
   }
   // The watermark must not outlive its DB reservation or concurrent delivery stays parked.
   args.state.setWatermark(args.mailboxHandle, args.newestSequence, ptyId, flight)
-  const pointer = formatMessagePointer(
-    args.messages.length,
-    args.mailboxHandle,
-    args.deps.getCliCommand(expectedTarget.terminal.handle),
-    args.heldDeliveryId,
-    expectedTarget.terminal.handle
-  )
+  // Formatted inside the hand-off's try below; a throw there releases the reservation.
+  let pointer = ''
+  let channel: AgentPromptChannel | null = null
   // Only `refused` proves no bytes left, so only `refused` may release the reservation.
   const settlePointerWrite = (settlement: WriteSettlement): void => {
     if (settlement.outcome === 'unverifiable') {
@@ -122,8 +125,58 @@ export function stageOrchestrationMailboxPointer<TWaiter extends OrchestrationMe
     args.state.deactivateWatermark(args.mailboxHandle, args.newestSequence, ptyId, flight)
     args.settle(ptyId, flight)
   }
-  flight.typedInputRevisionAtWrite = args.deps.readTypedInputRevision?.(ptyId)
+  const releaseArgs = {
+    ptyId,
+    processIncarnation: expectedTarget.processIncarnation,
+    mailboxHandle: args.mailboxHandle,
+    newestSequence: args.newestSequence,
+    flight,
+    state: args.state,
+    getDb: args.deps.getDb,
+    settle: args.settle,
+    redrive: args.redrive
+  }
+  // Nothing has reached the agent yet: release the reservation and retry after a pause.
+  const releaseBeforeHandoff = (): void =>
+    releasePointerReservation(releaseArgs, [MAILBOX_POINTER_WRITE_ATTEMPTED])
   try {
+    pointer = formatMessagePointer(
+      args.messages.length,
+      args.mailboxHandle,
+      args.deps.getCliCommand(expectedTarget.terminal.handle),
+      args.heldDeliveryId,
+      expectedTarget.terminal.handle
+    )
+    channel = args.deps.resolvePromptChannel?.(args.terminal) ?? null
+  } catch {
+    releaseBeforeHandoff()
+    return
+  }
+  try {
+    if (channel) {
+      submitPointerThroughChannel({
+        ...releaseArgs,
+        channel,
+        text: pointer,
+        terminalHandle: expectedTarget.terminal.handle,
+        ownsMailbox: () => {
+          const target = args.deps.resolveSubmitTarget(ptyId)
+          return (
+            target?.terminal.handle === expectedTarget.terminal.handle &&
+            target.processIncarnation === expectedTarget.processIncarnation &&
+            args.deps.mailboxOwner.resolve(target.terminal, args.mailboxHandle) ===
+              args.mailboxHandle
+          )
+        }
+      })
+      return
+    }
+    // The hold may have admitted this mail for a channel that went stale since, skipping its draft check.
+    if (args.deps.isPtyHeldForTypedPointer?.(ptyId)) {
+      releaseBeforeHandoff()
+      return
+    }
+    flight.typedInputRevisionAtWrite = args.deps.readTypedInputRevision?.(ptyId)
     const writeResult = args.deps.writePty(ptyId, pointer)
     if (isSettledWrite(writeResult)) {
       settlePointerWrite(writeResult)

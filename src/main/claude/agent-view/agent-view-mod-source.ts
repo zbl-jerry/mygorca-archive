@@ -1,4 +1,7 @@
-import { CLAUDE_AGENT_VIEW_PATH } from '../../../shared/agent-hook-listener/providers/claude/view/claude-agent-view'
+import {
+  CLAUDE_AGENT_VIEW_PATH,
+  CLAUDE_TERMINAL_MAIL_PATH
+} from '../../../shared/agent-hook-listener/providers/claude/view/claude-agent-view'
 import { parseAgentHookEndpointFile } from '../../../shared/agent-hook-listener/transport/agent-hook-endpoint-file'
 
 export const CLAUDE_AGENT_VIEW_MOD_SOURCE = String.raw`
@@ -10,13 +13,16 @@ let paneKey
 let endedSessionId
 let observedView
 let viewRevision = 0
+let mailIdentity
+let mailPoll
+let mailTimerStarted = false
 let retryDelay = 0
 let timerToken = 0
 let attemptedAt = 0
 let announcing
 let announceAgain = false
 
-  async function post($, action, data = {}, session = identity) {
+  async function post($, action, data = {}, session = identity, path = ${JSON.stringify(CLAUDE_AGENT_VIEW_PATH)}) {
     if (!session) return {}
     let port = await $.env.get('ORCA_AGENT_HOOK_PORT')
     let token = await $.env.get('ORCA_AGENT_HOOK_TOKEN')
@@ -29,7 +35,7 @@ let announceAgain = false
       } catch {}
     }
     if (!token || !/^[0-9]+$/.test(String(port)) || Number(port) < 1 || Number(port) > 65535) return undefined
-    const response = await $.http.fetch('http://127.0.0.1:' + port + ${JSON.stringify(CLAUDE_AGENT_VIEW_PATH)}, {
+    const response = await $.http.fetch('http://127.0.0.1:' + port + path, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-orca-agent-hook-token': token },
       body: JSON.stringify({ ...session, action, ...data })
@@ -119,6 +125,51 @@ let announceAgain = false
     }
   }
 
+  // Orchestration mail arrives as a turn of its own: nothing is typed into the terminal.
+  function pollMail($) {
+    if (mailPoll || !paneKey) return mailPoll
+    mailPoll = pollMailOnce($).finally(() => { mailPoll = undefined })
+    return mailPoll
+  }
+
+  async function pollMailOnce($) {
+    try {
+      const sessionId = await $.session.id()
+      if (sessionId === endedSessionId) return
+      if (!mailIdentity || mailIdentity.sessionId !== sessionId) {
+        const instanceId = String(await $.clock.now()) + '-' + String(Math.random())
+        // The session may have ended during that await; its identity must not come back.
+        if (sessionId === endedSessionId) return
+        mailIdentity = { paneKey, sessionId, instanceId }
+      }
+      const session = mailIdentity
+      const reply = await post($, 'poll', {}, session, ${JSON.stringify(CLAUDE_TERMINAL_MAIL_PATH)})
+      for (const item of reply && Array.isArray(reply.submissions) ? reply.submissions : []) {
+        let submitted = false
+        // A /clear or resume during an await starts another session; its mail is not this one's.
+        let current = false
+        try {
+          // Read first: an end during the await clears the identity this then sees.
+          const sessionIdNow = await $.session.id()
+          current = sessionIdNow === session.sessionId && mailIdentity === session
+        } catch {}
+        if (current) {
+          try {
+            const result = await $.prompt.submit({ text: String(item.text) })
+            submitted = !result || !result.drop
+          } catch {
+            // A throw does not prove the prompt was not queued, so it is neither sent nor refused.
+            submitted = null
+          }
+        }
+        // A failed ack must not skip the rest: Orca has marked them all taken.
+        try {
+          await post($, 'ack', { id: String(item.id), submitted }, session, ${JSON.stringify(CLAUDE_TERMINAL_MAIL_PATH)})
+        } catch {}
+      }
+    } catch {}
+  }
+
 export function register(on) {
   on('ui.render', { component: 'AbovePrompt' }, async ($, event, next) => {
     if (!paneKey) return next(event)
@@ -146,6 +197,10 @@ export function register(on) {
     const targetPane = await $.env.get('ORCA_PANE_KEY')
     if (!event.isInteractive || event.surface !== 'terminal' || !targetPane) return result
     paneKey = targetPane
+    if (!mailTimerStarted) {
+      mailTimerStarted = true
+      $.clock.every(1000, () => pollMail($))
+    }
     configDir = await $.env.get('CLAUDE_CONFIG_DIR') || await $.env.get('ORCA_CLAUDE_CONFIG_DIR')
     if (!configDir) return result
     endedSessionId = undefined
@@ -190,6 +245,12 @@ export function register(on) {
     const session = identity
     const result = await next(event)
     void post($, 'end', {}, session).catch(() => {})
+    // After the poll in flight has acked what it took: an end first would leave those unverifiable.
+    const mailSession = mailIdentity
+    mailIdentity = undefined
+    void Promise.resolve(mailPoll)
+      .then(() => post($, 'end', {}, mailSession, ${JSON.stringify(CLAUDE_TERMINAL_MAIL_PATH)}))
+      .catch(() => {})
     endedSessionId = event.sessionId
     identity = undefined
     if (event.reason !== 'clear' && event.reason !== 'resume') paneKey = undefined
