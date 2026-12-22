@@ -23,7 +23,11 @@ export async function claudeBotSessionOptions(
   },
   linked: readonly LinkedSkillProject[],
   tools: SessionMcpTools,
-  { refused, mcpServersDelivery }: Pick<ClaudeLaunchFlags, 'refused' | 'mcpServersDelivery'>
+  {
+    refused,
+    mcpServersDelivery,
+    excludeDynamicSections
+  }: Pick<ClaudeLaunchFlags, 'refused' | 'mcpServersDelivery' | 'excludeDynamicSections'>
 ): Promise<
   Pick<ClaudeAgentSdkOptions, 'systemPrompt' | 'mcpServers' | 'mcpServersDelivery'> &
     ClaudeReadOnlyOptions
@@ -40,8 +44,15 @@ export async function claudeBotSessionOptions(
         .join('\n\n')
     : own
   return {
-    ...(instructions
-      ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: instructions } }
+    ...(instructions || excludeDynamicSections
+      ? {
+          systemPrompt: {
+            type: 'preset',
+            preset: 'claude_code',
+            ...(instructions ? { append: instructions } : {}),
+            ...(excludeDynamicSections ? { excludeDynamicSections } : {})
+          }
+        }
       : {}),
     ...(basis.readOnly ? claudeReadOnlyOptions(basis.readOnly) : {}),
     ...(tools.servers.length > 0 && !toolsOff

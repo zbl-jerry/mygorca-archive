@@ -22,7 +22,7 @@ afterEach(() => {
   }
 })
 
-async function launchOptions(version: string | null) {
+async function launchOptions(version: string | null, instructions: string | null = null) {
   const cliFlags = createClaudeCliFlagSupport({
     probe: async () => version,
     keyOf: async () => '/usr/bin/claude\n1\n/repo',
@@ -44,7 +44,7 @@ async function launchOptions(version: string | null) {
       }
     }
   )
-  return claudeBotSessionOptions({ instructions: async () => null }, [], tools, flags)
+  return claudeBotSessionOptions({ instructions: async () => instructions }, [], tools, flags)
 }
 
 // On argv the servers' env and headers sit on Claude's command line for any local user to read.
@@ -58,6 +58,26 @@ it.each([
   expect(options.mcpServers).toHaveProperty('docs')
   expect(options.mcpServersDelivery).toBe(delivery)
 })
+
+// Per-folder sections in the system prompt stop it caching across folders; before 2.1.268 the
+// SDK re-rendered the first message they move to on every request.
+it.each([
+  ['2.1.346', null, { type: 'preset', preset: 'claude_code', excludeDynamicSections: true }],
+  [
+    '2.1.268',
+    'Bot rules.',
+    { type: 'preset', preset: 'claude_code', append: 'Bot rules.', excludeDynamicSections: true }
+  ],
+  ['2.1.267', null, undefined],
+  ['2.1.267', 'Bot rules.', { type: 'preset', preset: 'claude_code', append: 'Bot rules.' }],
+  [null, null, undefined],
+  [null, 'Bot rules.', { type: 'preset', preset: 'claude_code', append: 'Bot rules.' }]
+] as const)(
+  'moves dynamic prompt sections only on a proven Claude %s (instructions: %s)',
+  async (version, instructions, systemPrompt) => {
+    expect((await launchOptions(version, instructions)).systemPrompt).toEqual(systemPrompt)
+  }
+)
 
 it('keeps look-around runs ephemeral in Claude without stripping tools and still resumes legacy transcripts', async () => {
   const root = mkdtempSync(join(tmpdir(), 'claude-look-around-'))
