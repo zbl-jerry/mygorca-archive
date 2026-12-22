@@ -11,6 +11,8 @@ import { formatRateLimitUserFacingError } from '../../../../../../shared/agent-u
 import { SearchableSetting } from '../../section-layout/SearchableSetting'
 import { openAppHttpLinkFromAnchor } from '@/lib/browser/navigation/app-http-link-open'
 import { AccountProvider } from '../account-provider'
+import { useCurrentUsage } from '../../../status-bar/usage/useCurrentUsage'
+import { LastResetUsage } from '../usage/account-usage-limits'
 import { ACCOUNTS_SECTION_IDS, getAccountsGrokSearchEntries } from '../accounts-search'
 import { appStoreActions } from '@/store/actions'
 const GROK_CLI_DOCS_URL = 'https://docs.x.ai/build/overview'
@@ -19,6 +21,7 @@ export function GrokAccountsSection(): React.JSX.Element {
   const t = useTranslate()
   const refreshGrokRateLimits = appStoreActions.refreshGrokRateLimits
   const grokUsage = useAppStoreKey('rateLimits', (rateLimits) => rateLimits.grok)
+  const currentUsage = useCurrentUsage(grokUsage)
   const [status, setStatus] = useState<GrokAccountStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -61,8 +64,14 @@ export function GrokAccountsSection(): React.JSX.Element {
   const usageUnsupported =
     status?.usageSupported === false || grokUsage?.usageMetadata?.unsupportedUsage === true
   // Unified billing has monthly included usage instead of weekly credits; keep its usage row visible.
-  const usageIsWeekly = Boolean(grokUsage?.weekly)
-  const usageWindow = grokUsage?.weekly ?? grokUsage?.monthly ?? null
+  const liveWindow = currentUsage.limits?.weekly ?? currentUsage.limits?.monthly ?? null
+  // The row and its account stay for any reading; only a live window gives it a number.
+  const usageWindow =
+    liveWindow ?? currentUsage.lastReset?.window ?? grokUsage?.weekly ?? grokUsage?.monthly ?? null
+  const usageIsWeekly = usageWindow !== null && usageWindow === grokUsage?.weekly
+  const usageTitle = usageIsWeekly
+    ? t('auto.components.settings.GrokAccountsSection.a8f3e2c1b4', 'Weekly credits')
+    : t('auto.components.settings.GrokAccountsSection.e6dadc1e2b', 'Monthly usage')
   // Explain unreported usage instead of hiding the row or implying healthy allowance (#15740).
   const unavailableReason =
     signedIn && !usageWindow && grokUsage?.status === 'unavailable'
@@ -75,6 +84,7 @@ export function GrokAccountsSection(): React.JSX.Element {
       usageOnly
       name="Grok (xAI)"
       limits={grokUsage}
+      currentUsage={currentUsage}
       configured={signedIn}
       title={
         <span className="flex items-center gap-2">
@@ -170,11 +180,7 @@ export function GrokAccountsSection(): React.JSX.Element {
 
       {usageWindow ? (
         <SearchableSetting
-          title={
-            usageIsWeekly
-              ? t('auto.components.settings.GrokAccountsSection.a8f3e2c1b4', 'Weekly credits')
-              : t('auto.components.settings.GrokAccountsSection.e6dadc1e2b', 'Monthly usage')
-          }
+          title={usageTitle}
           description={
             usageIsWeekly
               ? t(
@@ -190,13 +196,17 @@ export function GrokAccountsSection(): React.JSX.Element {
           className="py-3"
         >
           <div className="flex items-center gap-2 text-xs">
-            <Badge variant="secondary" className="tabular-nums">
-              {Math.round(usageWindow.usedPercent)}%
-            </Badge>
-            {usageWindow.resetDescription ? (
+            {liveWindow ? (
+              <Badge variant="secondary" className="tabular-nums">
+                {Math.round(liveWindow.usedPercent)}%
+              </Badge>
+            ) : currentUsage.lastReset ? (
+              <LastResetUsage label={usageTitle} window={usageWindow} now={currentUsage.now} />
+            ) : null}
+            {liveWindow?.resetDescription ? (
               <span className="text-muted-foreground">
                 {t('auto.components.settings.GrokAccountsSection.c6d1a8f4e2', 'Resets {{when}}', {
-                  when: usageWindow.resetDescription
+                  when: liveWindow.resetDescription
                 })}
               </span>
             ) : null}
