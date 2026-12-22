@@ -79,6 +79,7 @@ export async function getWorkItemDetails(
     return null
   }
   await acquire()
+  const startedReads: Promise<unknown>[] = []
   try {
     if (type === 'issue') {
       return await fetchIssueDetails(
@@ -87,14 +88,24 @@ export async function getWorkItemDetails(
         iid,
         connectionId,
         localGitOptions,
-        options.markViewerComments !== false
+        options.markViewerComments !== false,
+        startedReads
       )
     }
-    return await fetchMRDetails(repoPath, projectRef, iid, connectionId, localGitOptions, options)
+    return await fetchMRDetails(
+      repoPath,
+      projectRef,
+      iid,
+      connectionId,
+      localGitOptions,
+      options,
+      startedReads
+    )
   } catch {
     return null
   } finally {
-    release()
+    // A failure reports at once, but the slot stays held until every started glab read exits.
+    void Promise.allSettled(startedReads).then(release)
   }
 }
 
@@ -104,9 +115,10 @@ async function fetchIssueDetails(
   iid: number,
   connectionId?: string | null,
   localGitOptions: LocalGitExecOptions = {},
-  markViewerComments = true
+  markViewerComments = true,
+  startedReads: Promise<unknown>[] = []
 ): Promise<GitLabWorkItemDetails | null> {
-  const [issueRes, comments] = await Promise.all([
+  const reads = [
     glabExecFileAsync(
       [
         'api',
@@ -124,7 +136,9 @@ async function fetchIssueDetails(
       localGitOptions,
       markViewerComments
     )
-  ])
+  ] as const
+  startedReads.push(...reads)
+  const [issueRes, comments] = await Promise.all(reads)
   const issueRaw = JSON.parse(issueRes.stdout) as GitLabRawIssue
   const item: Omit<GitLabWorkItem, 'repoId'> = (() => {
     const full = mapIssueToWorkItem(issueRaw, projectRef.path, projectRef)
@@ -148,60 +162,61 @@ async function fetchMRDetails(
   iid: number,
   connectionId?: string | null,
   localGitOptions: LocalGitExecOptions = {},
-  options: { includeReviewDetails?: boolean; markViewerComments?: boolean } = {}
+  options: { includeReviewDetails?: boolean; markViewerComments?: boolean } = {},
+  startedReads: Promise<unknown>[] = []
 ): Promise<GitLabWorkItemDetails | null> {
-  // Discussion can overlap MR details; child jobs need its head_pipeline ID.
-  const [mrRes, comments] = await Promise.all([
-    glabExecFileAsync(
-      [
-        'api',
-        ...glabHostnameArgs(projectRef, connectionId),
-        `projects/${encodedProject(projectRef.path)}/merge_requests/${iid}`
-      ],
-      glabRepoExecOptions(repoPath, connectionId, localGitOptions)
-    ),
-    fetchDiscussionComments(
-      repoPath,
-      projectRef,
-      'mr',
-      iid,
-      connectionId,
-      localGitOptions,
-      // Checks polling never reads viewerDidAuthor, so it skips the viewer lookup with the other review details.
-      options.markViewerComments ?? options.includeReviewDetails !== false
-    )
-  ])
-  const mrRaw = JSON.parse(mrRes.stdout) as GitLabRawMR
-  const item: Omit<GitLabWorkItem, 'repoId'> = (() => {
-    const full = mapMRToWorkItem(mrRaw, projectRef.path, projectRef)
-    const { repoId: _repoId, ...rest } = full
-    return rest
-  })()
-  const rawPipeline = mrRaw.head_pipeline ?? mrRaw.pipeline
-  const pipelineId = rawPipeline?.id
-  const pipelineJobs =
-    typeof pipelineId === 'number'
-      ? await fetchPipelineJobs(
-          repoPath,
-          projectRef,
-          pipelineId,
-          connectionId,
-          localGitOptions
-        ).catch((error: unknown) => {
-          // A partial job list must fail the read so Checks and the dialog keep what they showed.
-          if (error instanceof GitLabIncompletePaginationError) {
-            throw error
+  // Only pipeline jobs need the MR reply (its head_pipeline ID), so every other read starts now.
+  const mrRequest = glabExecFileAsync(
+    [
+      'api',
+      ...glabHostnameArgs(projectRef, connectionId),
+      `projects/${encodedProject(projectRef.path)}/merge_requests/${iid}`
+    ],
+    glabRepoExecOptions(repoPath, connectionId, localGitOptions)
+  ).then((res): GitLabRawMR => JSON.parse(res.stdout))
+  let commentsFailed = false
+  const commentsRequest = fetchDiscussionComments(
+    repoPath,
+    projectRef,
+    'mr',
+    iid,
+    connectionId,
+    localGitOptions,
+    // Checks polling never reads viewerDidAuthor, so it skips the viewer lookup with the other review details.
+    options.markViewerComments ?? options.includeReviewDetails !== false
+  ).catch((error: unknown) => {
+    commentsFailed = true
+    throw error
+  })
+  const pipelineJobsRequest = mrRequest.then((mrRaw) => {
+    const pipelineId = (mrRaw.head_pipeline ?? mrRaw.pipeline)?.id
+    // A failed discussions read already fails the details, so don't start jobs nobody will read.
+    return typeof pipelineId === 'number' && !commentsFailed
+      ? fetchPipelineJobs(repoPath, projectRef, pipelineId, connectionId, localGitOptions).catch(
+          (error: unknown) => {
+            // A partial job list must fail the read so Checks and the dialog keep what they showed.
+            if (error instanceof GitLabIncompletePaginationError) {
+              throw error
+            }
+            return []
           }
-          return []
-        })
+        )
       : undefined
+  })
   // Checks needs pipeline/discussion data without the dialog's optional review enrichment.
   const includeReviewDetails = options.includeReviewDetails !== false
   // A failed file read leaves files unset so it never poses as an MR with no changed files.
-  const [reviewers, approvalState, files] = await Promise.all([
+  const reviewRequest = Promise.all([
     includeReviewDetails
       ? fetchMRReviewers(repoPath, projectRef, iid, connectionId, localGitOptions).catch(() =>
-          (mrRaw.reviewers ?? []).map(mapGitLabUser).filter((u): u is GitLabAssignableUser => !!u)
+          // The MR reply's own reviewer list stands in; never rejects, so a failed MR read stays its own error.
+          mrRequest.then(
+            (mrRaw) =>
+              (mrRaw.reviewers ?? [])
+                .map(mapGitLabUser)
+                .filter((u): u is GitLabAssignableUser => !!u),
+            () => []
+          )
         )
       : [],
     includeReviewDetails
@@ -215,6 +230,17 @@ async function fetchMRDetails(
         )
       : []
   ])
+  const reads = [mrRequest, commentsRequest, pipelineJobsRequest, reviewRequest] as const
+  startedReads.push(...reads)
+  const [mrRaw, comments, pipelineJobs, [reviewers, approvalState, files]] =
+    await Promise.all(reads)
+  const item: Omit<GitLabWorkItem, 'repoId'> = (() => {
+    const full = mapMRToWorkItem(mrRaw, projectRef.path, projectRef)
+    const { repoId: _repoId, ...rest } = full
+    return rest
+  })()
+  const rawPipeline = mrRaw.head_pipeline ?? mrRaw.pipeline
+  const pipelineId = rawPipeline?.id
   return {
     item,
     body: mrRaw.description ?? '',
