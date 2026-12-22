@@ -1,11 +1,12 @@
-import { blockMarkdown } from '../serialization/html-block-markdown'
+import { blockMarkdown, paragraphMarkdown } from '../serialization/html-block-markdown'
 import { bareUrlLink, isBareUrl } from '../serialization/html-emphasis-delimiter'
 import { escapeLiteralHtml } from '../serialization/markdown-escaping'
 import { markdownToHtml } from '../serialization/markdown-to-html'
 import {
   BARE_URL_LINK_ATTRIBUTE,
   LIST_RUN_ATTRIBUTE,
-  WORKSPACE_IMAGE_PATH_ATTRIBUTE
+  WORKSPACE_IMAGE_PATH_ATTRIBUTE,
+  WRAP_INDENT_ATTRIBUTE
 } from '../serialization/markdown-inline-render'
 import { post } from '../document/host-bridge'
 import { editorElement } from './editor-surface'
@@ -27,6 +28,9 @@ import {
 
 const LEADING_BLANK_LINES = /^(?:[ \t]*\r?\n)*/
 const FRONT_MATTER_ATTRIBUTE = 'data-front-matter'
+// No img: the surface draws one as a block, and the Image button leaves it right beside typed text.
+const INLINE_TAGS =
+  'a, b, code, del, em, font, i, ins, kbd, mark, s, small, span, strike, strong, sub, sup, u'
 
 // A run joins tight only to the run beside it split from its own source list; a blank line loosens it.
 function blockGap(node: Node, previous: Node): string {
@@ -42,15 +46,31 @@ function blockGap(node: Node, previous: Node): string {
     : '\n\n'
 }
 
+// Un-listing leaves an item as loose inline nodes; any <br> but a wrapped source line's ends it.
+function isLooseInline(node: Node | null): boolean {
+  return node instanceof Element
+    ? node.matches(`${INLINE_TAGS}, br[${WRAP_INDENT_ATTRIBUTE}]`) &&
+        !node.querySelector(`:not(${INLINE_TAGS}, br, img)`)
+    : node !== null
+}
+
 /** What the surface holds right now, as markdown: every body block, blank ones dropped. */
 export function currentMarkdown(scope: RichMarkdownEditorScope): string {
   let markdown = ''
   let previous: Node | undefined
+  let loose: Node[] = []
   for (const node of editorElement(scope).childNodes) {
     if (node instanceof Element && node.hasAttribute(FRONT_MATTER_ATTRIBUTE)) {
       continue
     }
-    const block = blockMarkdown(node)
+    if (isLooseInline(node)) {
+      loose.push(node)
+      if (isLooseInline(node.nextSibling)) {
+        continue
+      }
+    }
+    const block = loose.length ? paragraphMarkdown(loose) : blockMarkdown(node)
+    loose = []
     if (!block.trim()) {
       continue
     }
