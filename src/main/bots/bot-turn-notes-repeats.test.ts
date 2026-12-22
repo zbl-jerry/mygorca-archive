@@ -294,7 +294,7 @@ async function setupWiredChat() {
     wireFeeds()
   }
 
-  return { sendAndComplete, restartOrca, now: () => now }
+  return { sendAndComplete, restartOrca }
 }
 
 it('does not advance the unanswered-question counter on worker-report turns, and fires on the 5th person turn', async () => {
@@ -319,30 +319,39 @@ it('does not advance the unanswered-question counter on worker-report turns, and
   )
 })
 
-it('persists the idle-item note across a simulated Orca restart without repeating', async () => {
+it('keeps the idle-item note deduplicated across a comment and an Orca restart', async () => {
   const chat = await setupWiredChat()
-  items!.add(
+  const startedAt = 1_700_000_000_000
+  const { uid } = items!.add(
     {
       ownerBotId: BOT_ID,
       chatId: SESSION,
       source: { kind: 'home', title: null },
       title: 'Fix flaky deploy',
-      status: 'working',
+      status: 'planned',
       links: []
     },
     BOT_ACTOR,
-    chat.now()
+    startedAt
   )
+  items!.set(uid, { status: 'working' }, BOT_ACTOR, startedAt + 30_000)
 
   expect(await chat.sendAndComplete(personMsg('Any update?'))).toContain('Item 1 is In progress')
   expect(
     await chat.sendAndComplete(workerReportMsg('Unrelated report'), { internal: true })
   ).not.toContain('Item 1 is In progress')
 
+  items!.comment(uid, 'Still investigating', BOT_ACTOR, [], startedAt + 60_000)
   await chat.restartOrca()
   expect(
     await chat.sendAndComplete(workerReportMsg('After restart report'), { internal: true })
   ).not.toContain('Item 1 is In progress')
+
+  // A clock correction must not hide a later transition back into work.
+  items!.set(uid, { status: 'planned' }, BOT_ACTOR, startedAt + 10_000)
+  items!.set(uid, { status: 'working' }, BOT_ACTOR, startedAt + 20_000)
+  await chat.restartOrca()
+  expect(await chat.sendAndComplete(personMsg('Any news?'))).toContain('Item 1 is In progress')
 })
 
 it('preserves the unanswered-question person-turn count across an Orca restart and fires on the 5th person turn', async () => {

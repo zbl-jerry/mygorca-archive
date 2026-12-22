@@ -7,6 +7,8 @@ import {
 import { makeTestBotItem } from '../../shared/bots/bot-item.test-fixture'
 import type { BotItemLinkView } from '../../shared/bots/bot-items'
 import { botActiveWorkSection, botIdleItemsNote } from './bot-active-work'
+import { createBotActiveWorkReader } from './bot-active-work-read'
+import { BotItemWriteRevisions } from './bot-item-write-revisions'
 import { botNeedsYouInChatNote } from './bot-unanswered-question-note'
 import { createBotIdleItemChatRouter } from './bot-idle-item-chat'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
@@ -25,6 +27,54 @@ const worker = (state: 'working' | 'unknown' | 'completed'): BotItemLinkView => 
 })
 
 describe('an In progress item nothing runs for', () => {
+  it('withholds only the changed reminder for both turns sharing an active scan', async () => {
+    const read = createBotActiveWorkReader()
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const items = [makeTestBotItem(1), makeTestBotItem(2)]
+    const itemWrites = new BotItemWriteRevisions()
+    const scan = () =>
+      read('bot', {
+        itemWrites,
+        items: async (status) => ({ items: status === 'working' ? items : [], counts: {} }),
+        workers: async () => [],
+        views: async () => {
+          entered.resolve()
+          await resume.promise
+          return items
+        }
+      })
+    const first = scan()
+    await entered.promise
+    itemWrites.sent('comment', [items[0]!.uid])
+    itemWrites.bump()
+    const second = scan()
+    resume.resolve()
+    const results = await Promise.all([first, second])
+    itemWrites.sent('set', ['another-bot-item'])
+    itemWrites.bump()
+    for (const result of [...results, await scan()]) {
+      expect(result.text).toContain('Item 1')
+      expect(result.idle?.map((item) => item.number)).toEqual([2])
+    }
+    itemWrites.sent('waitEnded')
+    itemWrites.bump()
+    expect((await scan()).idle).toEqual([])
+  })
+
+  it('recognizes last-event receipts within the current working period across versions', () => {
+    const item = makeTestBotItem(1, { lastEventId: 'e12' })
+    const note = (saved: string, statusEvent = 'e9') => {
+      const candidates = botActiveWorkSection([item], [], {
+        statusEvents: { 1: statusEvent }
+      }).idle!
+      return botIdleItemsNote(new Map(), 'home', candidates, () => 'home', saved)
+    }
+    expect(note('[[1,"e10"]]')).toBeNull()
+    expect(note('[[1,"e10"]]', 'e0')).toBeNull() // Created In progress, with no status event.
+    expect(note('[[1,"e8"]]')?.idleKey).toBe('[[1,"e12"]]')
+  })
+
   it('is idle with no live worker and no active wait, and not with either', () => {
     const items = [
       makeTestBotItem(1),
