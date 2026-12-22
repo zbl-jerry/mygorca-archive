@@ -23,7 +23,7 @@ import {
   type ListedHostBots
 } from './host-bot-listing'
 import {
-  drawHostBotEntries,
+  drawSearchedHostBots,
   type BotHostNames,
   type DrawnBotEntry,
   type HostBotSectionInputs
@@ -127,6 +127,7 @@ export function buildHostBotSections(inputs: HostBotSectionInputs): HostBotSecti
   )
   const drawn: DrawnBotEntry[] = []
   let total = 0
+  const readyHosts: [ListedHostBots, Worktree[]][] = []
   for (const listing of listings) {
     const host = listing.hostLabel
     if (listing.kind === 'update-needed') {
@@ -155,11 +156,17 @@ export function buildHostBotSections(inputs: HostBotSectionInputs): HostBotSecti
       continue
     }
     const hostRows = inputs.rows.filter((row) => hostOf(row) === listing.hostId)
-    const drawnHost = drawHostBotEntries(listing, hostRows, inputs, lineageOf, hosts)
+    readyHosts.push([listing, hostRows])
+    groupHomes(listing, hostRows).forEach((identity) => listedIdentities.add(identity))
+  }
+  // The paired computer's Bot options order and filter every computer's bots: Manual keeps this
+  // computer's, then each server's, in their saved orders. Show paused lifts its filter for a search.
+  const saved = local?.kind === 'listed' ? local.view : DEFAULT_BOT_SIDEBAR_VIEW
+  const view = searching && inputs.showPaused ? { ...saved, hidePausedBots: false } : saved
+  for (const drawnHost of drawSearchedHostBots(readyHosts, inputs, lineageOf, hosts, view)) {
     drawn.push(...drawnHost.drawn)
     drawnHost.listed.forEach((identity) => listedIdentities.add(identity))
     total += drawnHost.total
-    groupHomes(listing, hostRows).forEach((identity) => listedIdentities.add(identity))
   }
   if (discoveryFailed) {
     endLines.push({
@@ -172,10 +179,6 @@ export function buildHostBotSections(inputs: HostBotSectionInputs): HostBotSecti
   if (total === 0 && !newBotHostId && endLines.length === 0 && !showLoading) {
     return { sections: [], listedIdentities }
   }
-  // The paired computer's Bot options order and filter every computer's bots: Manual keeps this
-  // computer's, then each server's, in their saved orders. Show paused lifts its filter for a search.
-  const saved = local?.kind === 'listed' ? local.view : DEFAULT_BOT_SIDEBAR_VIEW
-  const view = searching && inputs.showPaused ? { ...saved, hidePausedBots: false } : saved
   const arranged = arrangeBotSidebarEntries(
     drawn.map((entry) => ({ ...entry.entry, drawn: entry })),
     view,
