@@ -95,12 +95,13 @@ export function listFolderWorkspaces(store: Store, repo: Repo, persist = true): 
 export function listFolderRepoWorktrees(
   store: Store,
   repo: Repo,
-  persist = true
+  persist = true,
+  allMeta: () => Record<string, WorktreeMeta> = () => store.getAllWorktreeMeta()
 ): DetectedWorktree[] | null {
   const rootId = getFolderWorkspaceRootId(repo)
   const instancePrefix = `${rootId}${FOLDER_WORKSPACE_INSTANCE_SEPARATOR}`
   const folderWorkspaceIds: string[] = []
-  const allWorktreeMeta = store.getAllWorktreeMeta()
+  const allWorktreeMeta = allMeta()
   for (const id in allWorktreeMeta) {
     if ((id === rootId || id.startsWith(instancePrefix)) && Object.hasOwn(allWorktreeMeta, id)) {
       folderWorkspaceIds.push(id)

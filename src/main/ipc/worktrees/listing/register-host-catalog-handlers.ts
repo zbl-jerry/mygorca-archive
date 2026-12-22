@@ -94,27 +94,8 @@ function listKnownWorktrees(
   })
   // Folder instance suffixes require the folder builder rather than Git path synthesis.
   if (isFolderRepo(repo)) {
-    const rootId = getFolderWorkspaceRootId(repo)
-    const instancePrefix = `${rootId}${FOLDER_WORKSPACE_INSTANCE_SEPARATOR}`
-    const folderWorkspaceIds: string[] = []
-    const allWorktreeMeta = sources.allMeta()
-    for (const worktreeId in allWorktreeMeta) {
-      if (
-        (worktreeId === rootId || worktreeId.startsWith(instancePrefix)) &&
-        Object.hasOwn(allWorktreeMeta, worktreeId)
-      ) {
-        folderWorkspaceIds.push(worktreeId)
-      }
-    }
-    return hasConflictingStoredWorktreeOwner(store, repo, folderWorkspaceIds)
-      ? rejected()
-      : complete(
-          projectWorktreeLineageWithHostPeers(
-            store,
-            repo,
-            buildFolderDetectedWorktrees(store, repo)
-          )
-        )
+    const worktrees = listFolderRepoWorktrees(store, repo, true, sources.allMeta)
+    return worktrees ? complete(worktrees) : rejected()
   }
   const hostMeta = sources.hostMetaFor(requestedExecutionHostId, repo.id)
   const metaIndex = createSshWorktreeMetaIndexForRepo(hostMeta, repo.id)
