@@ -7,6 +7,8 @@ const CODEX_UPDATE_ROW_RE = /available\s*\u00B7\s*\d+\.\d+|enter\s*continue\s*\u
 const CODEX_HOOKS_REVIEW_KEY_ROW_RE = /enter\s*confirm\s*\u00B7(?!\s*esc\s*back)/g
 // Why both verbs: the retired-model notice says `continue`, the new-model announcement `confirm`.
 const CODEX_MODEL_MIGRATION_KEY_ROW_RE = /enter\/esc\s*(?:continue|confirm)\s*\u00B7/g
+// Codex's menu for a folder marked untrusted; its heading wraps, so match the first two choices.
+const CODEX_RESTRICTED_FOLDER_MENU_RE = /1\.\s?open\s?restricted[\s\u203a]*2\./g
 // Claude 2.1.316 menus shown before its first prompt; mid-session pickers share the key row, not these headings.
 const CLAUDE_STARTUP_MENU_HEADING_RE =
   /new\s*mcp\s*servers?\s*found|detected\s*a\s*custom\s*api\s*key|running\s*in\s*bypass\s*permissions\s*mode|allow\s*external\s*claude\.md\s*file\s*imports/g
@@ -72,6 +74,10 @@ export function findStartupDialogBlockedSignals(
   if (hooksIndex !== -1) {
     // Hooks-review wording is agent-neutral; this matcher never establishes agent identity.
     candidates.push({ reason: 'agent-hooks-review-prompt', index: hooksIndex })
+  }
+  const restrictedFolderIndex = lastMatchIndex(normalized, CODEX_RESTRICTED_FOLDER_MENU_RE)
+  if (restrictedFolderIndex !== -1) {
+    candidates.push({ reason: 'agent-trust-workspace', index: restrictedFolderIndex })
   }
   const claudeMenuIndex = lastMatchIndex(normalized, CLAUDE_STARTUP_MENU_HEADING_RE)
   if (
