@@ -4,13 +4,16 @@ import { recordScannerBunAotPreReadyFault } from '../../runtime/bun-aot-circuit-
 import { clearBunAotStartupChild } from '../../runtime/bun-aot-runtime-health'
 import {
   AI_VAULT_SERVICE_READY_TIMEOUT_MS,
+  AI_VAULT_SERVICE_MAX_CALLS,
   attachAiVaultServiceChild,
+  cancelAiVaultServiceCall,
   createAiVaultServicePendingCall,
   createAiVaultServiceReadyWaiter,
   requeueOrRejectAiVaultServiceStart,
   stopAiVaultServiceChild,
   WINDOWS_AI_VAULT_SERVICE_READY_TIMEOUT_MS,
   type AiVaultServiceClientOptions,
+  type AiVaultServiceIdleRetirement,
   type AiVaultServiceInvalidations,
   type AiVaultServicePendingCall,
   type AiVaultServiceReadyWaiter
@@ -64,15 +67,32 @@ export function disposeAiVaultServiceState(args: {
   args.queue.length = 0
 }
 
+// Reserve room for History. The sidebar needs one scan and one replacement
+// while its previous child acknowledges cancellation.
+const SIDEBAR_PENDING_LIMIT = 2
+
 export function buildAiVaultServicePendingRequest(args: {
   id: number
   body: AiVaultServiceRequestBody
   signal?: AbortSignal
   scanListener?: AiVaultServiceScanListener
   queue: AiVaultServicePendingCall[]
-  onCancel: (call: AiVaultServicePendingCall) => void
-  onEnqueued: () => void
+  active: Map<AiVaultServicePendingCall['lane'], AiVaultServicePendingCall>
+  child: () => ChildProcess | null
+  pendingOwn: number
+  pendingPeer: number
+  transient?: boolean
+  pump: () => void
+  onFault: (error: Error) => void
+  sessionSearch: AiVaultServiceSessionSearchHold
+  idleRetirement: AiVaultServiceIdleRetirement
 }): Promise<unknown> {
+  if (
+    args.pendingOwn + args.pendingPeer >= AI_VAULT_SERVICE_MAX_CALLS ||
+    (args.transient && args.pendingOwn >= SIDEBAR_PENDING_LIMIT)
+  ) {
+    return Promise.reject(new Error('AI Vault service queue is full.'))
+  }
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: spreading a discriminated union with its required `id` satisfies AiVaultServiceRequest.
   const request = { ...args.body, id: args.id } as AiVaultServiceRequest
   return new Promise((resolve, reject) => {
@@ -82,11 +102,20 @@ export function buildAiVaultServicePendingRequest(args: {
         args.signal,
         resolve,
         reject,
-        args.onCancel,
+        (call) =>
+          cancelAiVaultServiceCall(call, {
+            queue: args.queue,
+            active: args.active,
+            child: args.child(),
+            pump: args.pump,
+            onFault: args.onFault
+          }),
         args.scanListener
       )
     )
-    args.onEnqueued()
+    args.sessionSearch.noteInteractiveActivity()
+    args.idleRetirement.clear()
+    args.pump()
   })
 }
 
@@ -249,7 +278,11 @@ export function pumpAiVaultServiceLanes(state: {
   queue: AiVaultServicePendingCall[]
   ensureChild: () => Promise<ChildProcess>
   onDeadline: (error: Error) => void
-  onStartFailure: (call: AiVaultServicePendingCall, error: Error) => void
+  scanDraining: boolean
+  peerActive?: Map<AiVaultServicePendingCall['lane'], AiVaultServicePendingCall>
+  interruptPeer?: () => void
+  retryStart: () => boolean
+  pump: () => void
 }): void {
   for (const lane of ['cache', 'interactive'] as const) {
     if (state.active.has(lane)) {
@@ -259,6 +292,15 @@ export function pumpAiVaultServiceLanes(state: {
     if (index === -1) {
       continue
     }
+    if (state.queue[index]?.request.operation === 'scan') {
+      if (state.scanDraining) {
+        continue
+      }
+      state.interruptPeer?.()
+      if (state.peerActive?.get('cache')?.request.operation === 'scan') {
+        continue
+      }
+    }
     const call = state.queue.splice(index, 1)[0]!
     state.active.set(lane, call)
     void state.ensureChild().then(
@@ -266,7 +308,7 @@ export function pumpAiVaultServiceLanes(state: {
         sendAiVaultServiceCall(
           child,
           call,
-          () => state.active.get(call.lane) === call,
+          () => !call.sent && state.active.get(call.lane) === call,
           state.onDeadline
         ),
       (error: Error) => {
@@ -274,7 +316,8 @@ export function pumpAiVaultServiceLanes(state: {
           return
         }
         state.active.delete(lane)
-        state.onStartFailure(call, error)
+        requeueOrRejectAiVaultServiceStart(call, state.queue, error, state.retryStart())
+        state.pump()
       }
     )
   }
