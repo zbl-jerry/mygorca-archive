@@ -7,8 +7,12 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
-      # Ready PRs already run every contract on Linux in the full unit suite; this adds macOS and Windows.
+      # Ready PRs already run every contract on Linux in the unit/mobile suites; this adds macOS and Windows.
       - 'src/**/*.performance.test.*'
+      - 'mobile/src/**/*.performance.test.*'
+      - 'mobile/scripts/**/*.performance.test.*'
+      - 'mobile/vitest.config.ts'
+      - 'mobile/vitest.setup.ts'
       - '.github/workflows/performance-contracts.yml'
       - 'config/vitest.performance.config.ts'
       - 'config/oxlint-performance-audit.json'
@@ -24,9 +28,70 @@ concurrency:
   group: performance-contracts-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  ORCA_INSTALL_PATHS: |
+    .github/actions
+    config
+    native
+    src/packages
+    src/shared
+
 jobs:
-  contracts:
+  scope:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    name: detect contract scope
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    outputs:
+      run_desktop: ${{ steps.filter.outputs.run_desktop }}
+      run_mobile: ${{ steps.filter.outputs.run_mobile }}
+    steps:
+      - name: Checkout diff-base helper
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 50
+          filter: blob:none
+          sparse-checkout: |
+            /config/scripts/git/pr-diff-base/git-pull-request-diff-base.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo 'run_desktop=true' >> "$GITHUB_OUTPUT"
+            echo 'run_mobile=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! DIFF_BASE="$(node config/scripts/git/pr-diff-base/git-pull-request-diff-base.mjs "$BASE_SHA")" ||
+            ! git diff --name-only --no-renames --diff-filter=ACDMR -z "$DIFF_BASE" HEAD > "$RUNNER_TEMP/perf-contract-changes" ||
+            [ ! -s "$RUNNER_TEMP/perf-contract-changes" ]; then
+            echo 'run_desktop=true' >> "$GITHUB_OUTPUT"
+            echo 'run_mobile=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          run_desktop=false
+          run_mobile=false
+          echo "Changed paths:"
+          while IFS= read -r -d '' path; do
+            printf '%s\n' "$path"
+            if [[ "$path" != mobile/* ]]; then
+              run_desktop=true
+            fi
+            if [[ "$path" =~ ^(mobile/|src/shared/|config/vitest\.performance\.config\.ts$|\.github/workflows/performance-contracts\.yml$|\.github/actions/install-mobile-dependencies/) ]]; then
+              run_mobile=true
+            fi
+          done < "$RUNNER_TEMP/perf-contract-changes"
+          printf 'run_desktop=%s\nrun_mobile=%s\n' "$run_desktop" "$run_mobile" >> "$GITHUB_OUTPUT"
+
+  contracts:
+    needs: [scope]
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.scope.outputs.run_desktop == 'true'
     name: contracts (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }})
     strategy:
       fail-fast: false
@@ -43,13 +108,6 @@ jobs:
     # Operation-count and retention contracts, not wall-clock budgets: use the hosted images the cache warmers seed.
     runs-on: ${{ fromJSON('{"ubuntu-latest":"ubuntu-24.04","macos-latest":"macos-15","windows-latest":"windows-2022"}')[matrix.os] || matrix.os }}
     timeout-minutes: 20
-    env:
-      ORCA_INSTALL_PATHS: |
-        .github/actions
-        config
-        native
-        src/packages
-        src/shared
     steps:
       - name: Parallelize Windows checkout
         if: runner.os == 'Windows'
@@ -75,7 +133,7 @@ jobs:
           NODE_COMPILE_CACHE: ${{ runner.os == 'macOS' && format('{0}/orca-contracts', runner.temp) || '' }}
           ORCA_UNIT_MODULE_CACHE_PATH: ${{ runner.os == 'Windows' && format('{0}/vitest-temp', runner.temp) || '' }}
         run: >-
-          pnpm test:perf:contracts --shard=${{ matrix.shard }}/${{ matrix.shards }}
+          pnpm test:perf:contracts --project=desktop --shard=${{ matrix.shard }}/${{ matrix.shards }}
           ${{ runner.os == 'macOS' && '--maxWorkers=3' || '' }}
           --reporter=default --reporter=json --outputFile=performance-contracts.json
       # Source-only scan: identical on every OS, so run it once.
@@ -94,4 +152,46 @@ jobs:
         with:
           name: performance-audit
           path: performance-audit.json
+          if-no-files-found: error
+
+  contracts-mobile:
+    needs: [scope]
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.scope.outputs.run_mobile == 'true'
+    name: mobile contracts (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ready PRs already run mobile tests on Linux in Mobile Checks; run Linux on schedule/manual only.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["macos-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+    runs-on: ${{ fromJSON('{"ubuntu-latest":"ubuntu-24.04","macos-latest":"macos-15","windows-latest":"windows-2022"}')[matrix.os] || matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Parallelize Windows checkout
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global checkout.workers 0
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: ${{ github.event_name == 'pull_request' && !github.event.repository.private && env.ORCA_INSTALL_PATHS || '' }}
+      - name: Complete checkout during dependency setup
+        id: full-source
+        if: github.event_name == 'pull_request' && !github.event.repository.private
+        background: true
+        shell: bash
+        run: bash .github/actions/install-node-dependencies/complete-checkout.sh
+      - uses: ./.github/actions/install-node-dependencies
+      - wait: full-source
+      # Mobile performance contracts resolve RN/Expo test dependencies from mobile/node_modules.
+      - uses: ./.github/actions/install-mobile-dependencies
+      - name: Run mobile performance contracts
+        run: >-
+          pnpm test:perf:contracts --project=mobile
+          ${{ runner.os == 'macOS' && '--maxWorkers=3' || '' }}
+          --reporter=default --reporter=json --outputFile=performance-contracts-mobile.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: performance-contracts-mobile-${{ matrix.os }}
+          path: performance-contracts-mobile.json
           if-no-files-found: error
