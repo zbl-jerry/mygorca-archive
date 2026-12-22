@@ -279,4 +279,84 @@ describe('createNativeChatSteerChordPreviewHook', () => {
     act(() => result.current.runPreview())
     expect(result.current.hold.spent()).toBe(false)
   })
+
+  it('requires both primary modifier and Shift when chordShift is enabled, and releases on either keyup', () => {
+    const { root, editor } = createComposerDom()
+    const rootRef = { current: root }
+    const { result } = renderHook(() =>
+      useSteerChordPreview(
+        rootRef,
+        { alternateSend: 'queue', hasDraft: true, chordSteersHead: true },
+        () => true,
+        () => {},
+        false,
+        'Meta',
+        true
+      )
+    )
+
+    // Holding Meta alone does not preview when Mod+Enter is the normal send key.
+    act(() => {
+      editor.dispatchEvent(keyEvent('keydown', { key: 'Meta', metaKey: true }))
+    })
+    act(() => {
+      vi.advanceTimersByTime(NATIVE_CHAT_STEER_CHORD_HOLD_MS + 50)
+    })
+    expect(result.current.preview).toBeNull()
+
+    // Adding Shift arms the Mod+Shift preview; releasing Shift clears it.
+    act(() => {
+      editor.dispatchEvent(keyEvent('keydown', { key: 'Shift', metaKey: true, shiftKey: true }))
+    })
+    act(() => {
+      vi.advanceTimersByTime(NATIVE_CHAT_STEER_CHORD_HOLD_MS)
+    })
+    expect(result.current.preview).toBe('queue')
+
+    act(() => {
+      editor.dispatchEvent(keyEvent('keyup', { key: 'Shift', metaKey: true }))
+    })
+    expect(result.current.preview).toBeNull()
+
+    // Pressing Shift first and then Meta also arms the preview.
+    act(() => {
+      editor.dispatchEvent(keyEvent('keydown', { key: 'Shift', shiftKey: true }))
+      editor.dispatchEvent(keyEvent('keydown', { key: 'Meta', metaKey: true, shiftKey: true }))
+    })
+    act(() => {
+      vi.advanceTimersByTime(NATIVE_CHAT_STEER_CHORD_HOLD_MS)
+    })
+    expect(result.current.preview).toBe('queue')
+  })
+
+  it('previews steer-queued in chordShift mode when idle with a draft and a queued head card', () => {
+    const { root, editor } = createComposerDom()
+    const rootRef = { current: root }
+    const steerHead = vi.fn(() => true)
+    const sendAlternate = vi.fn()
+    const { result } = renderHook(() =>
+      useSteerChordPreview(
+        rootRef,
+        { alternateSend: undefined, hasDraft: true, chordSteersHead: false },
+        steerHead,
+        sendAlternate,
+        false,
+        'Meta',
+        true
+      )
+    )
+
+    act(() => {
+      editor.dispatchEvent(keyEvent('keydown', { key: 'Meta', metaKey: true }))
+      editor.dispatchEvent(keyEvent('keydown', { key: 'Shift', metaKey: true, shiftKey: true }))
+    })
+    act(() => {
+      vi.advanceTimersByTime(NATIVE_CHAT_STEER_CHORD_HOLD_MS)
+    })
+    expect(result.current.preview).toBe('steer-queued')
+
+    act(() => result.current.runPreview())
+    expect(steerHead).toHaveBeenCalledTimes(1)
+    expect(sendAlternate).not.toHaveBeenCalled()
+  })
 })

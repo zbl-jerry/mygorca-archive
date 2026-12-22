@@ -294,6 +294,7 @@ function BotItemCommentField({
   const editorPaste = useLatestHandler(handlePaste)
   // Chat's keys: the `@` and `/` lists' arrows and picks, Enter sends, Shift+Enter adds a line.
   const keyDown = useNativeChatComposerKeyDown({
+    inputRef: input,
     autocomplete: mentions.autocomplete,
     mentionFiles: mentions.mentionFiles,
     completeMention: mentions.chooseMention,

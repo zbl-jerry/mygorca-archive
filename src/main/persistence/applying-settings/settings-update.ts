@@ -3,6 +3,7 @@ import { publishSettingsUpdate } from './settings-update-effects'
 import { legacyChatPermissionWrite } from './legacy-chat-permission-write'
 import { stampDefaultOnMigrationGuards } from './default-on-migration-guards'
 import { normalizeNativeChatAppearanceSettings } from '../../../shared/native-chat/settings/native-chat-appearance-settings'
+import { normalizeNativeChatSendShortcut } from '../../../shared/native-chat/input/composer/native-chat-send-shortcut'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
 import { normalizeDisabledTuiAgents } from '../../../shared/agent-launch/catalog/tui-agent-selection'
 import {
@@ -127,6 +128,11 @@ export function updateSettings(
   if ('nativeChatAppearance' in updates) {
     sanitizedUpdates.nativeChatAppearance = normalizeNativeChatAppearanceSettings(
       updates.nativeChatAppearance
+    )
+  }
+  if ('nativeChatSendShortcut' in updates) {
+    sanitizedUpdates.nativeChatSendShortcut = normalizeNativeChatSendShortcut(
+      updates.nativeChatSendShortcut
     )
   }
   if ('disabledTuiAgents' in updates) {
