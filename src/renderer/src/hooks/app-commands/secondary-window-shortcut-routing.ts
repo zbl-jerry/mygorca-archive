@@ -33,7 +33,7 @@ import {
   type WindowShortcutAction
 } from '../../../../shared/keybindings/window-shortcut-policy'
 import { findPluginCommandForKeybinding } from '@/lib/plugins/commands/plugin-command-keybindings'
-import { runPluginCommandFromKeybinding } from '@/lib/plugins/commands/plugin-command-execution'
+import { runPluginKeybindingCommand } from '@/lib/plugins/commands/plugin-command-message'
 import { createBareOrShiftOnlyKeybindingMatcher } from './global-keybinding-fast-path'
 import {
   jumpToTabIndexFromShortcut,
@@ -189,7 +189,7 @@ export function createSecondaryWindowShortcutRouter(
     if (pluginCommand) {
       // A held key runs the command once.
       if (!event.repeat) {
-        runPluginCommandFromKeybinding(pluginCommand)
+        runPluginKeybindingCommand(pluginCommand, null)
       }
       return true
     }

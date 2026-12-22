@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { canRevealRightSidebar } from '@/components/right-sidebar/visibility/right-sidebar-visibility'
 import { getSelectedTextForFileSearch } from '../../lib/files/search/file-search-selection'
 import { registerAppCommandDispatcher } from '@/lib/app-commands/app-command-dispatch'
-import { runPluginCommandFromKeybinding } from '@/lib/plugins/commands/plugin-command-execution'
+import { runPluginKeybindingCommand } from '@/lib/plugins/commands/plugin-command-message'
 import { runBuiltInOrReplacement } from '@/lib/plugins/commands/plugin-command-replacements'
 import {
   findPluginCommandForKeybinding,
@@ -243,7 +243,7 @@ export function useGlobalKeybindings(args: {
         )
         if (pluginCommand) {
           input.preventDefault()
-          runPluginCommandFromKeybinding(pluginCommand)
+          runPluginKeybindingCommand(pluginCommand, activeWorktreeId)
           return
         }
       }
