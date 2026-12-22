@@ -268,8 +268,7 @@ export function buildHardWrappedPathLogicalLineCandidates(
         // Why: `#` ends a wrapped path's rows (`on.tsx#anchor`), but a closing `#L10` is still the path's line.
         const nextLine = buffer.getLine(sourceRow.y + 1)
         const closingRow = withHardWrappedLineHashFragment(sourceRow.row, finalPrefix, nextLine)
-        // Why: `", line 12` is not a path character, but the line reader only sees this joined text.
-        // A `#L` cut because it continues on the next soft-wrapped row must stay cut.
+        // Why: the line reader only sees this joined text, so keep `", line 12`; a `#L` that continues on the next soft-wrapped row stays cut.
         const hashContinues =
           closingRow.text.length === finalPrefix.text.length &&
           sourceRow.row.text.startsWith(`${finalPrefix.text}#`) &&
