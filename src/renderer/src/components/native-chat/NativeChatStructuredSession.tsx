@@ -280,7 +280,9 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
                     <NativeChatRowActionsProvider
                       pane={activeProps}
                       chat={submits.rows}
-                      forks={forks}
+                      // Read here: the stop context's provider sits inside this one.
+                      usageLimited={continuation.view.usageLimitTurnItemId !== null}
+                      {...{ forks, messages: controller.messages }}
                     >
                       <NativeChatOrcaStopContext.Provider value={continuation.view}>
                         <NativeChatHostSetupContext.Provider value={setup}>
