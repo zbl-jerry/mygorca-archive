@@ -1,5 +1,7 @@
 // Persist whole memory records, journal unconfirmed changes on unload, and adopt other windows’ confirmed writes.
 
+import { noteRestoredNativeChatDraft } from './native-chat-draft-attachment-staging'
+import { withDraftAudio, restoreDraftAudio } from './native-chat-audio-references'
 import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
 import { savedForm } from './native-chat-composer-draft-saved-form'
 import {
@@ -88,7 +90,7 @@ function refuse(scopeKey: string, change: UnconfirmedDraftChange, error: unknown
 function persist(scopeKey: string): void {
   // A refused deliberate setup removal retries only null, even beside new live input.
   const record = isNativeChatSetupDraft(scopeKey) ? undefined : records.get(scopeKey)
-  const draft = record ? savedForm(record) : null
+  const draft = record ? savedForm(withDraftAudio(scopeKey, record)) : null
   const replay = paneEdits.replayedPaneEdits.get(scopeKey)
   const at = draft?.savedAt ?? (replay?.cleared ? replay.at : nextSavedAt())
   const retire = paneDrafts.retiringPaneDrafts(scopeKey, at)
@@ -183,16 +185,17 @@ function appendBeforeLoad(scopeKey: string, append: DraftAppend): void {
   load.appendSequence += 1
   const entry: AppendBeforeLoad = { sequence: load.appendSequence, append, committed: false }
   load.appendsBeforeLoad.set(scopeKey, [...(load.appendsBeforeLoad.get(scopeKey) ?? []), entry])
-  const owner = records.get(scopeKey)?.owner
-  const appendedAt = records.get(scopeKey)?.savedAt ?? 0
+  const { owner, savedAt: appendedAt = 0 } = records.get(scopeKey) ?? {}
   const empty: StoredNativeChatComposerDraft = { text: '', images: [], savedAt: 0 }
   const written = nativeChatComposerDraftStorage()
     .update(scopeKey, (stored) => {
       const base = parseStoredNativeChatComposerDraft(stored) ?? empty
-      return savedForm({
-        ...append({ ...base, ...(base.owner || !owner ? {} : { owner }) }),
-        savedAt: nextSavedAt()
-      })
+      return savedForm(
+        withDraftAudio(scopeKey, {
+          ...append({ ...base, ...(base.owner || !owner ? {} : { owner }) }),
+          savedAt: nextSavedAt()
+        })
+      )
     })
     .then(
       () => {
@@ -258,15 +261,14 @@ function adoptForeignChange(message: unknown): void {
   void nativeChatComposerDraftStorage()
     .read(scopeKey)
     .then((value) => {
-      if (hasLocalChange(scopeKey)) {
-        return
-      }
-      if (isNativeChatSetupDraft(scopeKey) && value != null) {
+      if (hasLocalChange(scopeKey) || (isNativeChatSetupDraft(scopeKey) && value != null)) {
         return
       }
       const draft = parseStoredNativeChatComposerDraft(value)
+      noteRestoredNativeChatDraft(scopeKey, draft ?? undefined)
       if (draft) {
         reconcileRestoredImageChecks(scopeKey, draft.images, records.get(scopeKey)?.images ?? [])
+        restoreDraftAudio(scopeKey, draft)
         installNativeChatDraftRecord(scopeKey, draft)
       } else {
         installNativeChatDraftRecord(scopeKey)

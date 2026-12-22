@@ -48,6 +48,7 @@ export type NativeChatComposerDraftOwner = {
 }
 
 export type StoredNativeChatComposerDraft = NativeChatComposerDraft & {
+  readonly stagedAudio?: { scope: string; paths: readonly string[] }
   readonly savedAt: number
   readonly owner?: NativeChatComposerDraftOwner
   readonly paneTransferId?: string
@@ -256,7 +257,7 @@ export function parseStoredNativeChatComposerDraft(
   if (!isRecord(value)) {
     return null
   }
-  const { text, document, images, savedAt } = value
+  const { text, document, images, savedAt, stagedAudio: audio } = value
   if (typeof text !== 'string' || typeof savedAt !== 'number' || !Array.isArray(images)) {
     return null
   }
@@ -272,6 +273,7 @@ export function parseStoredNativeChatComposerDraft(
         )
       )
     : undefined
+  const { scope, paths } = isRecord(audio) ? audio : {}
   const owner = parseOwner(value.owner)
   const span = value.paneTransferSpan
   const parsedDocument = isEditorDocument(document) ? document : undefined
@@ -290,6 +292,9 @@ export function parseStoredNativeChatComposerDraft(
   return {
     text,
     ...(pastedTextFiles ? { pastedTextFiles } : {}),
+    ...(typeof scope === 'string' && Array.isArray(paths)
+      ? { stagedAudio: { scope, paths: paths.filter((p) => typeof p === 'string') } }
+      : {}),
     ...(parsedDocument ? { document: parsedDocument } : {}),
     ...(skillOrigin ? { skillOrigin } : {}),
     images: images.flatMap((image) => parseImage(image) ?? []),
