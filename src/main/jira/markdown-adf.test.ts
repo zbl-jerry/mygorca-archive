@@ -150,7 +150,7 @@ it('escapes active literal syntax while keeping identifiers and bare links reada
   )
 })
 
-it('preserves media resolvers and falls back for rich Jira tables', () => {
+it('preserves media resolvers and keeps a merged Jira cell in its table', () => {
   expect(
     adfToMarkdownText(
       {
@@ -186,7 +186,7 @@ it('preserves media resolvers and falls back for rich Jira tables', () => {
         }
       ]
     })
-  ).toBe('merged\n\ndetails')
+  ).toBe('| merged<br>details | |\n| - | - |')
 })
 
 it('keeps Jira smart links active and ordinary hard breaks readable', () => {
@@ -738,7 +738,7 @@ it('keeps expand titles ahead of their bodies, including nestedExpand inside a t
     ]
   }
   expect(adfToMarkdownText(doc)).toBe(
-    '**Linux \\*only\\***\n\nReproduce.\n\nUntitled body.\n\n**Expected result**\n\nKeep the session.'
+    '**Linux \\*only\\***\n\nReproduce.\n\nUntitled body.\n\n| **Expected result**<br>Keep the session. |\n| - |'
   )
 })
 
