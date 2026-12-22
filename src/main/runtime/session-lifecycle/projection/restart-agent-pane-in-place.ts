@@ -20,6 +20,7 @@ import type {
   AgentPaneRestartRefusal,
   AgentPaneRestartResult
 } from './restart-agent-pane-types'
+import { withAgentPaneRestartEnv } from './restart-agent-pane-launch-env'
 
 export type { AgentPaneRestartRefusal, AgentPaneRestartResult }
 
@@ -31,10 +32,12 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
   ): Promise<{ busy: true } | { busy: false; historySeed?: PtyHistorySeed }>
 
   /** Restarts a pane's agent conversation in a new terminal in the same tab and leaf; the spawn
-   *  applies whatever account is selected now, and `claudeResumeFolder` moves only the Claude
+   *  applies whatever account is selected now unless the terminal's recorded Claude account pin
+   *  keeps its own (`useSelectedAccount` drops it), and `claudeResumeFolder` moves only the Claude
    *  resume itself elsewhere. Refusals other than `stop_failed` and `create_failed` stop nothing.
-   *  `stillCurrent` confirms, last before the stop, that the pane still runs `session` and should
-   *  move. A null `providerSession` starts the agent afresh. */
+   *  `stillCurrent` confirms before the stop that the pane still runs `session` and should move;
+   *  `session.lastCheck` follows the live-pane scan after it. A null `providerSession` starts the
+   *  agent afresh. */
   async restartAgentPaneInPlace(
     ptyId: string,
     session: PaneRestartSession,
@@ -92,7 +95,8 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
             session: providerSession
           }))
         : undefined
-      const resume = await this.resolvePaneRestart(pty, session)
+      const resolved = await this.resolvePaneRestart(pty, session)
+      const resume = resolved && withAgentPaneRestartEnv(resolved, session)
       if (!resume) {
         return { ok: false, reason: 'no_resume_command' }
       }
@@ -142,6 +146,9 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
       }
       // A conversation started outside Orca holds no claim; it may have appeared during that await.
       if (await liveElsewhere()) {
+        return refuse('busy')
+      }
+      if (session.lastCheck && !(await session.lastCheck().catch(() => false))) {
         return refuse('busy')
       }
       const checkBeforeStop = (): AgentPaneRestartRefusal | null => {
