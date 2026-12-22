@@ -13,6 +13,8 @@ import type { WorktreeCardController } from '../controller/use-worktree-card-con
 import { DEFAULT_WORKSPACE_CARD_TEMPLATE } from '../template/default-workspace-card'
 import { renderWorkspaceCardTemplate } from '../template/render-workspace-card-template'
 import { WorktreeCardTitleStatusProvider } from './worktree-card-title-status'
+import { useIsRowHiddenBySidebarFilters } from '../../worktree-list/listing/filter-hidden-rows-context'
+import { FilterHiddenBadge } from '../../filter-hidden-badge'
 import { WORKTREE_CARD_SURFACE_LEFT_INSET } from '../../worktree-list/rows/indentation'
 
 let contentObserver: ResizeObserver | undefined
@@ -80,6 +82,7 @@ export function WorktreeCardSurface({ card }: { card: WorktreeCardController }):
   } = card
   const isWindowMarker = Boolean(windowMarkerOwnerKey || windowMarkerLabel)
   const isSleeping = useIsSleepingWorktree(worktree.id) && !isWindowMarker
+  const hiddenByFilters = useIsRowHiddenBySidebarFilters(worktree)
   const { newCardStyleV2 } = card
   const geometryFor = (statusLane: boolean) =>
     getWorktreeCardFrameGeometry({
@@ -140,7 +143,9 @@ export function WorktreeCardSurface({ card }: { card: WorktreeCardController }):
         titleRenaming && '!border-transparent !bg-transparent !shadow-none !ring-0',
         isDeleting && 'opacity-50 grayscale cursor-not-allowed',
         // Dim disconnected runtimes only; ancestor opacity would make the SSH control’s error tint/spinner illegible.
-        isRuntimeDisconnected && !isDeleting && !isWindowMarker && 'opacity-60'
+        isRuntimeDisconnected && !isDeleting && !isWindowMarker && 'opacity-60',
+        // Listed only because it is active; the dashed edge and badge say the filters hide it.
+        hiddenByFilters && 'border-dashed'
       )}
       data-worktree-card-surface="true"
       data-worktree-card-marker={isWindowMarker ? 'true' : undefined}
@@ -157,6 +162,7 @@ export function WorktreeCardSurface({ card }: { card: WorktreeCardController }):
         (isMultiSelected && !isActiveSurface && !isLineageDropTarget) || undefined
       }
       data-worktree-lineage-drop-target={isLineageDropTarget || undefined}
+      data-worktree-filter-hidden={hiddenByFilters || undefined}
       data-worktree-card-menu-open={card.detailsHoverControl.contextMenuOpen ? 'true' : undefined}
       onClick={handleClick}
       onPointerDown={affiliateListMode ? undefined : handlePointerDown}
@@ -187,6 +193,11 @@ export function WorktreeCardSurface({ card }: { card: WorktreeCardController }):
       >
         {parentCardContent}
       </div>
+      {hiddenByFilters ? (
+        <div className="flex px-2 pt-1">
+          <FilterHiddenBadge withTooltip />
+        </div>
+      ) : null}
     </div>
   )
 
