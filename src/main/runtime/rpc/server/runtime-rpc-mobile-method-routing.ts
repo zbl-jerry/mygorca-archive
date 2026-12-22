@@ -254,6 +254,9 @@ export const EXECUTION_HOST_METHODS = [
   'pairedServerAsks.list',
   'pairedServerAsks.decide',
   'pairedServerAsks.servers',
+  // A secret request waits on the host whose agent asked; the phone answers it there.
+  'secretRequests.subscribe',
+  'secretRequests.respond',
   // The worker's own host keeps it open and owns its countdown; older phones still report typing and viewing.
   'orchestration.workerTerminalUserInput',
   'orchestration.workerChatTouch',
