@@ -2,6 +2,8 @@ import type { StructuredAgentSessionHostDeps as HostDeps } from '../host/structu
 import type { AgentSessionRecordStore } from '../../../runtime/agent-session/records/agent-session-record-store'
 import type { sendStructuredAgentSessionTurn } from '../operations/structured-agent-session-host-mutations'
 import type { UsageLimitCutReads } from './structured-agent-session-usage-limit-cold-cuts'
+import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
+import type { StructuredAgentId } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
 import type { MigratedUsageLimitCutRead } from './structured-agent-session-usage-limit-chain'
 
 export type UsageLimitContinueDeps = UsageLimitCutReads & {
@@ -12,7 +14,11 @@ export type UsageLimitContinueDeps = UsageLimitCutReads & {
   ) => Promise<MigratedUsageLimitCutRead>
   host: Pick<
     HostDeps,
-    'usageLimitAutoContinue' | 'logger' | 'launchAccountHome' | 'ephemeralSession'
+    | 'usageLimitAutoContinue'
+    | 'usageLimitProviderFallback'
+    | 'logger'
+    | 'launchAccountHome'
+    | 'ephemeralSession'
   > & {
     store: Pick<
       AgentSessionRecordStore,
@@ -24,7 +30,8 @@ export type UsageLimitContinueDeps = UsageLimitCutReads & {
       | 'isSessionInBackground'
       | 'cancelUsageLimitContinue'
       | 'clearUsageLimitContinueCancel'
-    >
+    > &
+      Partial<Pick<AgentSessionRecordStore, 'replaceSessionOptions'>>
   }
   serialize: <T>(id: string, run: () => Promise<T>) => Promise<T>
   /** Whether the chat's live agent ran the turn at `fence` and still has open work. A wake-up owed
@@ -35,6 +42,8 @@ export type UsageLimitContinueDeps = UsageLimitCutReads & {
     params: Parameters<typeof sendStructuredAgentSessionTurn>[2]
   ) => ReturnType<typeof sendStructuredAgentSessionTurn>
   publish: (id: string) => void
+  /** Whether the host can move the chat to `agent`; absent counts every agent as one it can. */
+  canSwitchTo?: (record: AgentSessionRecord, agent: StructuredAgentId) => boolean
   /** Runs after the automatic continue `continueId` was accepted; never rejects. */
   resumeStoppedGoal?: (id: string, continueId: string) => Promise<void>
   /** True while the chat is starting or running a turn; when set, caps the chats a sweep restarts. */

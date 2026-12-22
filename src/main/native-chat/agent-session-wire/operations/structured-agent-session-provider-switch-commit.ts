@@ -37,7 +37,8 @@ export type ProviderSwitchedHook = (
   record: AgentSessionRecord,
   previousProvider: StructuredAgentId,
   typedBy?: AgentJournalMessageItem['typedBy'],
-  source?: ProviderSwitchSource
+  source?: ProviderSwitchSource,
+  clientMessageId?: string
 ) => Promise<void> | void
 
 export type ProviderSwitchHostContext = Pick<
@@ -269,7 +270,8 @@ export async function commitProviderSwitchOnRecord(
           : undefined
       const typedBy =
         target.typedBy ?? (submitted?.kind === 'message' ? submitted.typedBy : undefined)
-      await context.deps.onProviderSwitched(updated, record.provider, typedBy, target.source)
+      const { source, clientMessageId: messageId } = target
+      await context.deps.onProviderSwitched(updated, record.provider, typedBy, source, messageId)
     } catch (error: unknown) {
       console.warn('[agent-session] onProviderSwitched failed:', error)
     }

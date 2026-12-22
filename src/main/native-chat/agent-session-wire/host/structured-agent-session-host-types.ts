@@ -353,7 +353,7 @@ export type StructuredAgentSessionHostDeps = {
   nameProviderConversation?: (record: AgentSessionRecord) => void
   /** Host-installed checkpoint coordinator, attached by StructuredAgentSessionHost for recovery paths. */
   rewindCheckpoints?: StructuredAgentSessionRewindCheckpoints
-}
+} & usageLimitAccounts.UsageLimitProviderFallbackDeps
 
 /** Whether a turn of this session that ended with this outcome is no news. */
 /** `usageLimited`: the turn ended at the agent's usage limit. */

@@ -7,7 +7,8 @@ import {
 } from './structured-agent-session-queued-message-rig.test-fixture'
 import {
   HOST_TEST_NOW as NOW,
-  HOST_TEST_SESSION as SESSION
+  HOST_TEST_SESSION as SESSION,
+  hostTestOperationId
 } from './structured-agent-session-host-test-data.test-fixture'
 import { eventually } from './structured-agent-session-queued-message-rig-provider.test-fixture'
 import { stageTarget } from './structured-agent-session-staged-target.test-fixture'
@@ -54,7 +55,8 @@ function runtimeFence(current: QueuedMessageTestRig) {
 
 // A non-modelUnavailable open failure on a rested Claude session returns the card for Retry.
 async function returnFailedClaudeSend(
-  text: string
+  text: string,
+  targetSelection?: { agent: 'claude' }
 ): Promise<{ current: QueuedMessageTestRig; id: string }> {
   const current = await createQueuedMessageTestRig({
     agent: 'claude',
@@ -74,7 +76,8 @@ async function returnFailedClaudeSend(
   vi.spyOn(current.adapter, 'open').mockRejectedValueOnce(new Error('temporary open failure'))
   const { id } = current.send(text, undefined, {
     carried: { model: 'claude-opus-4-8' },
-    fence: runtimeFence(current)
+    fence: runtimeFence(current),
+    ...(targetSelection ? { targetSelection } : {})
   })
   await eventually(async () => expect(await card(current, id)).toMatchObject({ state: 'returned' }))
   return { current, id }
@@ -262,4 +265,16 @@ it('refuses retrying a returned Codex card after a model switch while a turn is 
   expect(await current.sendNow(returnedId)).toMatchObject({ ok: true })
   await eventually(() => expect(current.dispatch.mock.calls).toHaveLength(before + 1))
   expect(current.dispatch.mock.calls[before]![0].executionOptions?.model).toBe('gpt-6.3-luna')
+})
+
+it('keeps a retried card’s bare own-agent target as no pick once the chat’s model joins it', async () => {
+  const { current, id } = await returnFailedClaudeSend('Retry me as I was', { agent: 'claude' })
+  const operationId = hostTestOperationId()
+  expect(await current.sendNow(id, operationId)).toMatchObject({ ok: true })
+  const submission = await current.submission(operationId)
+  expect(submission?.targetSelection).toMatchObject({
+    agent: 'claude',
+    options: { model: 'claude-opus-4-8' }
+  })
+  expect(submission).toMatchObject({ defaultTarget: true })
 })

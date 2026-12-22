@@ -134,7 +134,7 @@ describe('useServerSettingValue host reads', () => {
 
     let refuse: (reply: unknown) => void = () => {}
     hostCall.mockImplementationOnce(() => new Promise((resolve) => (refuse = resolve)))
-    let write: Promise<void> = Promise.resolve()
+    let write: Promise<unknown> = Promise.resolve()
     act(() => {
       write = shown.result.current.update({ agentSkillSharingEnabled: false }, false)
     })
@@ -157,12 +157,12 @@ describe('useServerSettingValue host reads', () => {
     hostCall
       .mockImplementationOnce(() => new Promise((resolve) => (refuse = resolve)))
       .mockImplementationOnce(() => new Promise((resolve) => (save = resolve)))
-    let first: Promise<void> = Promise.resolve()
+    let first: Promise<unknown> = Promise.resolve()
     act(() => {
       first = shown.result.current.update({ agentSkillSharingEnabled: false }, false)
     })
     await flush()
-    let second: Promise<void> = Promise.resolve()
+    let second: Promise<unknown> = Promise.resolve()
     await act(async () => {
       refuse({ ok: false, error: { code: 'failed', message: 'refused' } })
       await first
