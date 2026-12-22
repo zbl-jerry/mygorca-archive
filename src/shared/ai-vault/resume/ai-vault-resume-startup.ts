@@ -12,7 +12,12 @@ import {
   type AgentProviderSessionMetadata,
   type SleepingAgentLaunchConfig
 } from '../../agent-session/lifecycle/agent-session-resume'
-import { kiroHomeFromSessionFilePath, normalizeAiVaultResumeFilePath } from './ai-vault-resume-path'
+import {
+  freehandHomeFromSessionFilePath,
+  kiroHomeFromSessionFilePath,
+  mergePinnedHomeEnv,
+  normalizeAiVaultResumeFilePath
+} from './ai-vault-resume-path'
 import { dshHomeFromSessionFilePath } from '../../dsh-session-log'
 import {
   resolveTuiAgentLaunchRawArgs,
@@ -120,6 +125,8 @@ export function buildAiVaultLocalResumeStartup(
   const resumeFilePath = normalizeAiVaultResumeFilePath(session.filePath, platform)
   const kiroHome = session.agent === 'kiro' ? kiroHomeFromSessionFilePath(resumeFilePath) : null
   const dshHome = session.agent === 'dsh' ? dshHomeFromSessionFilePath(resumeFilePath) : null
+  const freehandHome =
+    session.agent === 'freehand' ? freehandHomeFromSessionFilePath(resumeFilePath) : null
   // Why: Pi resumes by transcript path, spelled for the shell it runs in (#24408).
   const localProviderSession = getAiVaultAgentProviderSession({
     ...session,
@@ -156,12 +163,18 @@ export function buildAiVaultLocalResumeStartup(
           undefined,
           resolveStartupShell(platform, liveShell)
         ),
-      agentEnv: {
-        ...resolveTuiAgentLaunchEnv(session.agent, settings, platform),
-        ...managedDataAccountResumeEnv(session),
-        ...(kiroHome ? { KIRO_HOME: kiroHome } : {}),
-        ...(dshHome ? { DSH_HOME: dshHome } : {})
-      },
+      agentEnv: mergePinnedHomeEnv(
+        {
+          ...resolveTuiAgentLaunchEnv(session.agent, settings, platform),
+          ...managedDataAccountResumeEnv(session)
+        },
+        {
+          ...(kiroHome ? { KIRO_HOME: kiroHome } : {}),
+          ...(dshHome ? { DSH_HOME: dshHome } : {}),
+          ...(freehandHome ? { FREEHAND_HOME: freehandHome } : {})
+        },
+        platform
+      ),
       resumeInLaunchCwd: true,
       ...(session.agent === 'omp' && resumeFilePath ? { ompResumeFilePath: resumeFilePath } : {})
     })
@@ -187,6 +200,7 @@ export function buildAiVaultLocalResumeStartup(
                 codexHome,
                 kiroHome,
                 dshHome,
+                freehandHome,
                 shell: liveShell,
                 clearEnvNames
               }),
@@ -224,10 +238,10 @@ export function buildAiVaultForkStartup(
 ): AiVaultResumeStartup | null {
   const { session, settings } = args
   const { platform, codexHome, liveShell } = args.host
-  const providerSession = getAiVaultAgentProviderSession({
-    ...session,
-    filePath: normalizeAiVaultResumeFilePath(session.filePath, platform)
-  })
+  const resumeFilePath = normalizeAiVaultResumeFilePath(session.filePath, platform)
+  const freehandHome =
+    session.agent === 'freehand' ? freehandHomeFromSessionFilePath(resumeFilePath) : null
+  const providerSession = getAiVaultAgentProviderSession({ ...session, filePath: resumeFilePath })
   if (!providerSession || !isResumableTuiAgent(session.agent)) {
     return null
   }
@@ -244,7 +258,11 @@ export function buildAiVaultForkStartup(
       undefined,
       resolveStartupShell(platform, liveShell)
     ),
-    agentEnv: resolveTuiAgentLaunchEnv(session.agent, settings, platform),
+    agentEnv: mergePinnedHomeEnv(
+      resolveTuiAgentLaunchEnv(session.agent, settings, platform),
+      freehandHome ? { FREEHAND_HOME: freehandHome } : {},
+      platform
+    ),
     resumeInLaunchCwd: true,
     fork: true
   })
@@ -257,6 +275,7 @@ export function buildAiVaultForkStartup(
       cwd: null,
       platform,
       codexHome,
+      freehandHome,
       shell: liveShell
     }),
     ...(plan.env ? { env: plan.env } : {}),
