@@ -185,7 +185,11 @@ export class AcpStructuredOptions {
   }
 
   adoptCurrentMode(modeId: string): void {
-    this.configOptions = acpWithCurrentMode(this.configOptions, modeId) ?? this.configOptions
+    const updated = acpWithCurrentMode(this.configOptions, modeId)
+    if (updated && !this.writing && !this.unsettled.size) {
+      this.unobservedCurrent.delete('interactionMode')
+    }
+    this.configOptions = updated ?? this.configOptions
   }
 
   notePick(key: string): void {
@@ -212,7 +216,8 @@ export class AcpStructuredOptions {
         this.unobservedCurrent.delete(k)
       }
     }
-    const effortOpt = this.effortOption()
+    const effortOpt = acpEffortOption(this.configOptions)
+    obs('interactionMode', this.select('mode'))
     obs('model', this.select('model'))
     obs('effort', effortOpt)
     if (
@@ -275,13 +280,16 @@ export class AcpStructuredOptions {
   write = (key: string, value: string): menu.AcpOptionWrite | null =>
     menu.resolveAcpOptionWrite(this.dialect, this.configOptions, this.models, key, value)
 
-  /** Unrunnable Plan is refused, unrunnable Build skipped; only Orca's confirmed write proves the mode. */
+  /** Only Build may fall back silently when the selected mode is unavailable. */
   needsInteractionMode(value: string): boolean {
     const write = this.write('interactionMode', value)
-    return write?.method === 'config'
-      ? this.appliedInput.get('interactionMode') !== value ||
-          this.select('mode')?.currentValue !== write.value
-      : value === 'plan'
+    if (write?.method !== 'config') {
+      return value !== 'default'
+    }
+    const unconfirmed = this.dialect.openCodeAgents
+      ? this.unobservedCurrent.has('interactionMode') || this.writing > 0 || this.unsettled.size > 0
+      : this.appliedInput.get('interactionMode') !== value
+    return unconfirmed || this.select('mode')?.currentValue !== write.value
   }
 
   /** Native choices never establish an unobserved model's capability or configured default. */
@@ -291,12 +299,8 @@ export class AcpStructuredOptions {
   /** Unpicked new-session default: null if unlisted, undefined if the session cannot establish it. */
   configuredDefault(): AgentModelCatalogConfiguredChoice | null | undefined {
     const { models, current } = this.read()
-    return unpickedSessionConfiguredChoice({
-      resolvesConfig: this.resolvesConfig,
-      picked: this.picked,
-      models,
-      current
-    })
+    const { resolvesConfig, picked } = this
+    return unpickedSessionConfiguredChoice({ resolvesConfig, picked, models, current })
   }
 
   startListing(): AgentModelCatalogLiveListing {
@@ -350,14 +354,10 @@ export class AcpStructuredOptions {
   private currentValues = (): Readonly<Record<string, string | undefined>> =>
     menu.acpCurrentModelAndEffort(this.dialect, this.configOptions, this.models)
 
-  private effortOption = (): SelectOption | null => acpEffortOption(this.configOptions)
-
   private idSelect(id: string | undefined): SelectOption | null {
     const option = id ? this.configOptions.find((entry) => entry.id === id) : undefined
     return option?.type === 'select' ? option : null
   }
 
-  private select(category: string): SelectOption | null {
-    return acpSelectByCategory(this.configOptions, category)
-  }
+  private select = (category: string) => acpSelectByCategory(this.configOptions, category)
 }

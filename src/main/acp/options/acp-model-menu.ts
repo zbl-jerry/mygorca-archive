@@ -10,6 +10,10 @@ export {
   resolveAcpOptionWrite,
   type AcpOptionWrite
 } from './acp-option-write-resolution'
+import {
+  isOpenCodeMode,
+  isAgentSessionInteractionMode
+} from '../../../shared/agent-session/options/permissions/agent-session-interaction-mode'
 import type { AcpDialect } from '../acp-dialects/acp-dialect'
 import type { AgentSessionOptionChoice } from '../../../shared/agent-session/agent-session-wire'
 import type { AgentSessionModelOption } from '../../../shared/agent-session/options/model-catalog/agent-session-model-option'
@@ -186,6 +190,7 @@ export function acpEffortAvailability(
 export function buildAcpOptionsMenu(
   dialect: Pick<
     AcpDialect,
+    | 'openCodeAgents'
     | 'modelEfforts'
     | 'familyEfforts'
     | 'modelVariantFamilies'
@@ -207,6 +212,30 @@ export function buildAcpOptionsMenu(
     state,
     currentModel: current.model
   })
+  const mode = dialect.openCodeAgents ? acpSelectByCategory(configOptions, 'mode') : null
+  const encode = (id: string) => {
+    const encoded = id === 'build' ? 'default' : id === 'plan' ? 'plan' : `opencode:${id}`
+    return isAgentSessionInteractionMode(encoded) || isOpenCodeMode(encoded) ? encoded : undefined
+  }
+  const openCodeAgents = mode
+    ? (() => {
+        const rawChoices = acpSelectChoices(mode)
+        const currentValue = encode(mode.currentValue)
+        const rawLabel =
+          currentValue === undefined
+            ? rawChoices.find((choice) => choice.value === mode.currentValue)?.name.trim()
+            : undefined
+        const currentLabel = rawLabel ? rawLabel.slice(0, 128) : undefined
+        return {
+          ...(currentValue ? { currentValue } : {}),
+          ...(currentLabel ? { currentLabel } : {}),
+          choices: rawChoices.flatMap(({ value, name }) => {
+            const encoded = encode(value)
+            return encoded ? [{ value: encoded, label: name }] : []
+          })
+        }
+      })()
+    : undefined
   const confirmed = [
     ...(current.model ? ['model'] : []),
     ...(current.effort !== undefined ? ['effort'] : [])
@@ -218,6 +247,7 @@ export function buildAcpOptionsMenu(
       current: {
         ...(current.model ? { model: current.model } : {}),
         ...(current.effort !== undefined ? { effort: current.effort } : {}),
+        ...(openCodeAgents ? { openCodeAgents } : {}),
         confirmed
       }
     },

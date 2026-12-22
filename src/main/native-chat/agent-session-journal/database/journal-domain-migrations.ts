@@ -1,3 +1,4 @@
+import { ensureCustomAgentHolds } from './journal-custom-agent-holds'
 import type Database from '../../../sqlite/sync-database'
 import { runJournalTransaction } from './journal-database'
 import { JOURNAL_DOMAIN_SCHEMA_001 } from './journal-domain-schema-001'
@@ -30,6 +31,7 @@ export function migrateJournalDomainSchema(db: Database.Database): void {
   }
   ensureJournalAdditiveColumns(db)
   ensureJournalQueueHoldColumns(db)
+  ensureCustomAgentHolds(db)
   ensureJournalTextTailTable(db)
   ensureJournalLookupIndexes(db, stored < 1)
   ensureJournalPromptEligibility(db)

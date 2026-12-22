@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest'
+import type { AgentJournalMessageItem } from '../journal/agent-session-journal-types'
 import type { AgentSessionQueuedMessage } from '../requests/agent-session-queued-message-wire'
 import { projectQueuedMessageCards } from './structured-agent-session-queued-cards'
 import {
   queueBatchClientBlock,
+  queueBatchCompatibility,
   queueBatchLive,
   queueBatchOffer
 } from './structured-agent-session-queue-batch'
@@ -80,4 +82,37 @@ it('blocks a live batch holding another agent pick, while stronger blockers stil
   expect(queueBatchOffer(picked, cards, queueBatchClientBlock({ stopping: true }), live)).toEqual({
     block: 'stopping'
   })
+})
+
+it('holds a batch when a saved card contains execution options this reader cannot interpret', () => {
+  const body: AgentJournalMessageItem = {
+    kind: 'message',
+    role: 'user',
+    blocks: [{ type: 'text', text: 'queued' }]
+  }
+  const card = {
+    body,
+    holdReason: null,
+    queuedAt: null,
+    optionsInvalid: true as const
+  }
+  expect(queueBatchCompatibility([card], 'opencode')).toEqual({ block: 'settings' })
+  expect(queueBatchCompatibility([card], 'opencode', true, 2)).toEqual({ block: 'settings' })
+  expect(
+    queueBatchCompatibility([{ ...card, optionsAgent: 'opencode' }], 'opencode', true, 2)
+  ).toEqual({ block: 'settings' })
+  expect(
+    queueBatchCompatibility([{ ...card, optionsAgent: 'claude' }], 'opencode', true, 2)
+  ).toMatchObject({ options: null })
+  const replacement = {
+    ...card,
+    targetSelection: {
+      agent: 'opencode' as const,
+      options: { interactionMode: 'opencode:reviewer' }
+    }
+  }
+  expect(queueBatchCompatibility([replacement], 'opencode', true)).toMatchObject({
+    options: { interactionMode: 'opencode:reviewer' }
+  })
+  expect(queueBatchCompatibility([replacement], 'opencode', false)).toEqual({ block: 'settings' })
 })

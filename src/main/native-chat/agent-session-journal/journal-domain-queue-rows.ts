@@ -1,3 +1,5 @@
+import { CUSTOM_AGENT_HOLD } from './database/journal-custom-agent-holds'
+import { isOpenCodeMode } from '../../../shared/agent-session/options/permissions/agent-session-interaction-mode'
 import type Database from '../../sqlite/sync-database'
 import type { SqliteRow } from '../../sqlite/sqlite-statement'
 import { agentJournalItemKey } from '../../../shared/agent-session/journal/agent-session-journal-item-key'
@@ -8,6 +10,29 @@ import {
   extractJournalQueueCardOwner,
   hydrateJournalQueueCardOwner
 } from './journal-item-owner-column'
+
+/** Keeps valid settings, flags unreadable ones, and carries their agent owner. */
+export function queuedMessageOptionFields(
+  options: QueuedMessageRow['options'] | null,
+  optionsAgent: string | undefined,
+  provided: boolean
+): Pick<QueuedMessageRow, 'options' | 'optionsInvalid' | 'optionsAgent'> {
+  return {
+    ...(options ? { options } : provided && options === null ? { optionsInvalid: true } : {}),
+    ...(provided && optionsAgent ? { optionsAgent } : {})
+  }
+}
+
+function needsAgentHold(card: QueuedMessageRow): boolean {
+  return (
+    isOpenCodeMode(card.options?.interactionMode) ||
+    isOpenCodeMode(card.targetSelection?.options?.interactionMode)
+  )
+}
+
+function storedHold(card: QueuedMessageRow, reason: string | null): string | null {
+  return reason ?? (needsAgentHold(card) ? CUSTOM_AGENT_HOLD : null)
+}
 
 type Target = { sessionId: string; epoch: string }
 
@@ -27,6 +52,8 @@ export function readJournalDomainQueueRow(
   return {
     card: {
       ...card,
+      holdReason:
+        card.holdReason === CUSTOM_AGENT_HOLD && needsAgentHold(card) ? null : card.holdReason,
       messageId: String(row.message_id),
       // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the state column is only ever written from a QueuedMessageRow state.
       state: String(row.state) as QueuedMessageState,
@@ -65,7 +92,10 @@ function payloadAndOwner(card: QueuedMessageRow): { payload: string; ownerJson: 
     fingerprint: _derived,
     ...rest
   } = extracted.card
-  return { payload: JSON.stringify(rest), ownerJson: extracted.ownerJson }
+  return {
+    payload: JSON.stringify({ ...rest, holdReason: storedHold(card, card.holdReason) }),
+    ownerJson: extracted.ownerJson
+  }
 }
 
 export function insertJournalDomainQueueRow(
@@ -125,7 +155,7 @@ export function holdJournalDomainQueueRow(
 ): void {
   db.prepare(`UPDATE journal_queue_cards SET payload_json=json_set(payload_json,'$.holdReason',?)
     WHERE session_id=? AND epoch=? AND message_id=? AND revision=?`).run(
-    holdReason,
+    storedHold(prior.card, holdReason),
     target.sessionId,
     target.epoch,
     prior.card.messageId,

@@ -9,29 +9,89 @@ export function isAgentSessionInteractionMode(
   return value === 'default' || value === 'plan'
 }
 
+export type OpenCodeAgentMenu = {
+  currentValue?: string
+  currentLabel?: string
+  choices: { value: string; label: string }[]
+}
+
+export const openCodeDefaultAgents = [
+  { value: 'default', label: 'Build' },
+  { value: 'plan', label: 'Plan' }
+]
+
+export function isOpenCodeProvider(agent: string | undefined) {
+  return agent === 'opencode' || agent === 'opencode2'
+}
+
+export function isOpenCodeMode(value: unknown): value is `opencode:${string}` {
+  return (
+    typeof value === 'string' &&
+    value.startsWith('opencode:') &&
+    value.length > 'opencode:'.length &&
+    value.length <= 512
+  )
+}
+
+export function effectiveInteractionMode(agent: string, value: unknown) {
+  return acceptsInteractionMode(agent, value) ? value : ('default' as const)
+}
+
+export function acceptsInteractionMode(
+  agent: string,
+  value: unknown
+): value is AgentSessionInteractionMode | `opencode:${string}` {
+  return (
+    isAgentSessionInteractionMode(value) || (isOpenCodeProvider(agent) && isOpenCodeMode(value))
+  )
+}
+
 export function structuredAgentSessionInteractionDescriptor(
   state: StructuredAgentSessionOptionState
 ): SessionOptionDescriptor | null {
-  if (!state.interactionModeSupported) {
+  if (
+    !state.interactionModeSupported &&
+    !(isOpenCodeProvider(state.record.agent) && !state.optionsAnswerPresent)
+  ) {
     return null
   }
   const tracked = state.record.values.interactionMode
+  const openCode = isOpenCodeProvider(state.record.agent)
+  const validMenuCurrent = acceptsInteractionMode(
+    state.record.agent,
+    state.openCodeAgents?.currentValue
+  )
+    ? state.openCodeAgents?.currentValue
+    : undefined
+  const hasUnencodableOpenCodeCurrent =
+    openCode &&
+    tracked?.value === undefined &&
+    state.openCodeAgents !== undefined &&
+    validMenuCurrent === undefined
+  const currentValue = hasUnencodableOpenCodeCurrent
+    ? undefined
+    : effectiveInteractionMode(state.record.agent, tracked?.value ?? validMenuCurrent)
   return {
     id: 'interactionMode',
-    label: 'Mode',
-    description: 'Applies to the next turn',
+    label: openCode ? 'Agent' : 'Mode',
+    description: openCode ? 'Applies to the next message' : 'Applies to the next turn',
     category: 'mode',
     kind: {
       type: 'select',
-      currentValue: isAgentSessionInteractionMode(tracked?.value) ? tracked.value : 'default',
-      choices: [
-        { value: 'default', label: 'Build' },
-        { value: 'plan', label: 'Plan' }
-      ]
+      ...(currentValue !== undefined ? { currentValue } : {}),
+      ...(hasUnencodableOpenCodeCurrent && state.openCodeAgents?.currentLabel
+        ? { placeholder: state.openCodeAgents.currentLabel }
+        : {}),
+      choices:
+        openCode && state.openCodeAgents?.choices.length
+          ? state.openCodeAgents.choices
+          : openCodeDefaultAgents
     },
     valueSource: state.acceptedInputSources?.interactionMode
       ? (tracked?.source ?? 'dispatched')
-      : 'default',
+      : hasUnencodableOpenCodeCurrent
+        ? 'unknown'
+        : 'default',
     transport: 'agent-session',
     settable: true
   }

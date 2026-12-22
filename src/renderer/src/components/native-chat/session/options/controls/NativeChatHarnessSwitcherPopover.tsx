@@ -127,6 +127,7 @@ function HarnessSwitcherBody({
   const t = useTranslate()
   const draftScope = useAgentPickerDraftScope()
   const { activeAgent, selectedAgent, pickedTargetSelection, unavailable, target } = harnessSwitch
+  const interactionModes = useRef(new Map<string, string>())
   const [searchQuery, setSearchQuery] = useState('')
   const hostName = useAppStateValue((state) =>
     unavailable
@@ -262,6 +263,10 @@ function HarnessSwitcherBody({
     }
     onNotePick()
     const chat = draft && { ...draft, surface: 'chat' as const }
+    const draftMode = chat?.choices.options?.interactionMode
+    if (draftMode) {
+      interactionModes.current.set(agent, draftMode)
+    }
     if (agent !== activeAgent) {
       const choices = chat && entry ? agentLaunchSetupShownChoices(entry, chat) : chat?.choices
       const defaults =
@@ -287,7 +292,15 @@ function HarnessSwitcherBody({
         ? switchOptionsFromChoices({ ...choices, options: { ...defaults, ...shownOptions } })
         : undefined
       const label = entry && choices ? switchModelLabel(entry, choices) : undefined
-      lastSwitch.current = harnessSwitch.switchTo(agent, picked, label)
+      const mode =
+        pickedTargetSelection?.agent === agent
+          ? pickedTargetSelection.options?.interactionMode
+          : interactionModes.current.get(agent)
+      lastSwitch.current = harnessSwitch.switchTo(
+        agent,
+        mode ? { ...picked, interactionMode: mode } : picked,
+        label
+      )
       return
     }
     const choices = chat && entry ? agentPickerEffectiveChoices(entry, chat) : chat?.choices

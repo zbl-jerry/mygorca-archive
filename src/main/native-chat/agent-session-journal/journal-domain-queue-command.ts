@@ -18,6 +18,7 @@ import {
   insertJournalDomainQueueRow,
   journalDomainQueueRow,
   placeJournalDomainQueueRow,
+  queuedMessageOptionFields,
   replaceJournalDomainQueueRow,
   type JournalDomainQueueRow
 } from './journal-domain-queue-rows'
@@ -141,8 +142,7 @@ export function applyJournalDomainQueueCommand(
         returnedRejection: null,
         consumedAs: null,
         queuedAt: cursor,
-        ...(options ? { options } : {}),
-        ...(options && input.optionsAgent ? { optionsAgent: input.optionsAgent } : {}),
+        ...queuedMessageOptionFields(options, input.optionsAgent, input.options !== undefined),
         ...(input.targetSelection ? { targetSelection: input.targetSelection } : {}),
         ...(input.steerIntoTurnItemId ? { steerIntoTurnItemId: input.steerIntoTurnItemId } : {}),
         ...(input.deliveryMode !== undefined ? { deliveryMode: input.deliveryMode } : {}),
