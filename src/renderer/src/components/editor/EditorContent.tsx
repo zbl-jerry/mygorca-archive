@@ -131,7 +131,13 @@ export function EditorContent({
   const pdfPreferenceKey = buildPdfScalePreferenceKey(activeFile)
   const monacoLanguage = resolvedLanguage === 'notebook' ? 'json' : resolvedLanguage
   const reloadOpenCheckRunDetailsTab = appStoreActions.reloadOpenCheckRunDetailsTab
-  const markdownDocuments = useMarkdownDocuments(activeFile, isMarkdown, mdViewMode, handleSave)
+  const markdownDocuments = useMarkdownDocuments(
+    activeFile,
+    isMarkdown,
+    mdViewMode,
+    handleSave,
+    isVisible
+  )
   const getConflictNavigation = useEditorConflictNavigation()
   const activeConflictEntry =
     worktreeEntries.find((entry) => entry.path === activeFile.relativePath) ?? null
