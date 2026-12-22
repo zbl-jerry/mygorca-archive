@@ -40,6 +40,7 @@ import { STRUCTURED_AGENT_RUNTIME_REGISTRATIONS } from './structured-agent-runti
 import { createStructuredAgentSessionLifecycleDelivery } from '../lifecycle/structured-agent-session-lifecycle-delivery'
 import { createStructuredAgentSessionDispatchFollowUps } from '../lifecycle/structured-agent-session-dispatch-followups'
 import type { CatalogOwner } from '../model-catalog/structured-agent-model-catalog-wiring'
+import { providerEndHooks } from './structured-agent-session-provider-end-hooks'
 import type { StructuredAgentSessionRuntimeDeps } from './structured-agent-session-runtime-contract'
 import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import { observePRWatchCommittedRows } from '../lifecycle/pr-watch-runtime'
@@ -124,9 +125,7 @@ export async function installOnJournal(
       ? { canSwitchAntigravityAccount: deps.canSwitchAntigravityAccount }
       : {}),
     logger: deps.logger,
-    ...(deps.onRequestFailure ? { onRequestFailure: deps.onRequestFailure } : {}),
-    ...(deps.onIdleProviderDeath ? { onIdleProviderDeath: deps.onIdleProviderDeath } : {}),
-    ...(deps.onUserClosedProvider ? { onUserClosedProvider: deps.onUserClosedProvider } : {}),
+    ...providerEndHooks(deps),
     ...(deps.onProviderSwitched ? { onProviderSwitched: deps.onProviderSwitched } : {}),
     ...(deps.onContextCleared ? { onContextCleared: deps.onContextCleared } : {}),
     ...(deps.resolveDefaultTargetSelection
