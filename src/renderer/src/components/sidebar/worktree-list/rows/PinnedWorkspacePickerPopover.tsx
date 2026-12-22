@@ -69,6 +69,7 @@ export function PinnedWorkspacePickerPopover({
 }): React.JSX.Element | null {
   const t = useTranslate()
   const activeWorktreeId = useAppStoreKey('activeWorktreeId')
+  const repos = useAppStoreKey('repos')
   const activeWorkspaceExecutionHostId = useAppStoreKey('activeWorkspaceExecutionHostId')
   const suppressInitialOutsideCloseRef = useRef(false)
   const listRef = useRef<HTMLDivElement>(null)
@@ -81,8 +82,8 @@ export function PinnedWorkspacePickerPopover({
   )
   const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight)
   const candidates = useMemo(
-    () => getPinnedWorkspaceCandidates({ occurrencePlan, repoMap, defaultHostId }),
-    [defaultHostId, occurrencePlan, repoMap]
+    () => getPinnedWorkspaceCandidates({ occurrencePlan, repoMap, repos, defaultHostId }),
+    [defaultHostId, occurrencePlan, repoMap, repos]
   )
   const candidateByWorktree = useMemo(
     () => new Map(candidates.map((candidate) => [candidate.worktree, candidate])),
