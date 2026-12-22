@@ -27,6 +27,10 @@ import { botItemOtherSeed } from './bot-item-other-drafts'
 import { BotItemMarkdown } from './BotItemMarkdown'
 import { BotItemFoldedLine, botItemShownAnswer } from './BotItemFoldedAnswer'
 import { BOT_ITEM_OPEN_QUESTION_TEXT, BotItemQuickReplyRows } from './BotItemQuickReplyRows'
+import {
+  isBotItemStepBackKeyEvent,
+  previousReopenableQuestionIndex
+} from './bot-item-quick-reply-nav'
 import type { BotItemQuestionSteps, BotItemQuickReplyActions } from './use-bot-item-question-steps'
 
 /** An answer's Markdown on its line: its first paragraph runs on after the arrow. */
@@ -116,6 +120,7 @@ export function BotItemQuestionStep({
 }): React.JSX.Element {
   const t = useTranslate()
   const rows = useRef<HTMLDivElement | null>(null)
+  const backButton = useRef<HTMLButtonElement | null>(null)
   const sendButton = useRef<HTMLButtonElement | null>(null)
   // After a pick, focus moves on: to the next open line's first control, else to Send.
   const moveFocus = useRef(false)
@@ -260,6 +265,7 @@ export function BotItemQuestionStep({
     (_, index) => hasHeld(index) || answered[index] || (index === shown && Boolean(shownWords))
   ).length
   const canSend = Boolean(shownWords) || lines.some(hasHeld)
+  const previousIndex = previousReopenableQuestionIndex(shown, lines, picks, skipped)
   const skip = (index: number, on: boolean): void => {
     // A reopened pick skipped goes, so Send doesn't post it.
     if (on && picks[index]) {
@@ -267,6 +273,33 @@ export function BotItemQuestionStep({
     }
     steps.skip?.(index, on)
     moveFocus.current = true
+  }
+  const openLine = (index: number): void => {
+    const pick = picks[index]
+    if (pick) {
+      change(index, pick)
+      return
+    }
+    if (skipped.includes(index)) {
+      // The shown line's uncommitted words are held first, as Change does.
+      holdShown()
+      skip(index, false)
+    }
+  }
+  const goBack = (): void => {
+    if (previousIndex !== null && !sending) {
+      openLine(previousIndex)
+    }
+  }
+  const onStepKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
+    if (
+      previousIndex !== null &&
+      !sending &&
+      isBotItemStepBackKeyEvent(event, rows.current, backButton.current)
+    ) {
+      event.preventDefault()
+      goBack()
+    }
   }
   return (
     <>
@@ -280,11 +313,7 @@ export function BotItemQuestionStep({
               key={decision.question}
               question={decision.question}
               skipped
-              onOpen={() => {
-                // The shown line's uncommitted words are held first, as Change does.
-                holdShown()
-                skip(index, false)
-              }}
+              onOpen={() => openLine(index)}
             />
           )
         }
@@ -310,7 +339,7 @@ export function BotItemQuestionStep({
         )
       })}
       {shown !== undefined && shownDecision ? (
-        <div className="mt-1.5">
+        <div className="mt-1.5" onKeyDown={onStepKeyDown}>
           <div className={cn(BOT_ITEM_OPEN_QUESTION_TEXT, 'flex items-start gap-2')}>
             <BotItemMarkdown text={shownDecision.question} className="min-w-0 flex-1" />
             {steps.skip ? (
@@ -366,24 +395,39 @@ export function BotItemQuestionStep({
                 total
               })}
         </span>
-        <Button
-          ref={sendButton}
-          type="button"
-          size="sm"
-          className="shrink-0"
-          disabled={sending || !canSend}
-          aria-busy={sending || undefined}
-          onClick={send}
-        >
-          {sending ? (
-            <>
-              <LoaderCircle aria-hidden className="size-3 animate-spin" />
-              {t('bots.items.ask.sending', 'Sending…')}
-            </>
-          ) : (
-            t('bots.items.ask.send', 'Send')
-          )}
-        </Button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {previousIndex !== null ? (
+            <Button
+              ref={backButton}
+              type="button"
+              variant="ghost-muted"
+              size="sm"
+              disabled={sending}
+              onKeyDown={onStepKeyDown}
+              onClick={goBack}
+            >
+              {t('bots.items.ask.back', 'Back')}
+            </Button>
+          ) : null}
+          <Button
+            ref={sendButton}
+            type="button"
+            size="sm"
+            className="shrink-0"
+            disabled={sending || !canSend}
+            aria-busy={sending || undefined}
+            onClick={send}
+          >
+            {sending ? (
+              <>
+                <LoaderCircle aria-hidden className="size-3 animate-spin" />
+                {t('bots.items.ask.sending', 'Sending…')}
+              </>
+            ) : (
+              t('bots.items.ask.send', 'Send')
+            )}
+          </Button>
+        </div>
       </div>
     </>
   )

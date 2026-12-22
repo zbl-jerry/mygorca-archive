@@ -1,4 +1,5 @@
 // An item's comment box draft, kept in chat's draft store so it outlives the box.
+import { useCallback, useSyncExternalStore } from 'react'
 import { botRefKey, type BotRef } from '@/lib/bot-hosts'
 import {
   readNativeChatComposerDraft,
@@ -22,6 +23,18 @@ export const botItemReplyTargetDrafts: BotItemReplyTargetStore = {
   read: readNativeChatDraftCache,
   write: (key, value) => writeNativeChatDraftCache(key, value),
   subscribe: subscribeToNativeChatComposerDraft
+}
+
+/** True while the comment box holds neither words nor images. */
+export function useBotItemCommentDraftEmpty(boxScope: string): boolean {
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeToNativeChatComposerDraft(boxScope, listener),
+    [boxScope]
+  )
+  return useSyncExternalStore(subscribe, () => {
+    const box = readNativeChatComposerDraft(boxScope)
+    return box.text.trim() === '' && box.images.length === 0
+  })
 }
 
 /** Puts a dropped comment's words back in the box, unless the owner has typed or attached since. */
