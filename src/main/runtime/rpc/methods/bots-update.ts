@@ -35,6 +35,20 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
       throw new InvalidArgumentError(refusal)
     }
   }
+  if (u.protected !== undefined) {
+    // The owner's safeguard: a teammate or the bot itself could otherwise clear it before a delete.
+    const refusal = 'Only the owner can change deletion protection, in Orca.'
+    ownerOnly(context, refusal)
+    if (isTeammate) {
+      throw new InvalidArgumentError(refusal)
+    }
+    // Its save can fail after the record changed, which would skip what another field's change needs next.
+    if (Object.keys(u).length > 1) {
+      throw new InvalidArgumentError(
+        'Change deletion protection on its own, without other updates.'
+      )
+    }
+  }
   if (u.telegramBots !== undefined && !telegramConnectorOn()) {
     throw new Error(BOT_TELEGRAM_OFF)
   }

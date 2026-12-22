@@ -4,6 +4,7 @@ import type { Bot } from '../../../../shared/bot-types'
 import { forEachWithConcurrency } from '../../../../shared/concurrency/map-with-concurrency'
 import type { BotDeleteParams } from '../../../../shared/rpc-contract/bots-params'
 import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
+import { assertBotNotProtected } from '../../../bots/bot-protection'
 import { teammateTabListKey } from '../../../bots/team-share/teammate-rules'
 import { composioSetupHomes } from '../../../composio/composio-setup-homes'
 import { googleSetupRuns } from '../../../google/google-setup-runs'
@@ -135,13 +136,18 @@ export async function deleteBotHandler(
   runtime: OrcaRuntimeService
 ): Promise<{ deleted: boolean }> {
   const bot = runtime.bots.list().find((entry) => entry.id === params.botId)
-  const sessionIds = bot ? collectBotSessionIds(bot) : []
   if (bot) {
-    refuseUnsavedFolderDrafts(runtime.requireStore(), bot.folderWorkspaceId)
-    await composioBotsOf(runtime).willDelete(bot.id)
-    await forgetDeletedBotTools(runtime, bot)
+    // Refuses early with the owner's message; the controller checks again from the saved record.
+    assertBotNotProtected(bot)
   }
-  const deleted = await runtime.bots.delete(params)
+  const sessionIds = bot ? collectBotSessionIds(bot) : []
+  // After the controller's protection check, which also keeps the bot from being protected while
+  // this runs, so a refused delete leaves the bot's tools and sign-ins as they were.
+  const deleted = await runtime.bots.delete(params, false, async (stored) => {
+    refuseUnsavedFolderDrafts(runtime.requireStore(), stored.folderWorkspaceId)
+    await composioBotsOf(runtime).willDelete(stored.id)
+    await forgetDeletedBotTools(runtime, stored)
+  })
   const cleanup = googleSetupRuns()
     .forget(params.botId)
     .catch((error) => {
