@@ -1,7 +1,10 @@
+import { BoundedMap } from '../../../shared/collections/bounded-map'
+import { clampConversationNameFirstPrompt } from '../../../shared/source-control/ai/generation/conversation-name-generation'
 import type {
   BranchAutoRenameAttemptEvent,
   BranchAutoRenameOutcome
 } from '../../../shared/worktree/branch-auto-rename-attempt'
+import type { FirstWorkBranchRenameDeps } from './first-work-branch-rename-deps'
 import {
   clearFirstWorkGenerationFailures,
   pauseFirstWorkAutomaticAttempts,
@@ -68,7 +71,41 @@ const settled = new Map<string, string>()
 let lastAttemptId = 0
 export const FIRST_WORK_BRANCH_RENAME_SETTLED_CACHE_LIMIT = 500
 
+// A folder project's terminal has no chat journal or Git fallback. Keep failed prompts in memory only.
+export type FolderPrompt = { prompt: string; observedAt: number }
+const folderRetryPrompts = new BoundedMap<string, FolderPrompt>({ maxEntries: 32 })
+
+export function rememberFolderRetryPrompt(
+  worktreeId: string,
+  incarnation: string,
+  first: FolderPrompt,
+  outcome: BranchAutoRenameOutcome,
+  deps: FirstWorkBranchRenameDeps
+): void {
+  if (
+    (outcome.kind !== 'failed' && outcome.kind !== 'deferred') ||
+    !deps.getFolderProject?.(worktreeId) ||
+    !deps.getSettings().autoRenameBranchFromWork ||
+    !deps.isPendingFirstAgentMessageRename?.(worktreeId) ||
+    deps.readIncarnation(worktreeId) !== incarnation
+  ) {
+    return
+  }
+  const current = folderRetryPrompts.get(incarnation)
+  if (!current || first.observedAt < current.observedAt) {
+    folderRetryPrompts.set(incarnation, {
+      prompt: structuredClone(clampConversationNameFirstPrompt(first.prompt)),
+      observedAt: first.observedAt
+    })
+  }
+}
+
+export function folderRetryPrompt(incarnation: string): FolderPrompt | undefined {
+  return folderRetryPrompts.get(incarnation)
+}
+
 export function resetFirstWorkBranchRenameState(): void {
+  folderRetryPrompts.clear()
   inFlight.clear()
   settled.clear()
   resetFirstWorkGenerationBackoff()
@@ -107,7 +144,14 @@ export function waitForFirstWorkAttempt(
   return entry?.attemptId === attemptId ? entry.promise : null
 }
 
-function rememberSettled(worktreeId: string, incarnation: string): void {
+function rememberSettled(
+  worktreeId: string,
+  incarnation: string,
+  outcome?: BranchAutoRenameOutcome
+): void {
+  if (outcome?.kind !== 'failed') {
+    folderRetryPrompts.delete(incarnation)
+  }
   // Bound long-lived deduplication at the cost of occasional re-probes.
   settled.delete(worktreeId)
   settled.set(worktreeId, incarnation)
@@ -181,7 +225,7 @@ async function settleAttempt(
   if (isEntry && incarnationCurrent()) {
     if (verdict.settles) {
       clearFirstWorkGenerationFailures(worktreeId)
-      rememberSettled(worktreeId, entry.incarnation)
+      rememberSettled(worktreeId, entry.incarnation, verdict.outcome)
     } else if (verdict.generationFailed) {
       recordFirstWorkGenerationFailure(worktreeId, entry.incarnation)
     } else if (verdict.noBranch && !isFirstWorkRenameSettled(worktreeId, entry.incarnation)) {

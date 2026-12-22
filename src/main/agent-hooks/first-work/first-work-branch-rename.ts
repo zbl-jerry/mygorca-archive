@@ -31,7 +31,9 @@ import { runFolderWorkspaceTitleAutoRename } from './first-work-workspace-title-
 import { isWslMoveRepoBlocked } from '../../persistence/moving-wsl-projects/orchestration/wsl-move-background-backoff'
 import { isFirstWorkGenerationBackingOff } from './first-work-generation-backoff'
 import {
+  folderRetryPrompt,
   isFirstWorkRenameSettled,
+  rememberFolderRetryPrompt,
   runningFirstWorkAttempt,
   startFirstWorkAttempt,
   type FirstWorkAttempt,
@@ -70,7 +72,8 @@ export async function maybeAutoRenameBranchOnFirstWork(
   // Prefer authoritative tab mapping over an agent-echoed workspace ID.
   const tabId = parsePaneKey(event.paneKey)?.tabId ?? event.tabId
   const worktreeId = (tabId ? deps.resolveWorktreeIdForTab(tabId) : undefined) ?? event.worktreeId
-  if (!worktreeId) {
+  // Folder instance IDs can match across hosts. Only a local turn can name a local project.
+  if (!worktreeId || (event.isRemoteHost && deps.getFolderProject?.(worktreeId))) {
     return
   }
   const incarnation = deps.readIncarnation(worktreeId)
@@ -86,16 +89,27 @@ export async function maybeAutoRenameBranchOnFirstWork(
   if (!prompt) {
     return
   }
+  const previous = folderRetryPrompt(incarnation)
+  const observedAt = Date.now()
   const source: FirstWorkContextSource = async () => ({
     kind: 'context',
-    context: { firstPrompt: prompt, assistantMessage: event.assistantMessage }
+    context: previous
+      ? { firstPrompt: previous.prompt }
+      : { firstPrompt: prompt, assistantMessage: event.assistantMessage }
   })
-  await startFirstWorkAttempt(
+  const { outcome } = await startFirstWorkAttempt(
     worktreeId,
     incarnation,
     (attempt) => runFirstWorkRename(worktreeId, source, deps, attempt),
     deps
   ).promise
+  rememberFolderRetryPrompt(
+    worktreeId,
+    incarnation,
+    previous ?? { prompt, observedAt },
+    outcome,
+    deps
+  )
 }
 
 /** One attempt with every effect fenced to the admitted workspace incarnation. */
@@ -118,8 +132,9 @@ async function runAutoRename(
   const { stop, defer, failed } = verdicts
 
   const workspaceScope = parseWorkspaceKey(worktreeId)
-  if (workspaceScope?.type === 'folder') {
-    return runFolderWorkspaceTitleAutoRename(worktreeId, source, deps, attempt, verdicts)
+  const project = deps.getFolderProject?.(worktreeId)
+  if (workspaceScope?.type === 'folder' || project) {
+    return runFolderWorkspaceTitleAutoRename(worktreeId, source, deps, attempt, verdicts, project)
   }
 
   const repo = deps.getRepo(getRepoIdFromWorktreeId(worktreeId))

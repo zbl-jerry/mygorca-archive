@@ -20,10 +20,10 @@ import { resolveGitRouteForHost } from '../../providers/execution-host-provider-
 import {
   guardWslUncPathAccess,
   runAsWslUserAct,
+  wslDistroForPath,
   wslGitRuntimeDistro
 } from '../../wsl/filesystem/wsl-unc-access-gate'
 import { isLocalGitRuntimeRouterInstalled } from '../../git/command-runner/host-routing/local-git-runtime-route'
-import { wslDistroForCommand } from '../../../shared/file-access/wsl-paths'
 import { readBranchChangesForNaming } from './first-work-branch-changes'
 import { runFirstWorkRename, type FirstWorkBranchRenameDeps } from './first-work-branch-rename'
 import { clearFirstWorkAutomaticPause } from './first-work-generation-backoff'
@@ -33,9 +33,12 @@ import {
   type NativeFirstMessageReads
 } from './first-work-native-first-message'
 import {
+  folderRetryPrompt,
+  rememberFolderRetryPrompt,
   runningFirstWorkAttempt,
   startFirstWorkAttempt,
-  type FirstWorkAttempt
+  type FirstWorkAttempt,
+  type FolderPrompt
 } from './first-work-rename-attempts'
 import type {
   FirstWorkContextResolution,
@@ -85,7 +88,8 @@ export async function retryFirstWorkRename(
     return running.promise
   }
   // The click is a user act on the workspace's distro: its generation may start a stopped distro.
-  return runAsWslUserAct(
+  let recovered: FolderPrompt | undefined
+  const result = await runAsWslUserAct(
     retryWslDistros(worktreeId, deps),
     () =>
       startFirstWorkAttempt(
@@ -94,45 +98,68 @@ export async function retryFirstWorkRename(
         (attempt) =>
           runFirstWorkRename(
             worktreeId,
-            lookupSource(worktreeId, incarnation, attempt, deps),
+            lookupSource(worktreeId, incarnation, attempt, deps, (first) => {
+              recovered = first
+            }),
             deps,
             attempt
           ),
         deps
       ).promise
   )
+  if (recovered) {
+    rememberFolderRetryPrompt(worktreeId, incarnation, recovered, result.outcome, deps)
+  }
+  return result
 }
 
 /** The runtime's distro and a WSL-share path's, either of which the click's generation may start. */
 function retryWslDistros(worktreeId: string, deps: FirstWorkRetryDeps): (string | null)[] {
   const runtime = deps.getGenerationRuntime(worktreeId)
   const path =
-    parseWorkspaceKey(worktreeId)?.type === 'folder'
+    parseWorkspaceKey(worktreeId)?.type === 'folder' || deps.getFolderProject?.(worktreeId)
       ? deps.getFolderWorkspacePath?.(worktreeId)
       : splitWorktreeIdForFilesystem(worktreeId)?.worktreePath
-  return [runtime.kind === 'wsl' ? runtime.distro : null, path ? wslDistroForCommand(path) : null]
+  return [runtime.kind === 'wsl' ? runtime.distro : null, path ? wslDistroForPath(path) : null]
 }
 
 function lookupSource(
   worktreeId: string,
   incarnation: string,
   attempt: FirstWorkAttempt,
-  deps: FirstWorkRetryDeps
+  deps: FirstWorkRetryDeps,
+  onRecovered: (first: FolderPrompt) => void
 ): FirstWorkContextSource {
   return async () => {
     const controller = new AbortController()
+    const { signal } = controller
+    const retained = folderRetryPrompt(incarnation)
     const deadlineAt = Date.now() + FIRST_WORK_RETRY_LOOKUP_DEADLINE_MS
     let timer: ReturnType<typeof setTimeout> | undefined
     const expired = new Promise<FirstWorkContextResolution>((resolve) => {
       timer = setTimeout(() => {
-        attempt.expireLookup()
+        // Stop the read without expiring a retry that can still use its failed prompt.
+        if (!retained) {
+          attempt.expireLookup()
+        }
         controller.abort()
-        resolve(unreadable)
+        resolve(
+          retained ? { kind: 'context', context: { firstPrompt: retained.prompt } } : unreadable
+        )
       }, FIRST_WORK_RETRY_LOOKUP_DEADLINE_MS)
     })
     try {
       return await Promise.race([
-        lookupContext(worktreeId, incarnation, attempt, controller.signal, deadlineAt, deps),
+        lookupContext(
+          worktreeId,
+          incarnation,
+          attempt,
+          signal,
+          deadlineAt,
+          deps,
+          retained,
+          onRecovered
+        ),
         expired
       ])
     } finally {
@@ -147,25 +174,37 @@ async function lookupContext(
   attempt: FirstWorkAttempt,
   signal: AbortSignal,
   deadlineAt: number,
-  deps: FirstWorkRetryDeps
+  deps: FirstWorkRetryDeps,
+  retained: FolderPrompt | undefined,
+  onRecovered: (first: FolderPrompt) => void
 ): Promise<FirstWorkContextResolution> {
   const createdAt = deps.getWorkspaceCreatedAt(worktreeId)
   if (createdAt !== undefined) {
     const native = await leaseNativeFirstMessageRead(
       incarnation,
-      () => attempt.isCurrent(),
+      () => !signal.aborted && attempt.isCurrent(),
       (stillWanted) => readNativeFirstMessage(deps.nativeReads(worktreeId), createdAt, stillWanted)
     )
-    if (native.kind === 'unreadable') {
+    if (native.kind === 'unreadable' && !retained) {
       return unreadable
     }
-    if (native.kind === 'found') {
+    // A new chat may have been created after the terminal's first attempt failed.
+    if (native.kind === 'found' && (!retained || native.submittedAt < retained.observedAt)) {
+      if (!signal.aborted && attempt.isCurrent()) {
+        onRecovered({ prompt: native.prompt, observedAt: native.submittedAt })
+      }
       return { kind: 'context', context: { firstPrompt: native.prompt } }
     }
-    // 'none' and 'incomplete' (scan bound reached) both name from the workspace's changes.
+  }
+  if (retained) {
+    return { kind: 'context', context: { firstPrompt: retained.prompt } }
   }
   const worktreePath = splitWorktreeIdForFilesystem(worktreeId)?.worktreePath
-  if (parseWorkspaceKey(worktreeId)?.type === 'folder' || !worktreePath) {
+  if (
+    parseWorkspaceKey(worktreeId)?.type === 'folder' ||
+    deps.getFolderProject?.(worktreeId) ||
+    !worktreePath
+  ) {
     return {
       kind: 'outcome',
       outcome: { kind: 'ineligible', reason: 'first-message-unavailable' }
@@ -208,7 +247,7 @@ export async function getFirstWorkRetryAvailability(
   if (!deps.getSettings().autoRenameBranchFromWork) {
     return unavailable
   }
-  if (parseWorkspaceKey(worktreeId)?.type === 'folder') {
+  if (parseWorkspaceKey(worktreeId)?.type === 'folder' || deps.getFolderProject?.(worktreeId)) {
     const pending =
       deps.isPendingFirstAgentMessageRename?.(worktreeId) === true &&
       !!deps.getFolderWorkspacePath?.(worktreeId)
