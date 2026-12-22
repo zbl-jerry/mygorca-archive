@@ -1,3 +1,4 @@
+import { claudeBudgetCoverage } from './journal/claude-bot-budget-meter'
 import { dispatchClaudeCommand } from './turns/claude-structured-command-dispatch'
 import { isKillDeliveredExitReceipt } from './lifecycle/claude-kill-delivered-exit-receipt'
 import * as mcpSkills from './mcp-skills/claude-mcp-skill-session'
@@ -71,6 +72,8 @@ export class ClaudeStructuredSessionAdapter implements StructuredAgentSessionAda
       emit: (session, event) => this.emit(session, event)
     }
   }
+
+  budgetCoverage = (sessionId: string) => claudeBudgetCoverage(this.sessions.get(sessionId))
 
   supportsLocation = supportsClaudeStructuredLocation
 

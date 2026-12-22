@@ -1,3 +1,4 @@
+import type { AgentJournalBotUsageOwner } from '../../../shared/agent-session/journal/agent-journal-bot-usage-owner'
 import type { JournalReopenFloor } from './queued-messages/queued-message-pause-marks'
 import type { JournalOpenRecoveryResult } from './journal-sql-open-command'
 import type { JournalItemEcho } from './projection/journal-item-echo'
@@ -44,6 +45,7 @@ export type JournalDeadGenerationSettlementInput = Omit<
   'acquisitionGeneration'
 > & {
   exit?: StructuredAgentSessionExitSettlement
+  budgetExit?: { ownerFence: number; observedAt: number }
   continuingInputs: readonly string[]
   finalizingInputs: readonly { clientMessageId: string; settlementOwner?: true }[]
 }
@@ -83,6 +85,7 @@ export type AgentSessionJournalOptions = {
   identity: AgentSessionJournalIdentity
   database: JournalSqlDatabase
   now?: () => number
+  captureBotUsageOwner?: () => AgentJournalBotUsageOwner | null
   mintEpoch?: () => string
   /** Cancel a pending open. A recovery already submitted still drains on the database lane. */
   signal?: AbortSignal

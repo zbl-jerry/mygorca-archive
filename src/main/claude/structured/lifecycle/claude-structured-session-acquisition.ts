@@ -1,3 +1,5 @@
+import * as frames from './claude-structured-acquisition-frames'
+import { reportClaudeOptions } from '../startup/claude-structured-session-publication'
 import type { ClaudeLateDispatchOutcome } from '../claude-structured-dispatch-state'
 import type { AgentSessionAcquisition } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
 import { claudeChatConnectionOpener } from '../../relay/claude-kept-agent-connection'
@@ -12,7 +14,6 @@ import { claudeProcessIdentity } from './claude-structured-owner-identity'
 import { ClaudePromptRegistry } from '../permissions/claude-prompt-registry'
 import { adoptClaudeStructuredSpawnOptions } from '../launch/claude-structured-spawn-options'
 import * as observations from '../turns/claude-structured-execution-observations'
-import { reportClaudeOptions } from '../startup/claude-structured-session-publication'
 import * as publication from '../startup/claude-structured-session-publication'
 import type * as sessionState from '../claude-structured-session-state'
 import { resolveClaudeAcquisitionError } from './claude-structured-session-close'
@@ -28,11 +29,6 @@ import { claudeStartupResultError } from '../../sdk-transport/claude-stream-json
 import * as ui from './claude-structured-plugin-ui-recovery'
 import { observeClaudeRootInit } from '../permissions/claude-permission-mode-ladder'
 import { claudeBypassRefused } from '../permissions/claude-full-access-refusal'
-import {
-  acceptsClaudeAcquisitionMessage,
-  withoutKeptClaudeUsage,
-  withClaudeAcquisitionUsage
-} from './claude-structured-acquisition-frames'
 
 export async function acquireClaudeSession({
   input,
@@ -53,7 +49,7 @@ export async function acquireClaudeSession({
   let liveSession: sessionState.ClaudeSession | null = null
   let firstRootInit: sessionState.ClaudeSession['firstRootInit']
   let observedLeafUuid: string | null = null,
-    launched: ReturnType<typeof withClaudeAcquisitionUsage> | null = null
+    launched: ReturnType<typeof frames.withClaudeAcquisitionUsage> | null = null
   // Preserve the CLI diagnostic when SDK cleanup reports a generic error.
   let childEnded: Error | null = null
   const initProof = proof.createClaudeInitProof()
@@ -72,7 +68,8 @@ export async function acquireClaudeSession({
     String(input.fence),
     delivery,
     () => (liveSession && sessions.get(sessionId) === liveSession ? liveSession : null),
-    (message) => startup.accept(claudeStartupResultError(message))
+    (message) => startup.accept(claudeStartupResultError(message)),
+    journal.claudeBudgetSourceCapture(() => [launched, attempt.connection])
   )
   const contextActivity = translator?.contextActivity ?? 0
   const recordTurnEnd = claudeTurnResumePointWriter(sessionId, sessions, deps)
@@ -88,7 +85,10 @@ export async function acquireClaudeSession({
       return
     }
     const init = proof.readClaudeInit(message)
-    if (!acceptsClaudeAcquisitionMessage(message, launched, initProof) || handlePluginUi(message)) {
+    if (
+      !frames.acceptsClaudeAcquisitionMessage(message, launched, initProof) ||
+      handlePluginUi(message)
+    ) {
       return
     }
     launched?.reportUsage?.(message)
@@ -181,7 +181,7 @@ export async function acquireClaudeSession({
       previous,
       attempt
     })
-    launched = withClaudeAcquisitionUsage(input, deps.bindAccountRateLimits, launch)
+    launched = frames.withClaudeAcquisitionUsage(input, deps.bindAccountRateLimits, launch)
     const permissions = claudeLaunchPermissions({ sessionId, prompts, emit }, launch, () =>
       liveSession ? claudeBypassRefused(liveSession) : false
     )
@@ -202,7 +202,7 @@ export async function acquireClaudeSession({
         },
         {
           onMessage,
-          ...withoutKeptClaudeUsage(permissions.handlers, launched),
+          ...frames.withoutKeptClaudeUsage(permissions.handlers, launched),
           onFault: childFailed,
           onExit: permissions.closeThen((error, exit) => {
             if (exit?.expected) {

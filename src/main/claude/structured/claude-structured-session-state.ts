@@ -226,6 +226,8 @@ export type ClaudeSession = {
     proof: ClaudeInitProof
     account: ClaudeStructuredLaunch['account']
     /** The launch env's ANTHROPIC_CUSTOM_HEADERS carry a credential Claude sends without a login. */
+    budgetSourceSupported?: boolean
+    budgetSettingsVerified?: true
     launchSendsCustomAuthHeader: boolean
     /** Launch-time non-secret external-auth flags; settings env overrides once read. */
     launchExternalAuth: ClaudeLaunchExternalAuth

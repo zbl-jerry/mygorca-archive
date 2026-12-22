@@ -1,4 +1,6 @@
+import type { JournalSqlDatabaseOptions } from './journal-sql-database-options'
 import { JournalSqlForkCopy } from '../journal-sql-fork-copy'
+import { JournalSqlBotBudgets } from '../journal-sql-bot-budgets'
 import type { JournalForkPreparationInput } from '../journal-fork-preparation'
 import { randomUUID } from 'node:crypto'
 import type { AgentSessionJournalIdentity } from '../../../../shared/agent-session/journal/agent-session-journal-identity'
@@ -22,15 +24,8 @@ import type { JournalSqlStoredRecords } from '../journal-sql-database-read'
 type InstalledRecords = LoadedAgentSessionStoreState &
   Pick<JournalSqlStoredRecords, 'deletedChats' | 'hasSavedChats'>
 
-/** The runtime owns workers, never a writable connection or a retained chat projection. */
-type JournalSqlDatabaseOptions = {
-  readerPath?: string
-  onMaintenanceError: (error: unknown, sessionId?: string) => void
-  /** Each periodic maintenance pass, for owners that recover their own work on it. */
-  onMaintenanceTick?: () => void
-}
-
 export class JournalSqlDatabase {
+  readonly botBudgets: JournalSqlBotBudgets
   readonly readers: JournalSqlReaderPool
   readonly conversions: JournalSqlConversions
   private readonly activity = new JournalSqlActivity()
@@ -47,6 +42,7 @@ export class JournalSqlDatabase {
     readonly readOnly: boolean,
     options: JournalSqlDatabaseOptions
   ) {
+    this.botBudgets = new JournalSqlBotBudgets(writer)
     this.readers = new JournalSqlReaderPool(
       journalDomainDatabasePath(stateDirectory),
       journalDatabasePath(stateDirectory),

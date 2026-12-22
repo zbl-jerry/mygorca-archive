@@ -12,8 +12,10 @@ import type {
 } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
 import * as acqLifecycle from './codex-structured-acquisition-lifecycle'
 import { CodexSubagentExecutions } from '../background-work/codex-subagent-executions'
-import { createCodexDispatchEchoes } from '../turns/codex-structured-dispatch-echo'
-import { createCodexSessionJournalTranslator } from '../session-lifecycle/codex-structured-session-journal'
+import {
+  createCodexSessionDispatchEchoes,
+  createCodexSessionJournalTranslator
+} from '../session-lifecycle/codex-structured-session-journal'
 import * as connOpener from './codex-structured-connection-opener'
 import { codexSpawnedProcessIdentity } from './codex-structured-owner-identity'
 import * as sessionClose from '../session-lifecycle/codex-structured-session-close'
@@ -27,7 +29,6 @@ import {
   codexStartFailure,
   codexUnsentAcquireFailure
 } from '../../app-server/codex-startup-outcome'
-import { codexEchoedSend } from '../journal/codex-structured-journal-translation-turns'
 import * as authRetirement from '../launch/codex-auth-retirement'
 
 export async function acquireCodexStructuredSession(input: {
@@ -66,12 +67,8 @@ export async function acquireCodexStructuredSession(input: {
       ? provenHandle.nativeId
       : null
   const subagentExecutions = new CodexSubagentExecutions()
-  const dispatchEchoes = createCodexDispatchEchoes(
-    () => deps.onHeldSendsChanged?.({ sessionId }),
-    (clientMessageId, providerIdentity) =>
-      deps.onDispatchSettledLate?.(
-        codexEchoedSend(sessionId, clientMessageId, providerIdentity, dispatchEchoes)
-      )
+  const { dispatchEchoes, budgetReceipt } = createCodexSessionDispatchEchoes(sessionId, deps, () =>
+    sessions.get(sessionId)
   )
   let account: AgentSessionAccountKind | undefined
   // Frame row identities include this generation.
@@ -82,6 +79,9 @@ export async function acquireCodexStructuredSession(input: {
   const translator = createCodexSessionJournalTranslator({
     sink: acquireInput.events,
     account: () => account,
+    budgetModel: (threadId, turnId) =>
+      sessions.get(sessionId)?.budgetTurnModels?.model(threadId, turnId),
+    budgetReceipt,
     localClock:
       acquireInput.launch?.location.executionHostId === 'local' &&
       acquireInput.launch.location.wslDistro === null,

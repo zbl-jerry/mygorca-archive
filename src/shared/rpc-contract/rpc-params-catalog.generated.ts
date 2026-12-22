@@ -182,6 +182,7 @@ import {
   BotSlackIconUpload,
   BotSlackIconWanted
 } from './bot-avatar-params'
+import { BotBudgetRead, BotBudgetSet } from './bot-budget-params'
 import {
   BotOfferKey,
   BotRemoteOfferReceipt,
@@ -1498,6 +1499,8 @@ export const RPC_PARAMS_BY_METHOD = {
   'bots.avatar.slackIcon.upload': BotSlackIconUpload,
   'bots.avatar.slackIcon.wanted': BotSlackIconWanted,
   'bots.avatar.upload': BotAvatarUpload,
+  'bots.budget': BotBudgetRead,
+  'bots.budget.set': BotBudgetSet,
   'bots.chat.open': BotChat,
   'bots.chat.reset': BotChatReset,
   'bots.chatTree': BotChatTreeRead,

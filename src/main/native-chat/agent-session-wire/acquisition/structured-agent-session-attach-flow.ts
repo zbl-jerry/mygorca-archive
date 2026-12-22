@@ -1,5 +1,6 @@
 import { readForkMarker, withForkMarker } from '../publication/history/agent-session-fork-marker'
 import {
+  recordAcquisitionFailure,
   settlePostAcquisitionAttachFailure,
   settleUnsupportedReservation,
   warnFailedProviderStart
@@ -100,7 +101,7 @@ export type AttachFlowInput = {
   onPublish?: (attached: AttachedJournal, recordOutcome: () => Promise<void>) => Promise<void>
   eventSink?: StructuredAgentSessionEventSink
   /** Prevent acquisition-window events from reaching superseded journals. */
-  onAcquiring?: () => Promise<void> | void
+  onAcquiring?: (record: AgentSessionRecord) => Promise<void> | void
   /** Refuses the spawn while a terminal may still be writing the record's conversation. */
   assertNoTerminalWriter?: (record: AgentSessionRecord) => Promise<void>
   /** Settles writes already captured by the superseded journal before opening another. */
@@ -112,7 +113,7 @@ export type AttachFlowInput = {
   /** Provider words stay host-side, outside refusals. */
   startedFor?: string | undefined
   passiveRelayRebind?: boolean | undefined
-  onAcquisitionFailed?: (error: unknown) => void
+  onAcquisitionFailed?: (error: unknown) => Promise<void> | void
 }
 
 export async function performAttach(
@@ -219,17 +220,17 @@ export async function performAttach(
         owner = 'acquired'
       }
     } catch (error) {
+      const failures = await recordAcquisitionFailure(input, error)
       const wording = {
         record: reservedRecord ?? store.getRecord(sessionId),
         newSession: !params.providerHandle
       }
-      const spawnToken = reservedRecord?.lease.reservedSpawnToken
-      if (reservedRecord && spawnToken && !unsupportedReservationSettlementAttempted) {
+      if (reservedRecord?.lease.reservedSpawnToken && !unsupportedReservationSettlementAttempted) {
         try {
           await store.settleFailedAcquisition({
             sessionId,
             fence: reservedRecord.lease.runtimeFence,
-            spawnToken,
+            spawnToken: reservedRecord.lease.reservedSpawnToken,
             callerKey: input.callerKey,
             operationId: params.envelope.clientOperationId,
             ...failedAcquisitionSettlement(error, wording),
@@ -237,12 +238,11 @@ export async function performAttach(
           })
         } catch (settlementError) {
           throw new AggregateError(
-            [error, settlementError],
+            [...failures, settlementError],
             'agent session acquisition failure settlement failed'
           )
         }
       }
-      input.onAcquisitionFailed?.(error)
       const failed = failedAcquisitionRefusal(error, wording)
       const thrown = failed ? error : preSpawnFailureInWords(error, wording)
       warnFailedProviderStart(

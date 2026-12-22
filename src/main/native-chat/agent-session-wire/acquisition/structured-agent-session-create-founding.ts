@@ -1,4 +1,6 @@
+import type * as sessionWire from '../../../../shared/agent-session/agent-session-wire'
 import type { StructuredAgentSessionCreateOptions } from './structured-agent-session-create-options'
+import * as budgetOwner from './agent-session-fork-budget-owner'
 import { settleOpeningThenRegister } from './structured-agent-session-opening-withdrawal'
 import {
   openingMessageReceipt,
@@ -18,11 +20,6 @@ import { isAgentSessionCreateAdmissionRefusal } from '../../../../shared/agent-s
 import { agentSessionSendBodyFingerprint } from '../../../../shared/agent-session/requests/structured-agent-session-send-mutation'
 
 import { refuse } from '../../../../shared/agent-session/failures/agent-session-wire-refusals'
-
-import type {
-  AgentSessionAttachResult,
-  AgentSessionMutationResult
-} from '../../../../shared/agent-session/agent-session-wire'
 
 import type { StructuredAgentSessionCaller } from '../host/structured-agent-session-host-types'
 
@@ -60,11 +57,10 @@ import { copyForkedChatScratch } from '../../conversation-files/native-chat-scra
 
 export async function foundConversation(
   context: StructuredAgentSessionAttachContext,
-  caller: StructuredAgentSessionCaller,
+  { callerKey, userClient, telemetryOwnerKey }: StructuredAgentSessionCaller,
   params: AgentSessionAttachParams,
   options: StructuredAgentSessionCreateOptions
-): Promise<AgentSessionMutationResult<AgentSessionAttachResult>> {
-  const { callerKey } = caller
+): Promise<sessionWire.AgentSessionMutationResult<sessionWire.AgentSessionAttachResult>> {
   const { deps } = context
   const { store } = deps
   const sessionId = params.envelope.sessionId
@@ -124,6 +120,9 @@ export async function foundConversation(
       ...(await pinnedAgentSessionLaunchEnv(deps.resolveLaunchEnv, params))
     }
   })
+  if (!prior) {
+    budgetOwner.captureForkBudgetOwner(request, params.fork, deps)
+  }
   const candidate = store.founding.prepare(request)
   if (!hostCanStartRecord(deps, candidate.record)) {
     return {
@@ -210,6 +209,7 @@ export async function foundConversation(
           performSend(
             {
               sessionId,
+              captureBotUsageOwner: budgetOwner.captureFoundingBudgetOwner(deps, candidate.record),
               forkInstall: installation,
               journal: session.journal,
               fence,
@@ -237,8 +237,8 @@ export async function foundConversation(
                 ? openingMessageOptions(candidate.record.options)
                 : {})
             },
-            caller.userClient,
-            caller.telemetryOwnerKey
+            userClient,
+            telemetryOwnerKey
           ).catch((error: unknown) => {
             if (!(error instanceof CommandReceiptExistsError)) {
               throw error

@@ -1,3 +1,4 @@
+import type { AgentJournalBotUsageOwner } from '../../../shared/agent-session/journal/agent-journal-bot-usage-owner'
 import type { JournalPromptDispatch } from './journal-writer-changes'
 import type Database from '../../sqlite/sync-database'
 import type {
@@ -25,6 +26,8 @@ export type JournalDomainSubmissionTarget = { sessionId: string; epoch: string }
 
 export type JournalDomainSubmissionFacts = {
   identity: AgentSessionJournalIdentity
+  botUsageOwner?: AgentJournalBotUsageOwner | null
+  budgetDecisionAt?: number
   reopenFloor?: JournalReopenFloor | null
   releasedMailTurn?: string
   owed?: QueuedMessageOwed

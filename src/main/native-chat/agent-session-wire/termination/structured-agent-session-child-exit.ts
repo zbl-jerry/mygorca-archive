@@ -119,9 +119,8 @@ export async function endExitedStructuredAgentSessionChildUnderSerialize<
         ? ('hostRestarted' as const)
         : ('chatClosed' as const)
       : undefined
-  const outcomeLost = Boolean(
+  const outcomeLost =
     exit.outcomeLost || child.outcomeLost || providerRelayHandedOffAtQuit(sessionId)
-  )
   // Publish death before drain/settlement so no frame shows working or answerable prompts; keep the sink to drain tail.
   recordProviderChildEnd(session, {
     generation: child.generation,
@@ -217,6 +216,8 @@ export async function endExitedStructuredAgentSessionChildUnderSerialize<
     const afterSends = new Map(after.submissions.map((send) => [send.clientMessageId, send]))
     settlement = {
       ownerFence: child.fence,
+      ...(outcomeLost ? { outcomeLost: true as const } : {}),
+      ...(exit.deathEvidenceKind ? { deathEvidenceKind: exit.deathEvidenceKind } : {}),
       settlementId: `${expected ? 'expected-close:' : PROVIDER_EXIT_ROW_PREFIX}${sessionId}:${child.fence}:${child.generation ?? 'unknown'}`,
       pendingSubmissionReason: expected
         ? 'provider_closed_before_acknowledgement'

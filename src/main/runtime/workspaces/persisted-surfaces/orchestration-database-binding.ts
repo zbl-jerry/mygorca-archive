@@ -13,6 +13,7 @@ import { retireStrandedWorkerMailMonitor } from '../../orchestration/workers/rep
 const runtimesWatchingAutoReleaseSetting = new WeakSet<object>()
 
 export abstract class OrcaRuntimeWithOrchestrationDatabaseBinding extends OrcaRuntimeWithWindowlessReadMarks {
+  protected abstract refreshBotBudgetDispatchCoverage(dispatchId: string): void
   protected orchestrationDbPath(): string {
     return orchestrationDbFile(getAppEnvironment().getPath('userData'))
   }
@@ -55,6 +56,9 @@ export abstract class OrcaRuntimeWithOrchestrationDatabaseBinding extends OrcaRu
           })
         }
         return
+      }
+      if (dispatchId !== null) {
+        queueMicrotask(() => this.refreshBotBudgetDispatchCoverage(dispatchId))
       }
       this.workerTurnStopReportDeps.usageLimitStall?.retire(dispatchId)
       retireStrandedWorkerMailMonitor(this, () => this._orchestrationDb, dispatchId)
