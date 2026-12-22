@@ -1,4 +1,6 @@
 import type React from 'react'
+import { isWebClientLocation } from '@/app-shell/platform/web-client-location'
+import { pickBrowserFiles } from '@/lib/files/upload/pick-browser-files'
 import { getExplorerDisplayDepth } from '../navigation/file-explorer-display-root'
 import { Button } from '@/components/ui/button'
 import { dirname } from '@/lib/path'
@@ -73,7 +75,8 @@ export function FileExplorerFilesTreePane({
     rowScrolling,
     handlers,
     nodeCommands,
-    fileDropOwnerRef
+    fileDropOwnerRef,
+    uploadBrowserFiles
   } = paneState
   const { inlineInput, startNew, dismissInlineInput, handleInlineSubmit } = inlineInputState
   const { virtualizer, flashingPath } = rowScrolling
@@ -220,6 +223,13 @@ export function FileExplorerFilesTreePane({
           onRequestDelete={handleContextMenuDelete}
           onCollapseFolderSubtree={handleCollapseFolderSubtree}
           onFindInFolder={handleFindInFolder}
+          onUploadFiles={
+            isWebClientLocation()
+              ? (node) => {
+                  void pickBrowserFiles().then((files) => uploadBrowserFiles(node.path, files))
+                }
+              : undefined
+          }
           onMoveDrop={handleMoveDrop}
           onDragTargetChange={setDropTargetDir}
           onDragSourceChange={setDragSourcePath}

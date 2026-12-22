@@ -12,6 +12,7 @@ import {
 import { prepareOsFileDropPaths } from './os-file-drop-preparation'
 import { hasOsFileDragTypes } from './os-file-drop-cancellation-guard'
 import {
+  filesFromBrowserDrop,
   holdBrowserAttachmentFiles,
   releaseBrowserAttachmentFiles
 } from './browser-attachment-files'
@@ -21,6 +22,15 @@ export type OsFileDropSequence = { deliveryTail: Promise<void> }
 /** Create once per destination and share across its sibling roots. */
 export function createOsFileDropSequence(): OsFileDropSequence {
   return { deliveryTail: Promise.resolve() }
+}
+
+/** Runs `task` after every delivery already queued on `sequence`. */
+export function enqueueOsFileDropTask(
+  sequence: OsFileDropSequence,
+  task: () => Promise<void>
+): Promise<void> {
+  sequence.deliveryTail = sequence.deliveryTail.then(task)
+  return sequence.deliveryTail
 }
 
 type OsFileDropContext<Destination> = {
@@ -180,7 +190,10 @@ export function useOsFileDropOwner<Destination = undefined>(
         if (!getPathForFile) {
           queueDelivery(
             currentOptions.acceptsBrowserFiles
-              ? { paths: holdBrowserAttachmentFiles(files), failures: [] }
+              ? {
+                  paths: holdBrowserAttachmentFiles(filesFromBrowserDrop(event.dataTransfer)),
+                  failures: []
+                }
               : rejectedDrop('unresolved-paths', files.length)
           )
           return
