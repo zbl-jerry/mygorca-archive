@@ -25,6 +25,11 @@ describe('bare filename links in `ls -F` output', () => {
       'run:-:- 20-23',
       '실행:-:- 26-28'
     ])
+    expect(readLinks('deploy@  notes.txt  run*  test#1')).toEqual([
+      'deploy:-:- 0-6',
+      'notes.txt:-:- 9-18',
+      'run:-:- 20-23'
+    ])
     expect(readLinks('./  ../  deploy@  icon@2x.png  run*')).toEqual([
       'deploy:-:- 9-15',
       'run:-:- 31-34'
