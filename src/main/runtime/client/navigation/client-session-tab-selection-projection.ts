@@ -87,9 +87,14 @@ export function projectClientSessionTabSelection(
   selection: ClientSessionTabSelection,
   before?: ClientSessionTabTopology
 ): { snapshot: RuntimeMobileSessionTabsResult; selection: ClientSessionTabSelection } {
+  const pickedTab = snapshot.tabs.find((tab) => tab.id === selection.activeTabId)
+  const pickedTopLevelTabId = pickedTab ? topLevelTabId(pickedTab) : null
   const activeTabIdByGroupId: Record<string, string> = {}
   const tabGroups = snapshot.tabGroups?.map((group) => {
-    const selected = selection.activeTabIdByGroupId[group.id]
+    const selected =
+      pickedTopLevelTabId && group.tabOrder.includes(pickedTopLevelTabId)
+        ? pickedTopLevelTabId
+        : selection.activeTabIdByGroupId[group.id]
     // Match desktop close/move using this client's recency.
     const activeTabId =
       selected && !group.tabOrder.includes(selected)
@@ -122,7 +127,7 @@ export function projectClientSessionTabSelection(
     shownGroups?.find((group) => group.id === successorGroupId) ??
     shownGroups?.[0]
   const activeTab =
-    snapshot.tabs.find((tab) => tab.id === selection.activeTabId) ??
+    pickedTab ??
     findTabByTopLevelId(snapshot, selectedGroup?.activeTabId) ??
     findTabByTopLevelId(snapshot, selectedGroup?.tabOrder[0]) ??
     snapshot.tabs[0] ??
