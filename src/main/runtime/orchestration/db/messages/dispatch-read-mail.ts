@@ -61,23 +61,50 @@ export function latestConsumedCoordinatorMessage(
     : allConsumed.at(-1)
 }
 
+type DispatchWorker = {
+  id: string
+  assignee_handle: string
+  assignee_pane_key: string | null
+  assignee_orca_session_id: string | null
+  createdAt: number
+  completedAt: number
+}
+
 function readCoordinatorMessages(
   db: OrchestrationDb,
   dispatchId: string
 ): ConsumedCoordinatorMessage[] {
   // The Dispatch that started this one is its coordinator, so its worker's mail is from above.
-  const workers = nonCreatorRunWorkers(db, dispatchId)
+  const ownWorkers = nonCreatorRunWorkers(db, dispatchId)
+  const workersByRunMailbox = new Map<string, DispatchWorker[]>()
+  const workersAt = (mailbox: string): DispatchWorker[] => {
+    if (mailbox === `dispatch:${dispatchId}` || !mailbox.startsWith('run:')) {
+      return ownWorkers
+    }
+    let workers = workersByRunMailbox.get(mailbox)
+    if (workers === undefined) {
+      // Redirects land in the Run mailbox the worker reads; its helpers' mail is a worker's too.
+      workers = [...ownWorkers, ...runWorkers(db, mailbox.slice('run:'.length))]
+      workersByRunMailbox.set(mailbox, workers)
+    }
+    return workers
+  }
+  // Only mail addressed to this Dispatch, or redirected from it when its assignee coordinates a Run,
+  // counts; another sender's mail that happens to sit in that Run's mailbox does not.
   const read = db.db
     .prepare(
-      `SELECT id, sequence, thread_id, reply_to, from_handle, sender_pane_key, created_at
-         FROM messages WHERE to_handle = ? AND read = 1 ORDER BY sequence ASC`
+      `SELECT id, sequence, thread_id, reply_to, from_handle, sender_pane_key, to_handle, created_at
+         FROM messages
+        WHERE read = 1 AND (to_handle = ? OR redirected_from_dispatch_id = ?)
+        ORDER BY sequence ASC`
     )
-    .all(`dispatch:${dispatchId}`)
+    .all(`dispatch:${dispatchId}`, dispatchId)
   return read.flatMap((message) => {
     const id = text(message.id)
     const from = text(message.from_handle) ?? ''
     const createdAt = text(message.created_at) ?? ''
     const sentAt = parseDispatchUtcMs(createdAt)
+    const workers = workersAt(text(message.to_handle) ?? '')
     // The same agent can coordinate before or after it works; only what it sent while working is a worker's.
     if (
       !id ||
@@ -200,30 +227,46 @@ export function coordinatorReach(
   }
 }
 
-function nonCreatorRunWorkers(db: OrchestrationDb, dispatchId: string) {
-  return db.db
-    .prepare(
-      `SELECT d.id, d.assignee_handle, d.assignee_pane_key, d.assignee_orca_session_id, d.created_at, d.completed_at
-         FROM dispatch_contexts d JOIN dispatch_contexts own ON own.id = ?
-        WHERE d.run_id = own.run_id AND d.id IS NOT own.creator_dispatch_id`
-    )
-    .all(dispatchId)
-    .flatMap((row) => {
-      const id = text(row.id)
-      const handle = text(row.assignee_handle)
-      return id && handle
-        ? [
-            {
-              id,
-              assignee_handle: handle,
-              assignee_pane_key: text(row.assignee_pane_key),
-              assignee_orca_session_id: text(row.assignee_orca_session_id),
-              createdAt: parseDispatchUtcMs(text(row.created_at)),
-              completedAt: Date.parse(text(row.completed_at) ?? '')
-            }
-          ]
-        : []
-    })
+function nonCreatorRunWorkers(db: OrchestrationDb, dispatchId: string): DispatchWorker[] {
+  return parseDispatchWorkers(
+    db.db
+      .prepare(
+        `SELECT d.id, d.assignee_handle, d.assignee_pane_key, d.assignee_orca_session_id, d.created_at, d.completed_at
+           FROM dispatch_contexts d JOIN dispatch_contexts own ON own.id = ?
+          WHERE d.run_id = own.run_id AND d.id IS NOT own.creator_dispatch_id`
+      )
+      .all(dispatchId)
+  )
+}
+
+function runWorkers(db: OrchestrationDb, runId: string): DispatchWorker[] {
+  return parseDispatchWorkers(
+    db.db
+      .prepare(
+        `SELECT id, assignee_handle, assignee_pane_key, assignee_orca_session_id, created_at, completed_at
+           FROM dispatch_contexts WHERE run_id = ?`
+      )
+      .all(runId)
+  )
+}
+
+function parseDispatchWorkers(rows: Record<string, unknown>[]): DispatchWorker[] {
+  return rows.flatMap((row) => {
+    const id = text(row.id)
+    const handle = text(row.assignee_handle)
+    return id && handle
+      ? [
+          {
+            id,
+            assignee_handle: handle,
+            assignee_pane_key: text(row.assignee_pane_key),
+            assignee_orca_session_id: text(row.assignee_orca_session_id),
+            createdAt: parseDispatchUtcMs(text(row.created_at)),
+            completedAt: Date.parse(text(row.completed_at) ?? '')
+          }
+        ]
+      : []
+  })
 }
 
 export function parseDispatchUtcMs(raw: string | null): number {
