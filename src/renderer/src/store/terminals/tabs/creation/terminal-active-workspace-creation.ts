@@ -13,10 +13,10 @@ export function createActiveWorkspaceTerminalActions(
   get: TerminalStoreGet
 ): Pick<TerminalSlice, 'openNewTerminalTabInActiveWorkspace'> {
   return {
-    openNewTerminalTabInActiveWorkspace: async (groupId) => {
+    openNewTerminalTabInActiveWorkspace: async (groupId, options) => {
       const worktreeId = get().activeWorktreeId
       if (worktreeId) {
-        await openNewTerminalTabInWorkspace(get, worktreeId, groupId)
+        await openNewTerminalTabInWorkspace(get, worktreeId, groupId, options)
       }
     }
   }
@@ -26,7 +26,7 @@ export async function openNewTerminalTabInWorkspace(
   get: TerminalStoreGet,
   worktreeId: string,
   groupId?: string,
-  options: { split?: TabSplitTarget; shell?: string } = {}
+  options: { split?: TabSplitTarget; shell?: string; placementFixed?: boolean } = {}
 ): Promise<void> {
   const { split, shell } = options
   const state = get()
@@ -66,7 +66,8 @@ export async function openNewTerminalTabInWorkspace(
           targetGroupId: splitGroupId ?? groupId,
           shell,
           activate: true,
-          selectWorktree: !split
+          selectWorktree: !split,
+          ...(split || options.placementFixed ? { placementFixed: true } : {})
         },
         { userAct: true }
       )
@@ -79,7 +80,14 @@ export async function openNewTerminalTabInWorkspace(
   if (isWebClientLocation() && worktreeId !== FLOATING_TERMINAL_WORKTREE_ID) {
     return
   }
-  const terminal = get().createTab(worktreeId, groupId, shell, split ? { split } : undefined)
+  const terminal = get().createTab(
+    worktreeId,
+    groupId,
+    shell,
+    split || options.placementFixed
+      ? { split, ...(!split && options.placementFixed ? { placementFixed: true } : {}) }
+      : undefined
+  )
   // Main-first creation selects and focuses once main's frame draws the tab.
   if (!(get().tabsByWorktree[worktreeId] ?? []).some((tab) => tab.id === terminal.id)) {
     return

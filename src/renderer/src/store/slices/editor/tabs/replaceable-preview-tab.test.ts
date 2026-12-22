@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { createTestStore } from '../../../testing/app-store-test-fixture'
 import { makeWorktree } from '../../worktrees/worktree.test-fixture'
+import { addTwoPanesBeside } from '../../tabs/three-pane-layout.test-fixture'
 
 const WT = 'wt-1'
 const GROUP = 'group-1'
@@ -114,6 +115,7 @@ it('replaces the next clean preview past one holding a draft, as main does', asy
       [WT]: [tabA, { ...tabA, id: 'tab-c', entityId: '/repo/c.ts', label: 'c.ts', sortOrder: 1 }]
     }
   })
+  addTwoPanesBeside(store, WT, GROUP)
   await store.getState().openFile(
     {
       filePath: '/repo/b.ts',
