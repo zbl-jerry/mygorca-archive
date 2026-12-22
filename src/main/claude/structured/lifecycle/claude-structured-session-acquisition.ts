@@ -178,6 +178,7 @@ export async function acquireClaudeSession(
     const connection = await withAgentSessionCreatePhase('spawn', input.recordPhase, () =>
       openChat(
         {
+          artifactDisabledBySetting: launch.artifactDisabledBySetting,
           pathToClaudeCodeExecutable: launch.pathToClaudeCodeExecutable,
           prefixArgs: launch.prefixArgs,
           options: launch.options,
