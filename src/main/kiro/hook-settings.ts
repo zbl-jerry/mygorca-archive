@@ -94,7 +94,7 @@ export function getKiroStandaloneManagedCommand(scriptPath: string): string {
 }
 
 export function getKiroRemoteStandaloneManagedCommand(scriptPath: string): string {
-  return wrapPosixHookCommand(scriptPath, {}, { exitOutsideOrca: true })
+  return wrapPosixHookCommand(scriptPath)
 }
 
 export function getKiroManagedCommandMatcher(): (command: string | undefined) => boolean {
