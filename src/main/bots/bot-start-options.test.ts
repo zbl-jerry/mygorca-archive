@@ -8,6 +8,13 @@ import {
   findReusableEmptyBotChat
 } from './bot-start-options'
 
+/** A chat host that only answers which conversations it has. */
+function installChatHost(getConversation: (chatId: string) => unknown): void {
+  const host: unknown = { deps: { store: { getConversation } } }
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the code under test reads only deps.store.getConversation from the host.
+  setStructuredAgentSessionHost(host as StructuredAgentSessionHost)
+}
+
 describe('findReusableEmptyBotChat permissionMode matching', () => {
   it('never reuses a broader-access empty chat, only the expected mode or Ask after the Auto fallback', () => {
     const store = {
@@ -52,9 +59,7 @@ describe('findReusableEmptyBotChat permissionMode matching', () => {
       conversationName: undefined,
       forkedFrom: undefined
     })
-    setStructuredAgentSessionHost({
-      deps: { store: { getConversation: conversation } }
-    } as unknown as StructuredAgentSessionHost)
+    installChatHost(conversation)
     try {
       const pick = (chatIds: string[]) =>
         findReusableEmptyBotChat(
@@ -76,10 +81,7 @@ describe('findReusableEmptyBotChat permissionMode matching', () => {
 
 describe('claims of alwaysNew starts', () => {
   const chats = new Map<string, { lastTurn?: { id: string }; providerHandleChain: string[] }>()
-  const hostWithChats = () =>
-    setStructuredAgentSessionHost({
-      deps: { store: { getConversation: (chatId: string) => chats.get(chatId) } }
-    } as unknown as StructuredAgentSessionHost)
+  const hostWithChats = () => installChatHost((chatId) => chats.get(chatId))
   const persist = (chatId: string) => async () => {
     chats.set(chatId, { providerHandleChain: [] })
   }
