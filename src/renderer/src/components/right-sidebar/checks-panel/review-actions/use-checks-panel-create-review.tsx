@@ -6,7 +6,11 @@ import {
   normalizeHostedReviewBaseRef as stripBaseRef,
   normalizeHostedReviewHeadRef
 } from '../../../../../../shared/source-control/hosted-review/hosted-review-refs'
-import { hostedReviewProviderSupportsDraft } from '../../../../../../shared/source-control/hosted-review/hosted-review-contracts'
+import {
+  hostedReviewProviderSupportsDraft,
+  opensInForkParent,
+  pullRequestTargetRepo
+} from '../../../../../../shared/source-control/hosted-review/hosted-review-contracts'
 import type { ChecksPanelReviewState } from '../review-state/use-checks-panel-review-state'
 import type { ChecksPanelControllerState } from '../panel/use-checks-panel-controller-state'
 import type { ChecksPanelComposerState } from './use-checks-panel-composer-state'
@@ -64,6 +68,7 @@ export function useChecksPanelCreateReview(model: ChecksPanelCreateReviewInput) 
     activeWorktreeId,
     activeWorktreePath,
     branch,
+    confirmedFork,
     createComposerOpen,
     createHostedReview,
     createPrInFlightRef,
@@ -133,7 +138,8 @@ export function useChecksPanelCreateReview(model: ChecksPanelCreateReviewInput) 
               value0: hostedReviewCreateCopy.reviewLabel
             }
           )
-        : !baseBranch || hostedReviewBaseMatchesHead(base, branch)
+        : !baseBranch ||
+            (hostedReviewBaseMatchesHead(base, branch) && !opensInForkParent(confirmedFork, repo))
           ? translate(
               'auto.components.right.sidebar.SourceControl.ae743199cd',
               'Choose a different base branch before creating a {{value0}}.',
@@ -178,7 +184,8 @@ export function useChecksPanelCreateReview(model: ChecksPanelCreateReviewInput) 
           body: fields.body,
           draft: fields.draft && hostedReviewProviderSupportsDraft(hostedReviewCreateProvider),
           worktreePath,
-          useTemplate: prCreationDefaults.useTemplate
+          useTemplate: prCreationDefaults.useTemplate,
+          targetRepo: pullRequestTargetRepo(confirmedFork, repo)
         }
         if (prImageUploadPendingRef.current) {
           return
@@ -289,6 +296,7 @@ export function useChecksPanelCreateReview(model: ChecksPanelCreateReviewInput) 
       hostedReviewCreateCopy.titleLabel,
       hostedReviewCreateProvider,
       hostedReviewCreation?.blockedReason,
+      confirmedFork,
       model.mountedRef,
       panelContextKey,
       prBase,

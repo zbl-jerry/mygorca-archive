@@ -8,6 +8,7 @@ import type {
 } from '../../shared/source-control/hosted-review/hosted-review-contracts'
 import { supportsHostedReviewCreation } from '../../shared/source-control/hosted-review/hosted-review-creation-providers'
 import { normalizeHostedReviewBaseRef } from '../../shared/source-control/hosted-review/hosted-review-refs'
+import { getPullRequestFork } from '../github/client/create/fork-pull-request-target'
 import { getRepoSlug } from '../github/client/fetch/repo-slug-upstream'
 import { isDefaultGitHubHost } from '../../shared/github/repositories/repository-identity-key'
 import {
@@ -42,6 +43,7 @@ type HostedReviewCreationEligibilityInput = Omit<
   executionHostId: ExecutionHostId
   // Create enforces submitted base; renderer preview may correct a local-only parent.
   enforceBaseOnRemote?: boolean
+  targetRepo?: string
 } & HostedReviewExecutionOptions
 
 async function prepareHostedReviewBase(
@@ -86,6 +88,7 @@ async function prepareHostedReviewBase(
         executionHostId,
         // Providers use submitted base verbatim; recheck remote resolvability at creation.
         enforceBaseOnRemote: true,
+        targetRepo: input.targetRepo,
         ...options
       },
       baseProbe
@@ -183,13 +186,18 @@ export async function getHostedReviewCreationEligibility(
           args
         ).catch(() => null)
       : null
+  const fork =
+    provider === 'github' && !review
+      ? await getPullRequestFork(args.repoPath, githubRepository, args)
+      : undefined
   const baseResult = {
     provider,
     review: review ? { number: review.number, url: review.url } : null,
     reviewLookupOutcome,
     defaultBaseRef,
     head: branch || null,
-    ...(githubRepository && isDefaultGitHubHost(githubRepository.host)
+    ...(fork ? { fork } : {}),
+    ...(!fork && githubRepository && isDefaultGitHubHost(githubRepository.host)
       ? { stackedCreationSupported: true }
       : {})
   }
@@ -213,7 +221,9 @@ export async function getHostedReviewCreationEligibility(
       nextAction: null
     }
   }
-  if (baseBranch && branch === baseBranch) {
+  // A caller that does not send the parent creates in origin, where equal names are one branch.
+  const toParent = fork?.parent && (!args.enforceBaseOnRemote || args.targetRepo === fork.parent)
+  if (baseBranch && branch === baseBranch && !toParent) {
     return { ...baseResult, canCreate: false, blockedReason: 'default_branch', nextAction: null }
   }
   if (args.hasUncommittedChanges) {
