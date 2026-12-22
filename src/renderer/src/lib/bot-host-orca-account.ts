@@ -25,63 +25,43 @@ import {
 import { refreshBotHost } from './bot-host-refresh'
 import { onBotsChanged } from './bots-changed-window-event'
 import { botHostGeneration, onBotHostCameBack } from './bot-host-link-read'
+import {
+  accountsVersion,
+  hostEntryOf,
+  hosts,
+  IDLE,
+  notify,
+  subscribe,
+  type BotHostAccountEntry,
+  type BotHostAccountReadOptions,
+  type BotHostSignInView
+} from './bot-host-orca-account-entries'
 
-/** The host's sign-in from this window: none, its page waiting on approval, or why it stopped. */
-export type BotHostSignInView =
-  | { phase: 'idle' }
-  | { phase: 'starting' }
-  | { phase: 'waiting'; prompt: OrcaAccountApprovalPrompt }
-  | { phase: 'failed'; error: string }
+export type { BotHostSignInView }
 
-type HostEntry = {
-  status: OrcaAccountServerStatus | null
-  // A read has finished, so a null status means unknown rather than not read yet.
-  settled: boolean
-  reading: Promise<boolean> | null
-  signIn: BotHostSignInView
-  // The flow this window started; a newer start or a cancel replaces it.
-  flowId: string | null
-  // Bumped on start/cancel so a start reply arriving after cancel is cancelled instead of followed.
-  startAttempt: number
-}
-
-const IDLE: BotHostSignInView = { phase: 'idle' }
-
-const hosts = new Map<ExecutionHostId, HostEntry>()
-const listeners = new Set<() => void>()
-// Bumped on every change, so a view over several hosts re-reads them together.
-let version = 0
-
-function entryOf(hostId: ExecutionHostId): HostEntry {
-  let entry = hosts.get(hostId)
-  if (!entry) {
-    entry = {
-      status: null,
-      settled: false,
-      reading: null,
-      signIn: IDLE,
-      flowId: null,
-      startAttempt: 0
-    }
-    hosts.set(hostId, entry)
+function entryOf(hostId: ExecutionHostId): BotHostAccountEntry {
+  if (hosts.size === 0) {
+    // Keep cached statuses current even while no account card is mounted.
+    onBotsChanged(
+      (changedHostId) => {
+        const entry = hosts.get(changedHostId)
+        if (entry?.reading) {
+          entry.changedWhileReading = true
+        } else if (entry) {
+          void refreshBotHostOrcaAccount(changedHostId, { background: true })
+        }
+      },
+      undefined,
+      { kinds: ['settings', 'bot'] }
+    )
   }
-  return entry
-}
-
-function notify(): void {
-  version++
-  listeners.forEach((listener) => listener())
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+  return hostEntryOf(hostId)
 }
 
 /** Reads the host's sign-in again; an older Orca without `orcaAccount.status` reads as unknown. */
 export function refreshBotHostOrcaAccount(
   hostId: ExecutionHostId,
-  { fresh = false, signal }: { fresh?: boolean; signal?: AbortSignal } = {}
+  { fresh = false, signal, background }: BotHostAccountReadOptions = {}
 ): Promise<void> {
   if (signal?.aborted) {
     return Promise.resolve()
@@ -89,7 +69,7 @@ export function refreshBotHostOrcaAccount(
   const entry = entryOf(hostId)
   if (entry.reading) {
     return entry.reading.then((completed) =>
-      fresh || !completed ? refreshBotHostOrcaAccount(hostId, { signal }) : undefined
+      fresh || !completed ? refreshBotHostOrcaAccount(hostId, { signal, background }) : undefined
     )
   }
   // A read sent before the host came back answers for a host that may have changed: dropped.
@@ -99,7 +79,7 @@ export function refreshBotHostOrcaAccount(
     botHostTarget(hostId),
     'orcaAccount.status',
     undefined,
-    { admissionSignal: signal }
+    { admissionSignal: signal, background }
   )
     .then(
       (status) => {
@@ -122,10 +102,16 @@ export function refreshBotHostOrcaAccount(
     )
     .finally(() => {
       if (!current()) {
-        return
+        return undefined
       }
       entry.reading = null
       notify()
+      if (entry.changedWhileReading) {
+        entry.changedWhileReading = false
+        // Whoever waits on this read gets the answer from after the change.
+        return refreshBotHostOrcaAccount(hostId, { background: true })
+      }
+      return undefined
     })
   entry.reading = reading
   // A view that must not act on the last read waits for this one.
@@ -140,13 +126,14 @@ onBotHostCameBack((hostId) => {
     return
   }
   entry.reading = null
+  entry.changedWhileReading = false
   entry.settled = false
   notify()
 })
 
 const noSubscribe = (): (() => void) => () => {}
 
-/** The host's Orca sign-in, read when shown and again when its bots change (a sign-in change re-lists them).
+/** The host's Orca sign-in, refreshed on bot and settings changes even without a mounted card.
  *  `read` false: none is read or followed, and it is null. */
 export function useBotHostOrcaAccount(
   hostId: ExecutionHostId,
@@ -159,10 +146,10 @@ export function useBotHostOrcaAccount(
     if (!read) {
       return
     }
-    void refreshBotHostOrcaAccount(hostId)
-    return onBotsChanged(() => void refreshBotHostOrcaAccount(hostId), hostId, {
-      kinds: ['settings', 'bot']
-    })
+    const entry = hosts.get(hostId)
+    if (!entry?.settled || entry.status === null) {
+      void refreshBotHostOrcaAccount(hostId)
+    }
   }, [hostId, read])
   return status
 }
@@ -225,7 +212,7 @@ export async function readSharedBotHostAccount(
 export function useBotHostOrcaAccounts(
   hostIds: readonly ExecutionHostId[]
 ): (OrcaAccountServerStatus | null)[] {
-  const seen = useSyncExternalStore(subscribe, () => version)
+  const seen = useSyncExternalStore(subscribe, accountsVersion)
   return recomputeOn([seen], () => hostIds.map((hostId) => hosts.get(hostId)?.status ?? null))
 }
 
@@ -290,7 +277,11 @@ async function follow(
     if (flow.phase === 'signedIn') {
       entry.flowId = null
       setSignIn(hostId, IDLE)
-      await Promise.all([refreshBotHostOrcaAccount(hostId), refreshBotHost(hostId)])
+      // A read sent before the sign-in finished would still answer signed out.
+      await Promise.all([
+        refreshBotHostOrcaAccount(hostId, { fresh: true }),
+        refreshBotHost(hostId)
+      ])
       return
     }
     if (flow.phase === 'failed' || flow.phase === 'cancelled') {
