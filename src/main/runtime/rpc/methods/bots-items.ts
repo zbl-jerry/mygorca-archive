@@ -16,6 +16,7 @@ import {
   BotItemsReassign,
   BotItemsShow
 } from '../../../../shared/rpc-contract/bots-items-params'
+import { orchestrationReader } from '../../orchestration/db/reader-worker/orchestration-reader-client'
 import { noteBotItemWrite } from '../../../bots/bot-item-chat-notes'
 import { BotItemError } from '../../../bots/bot-item-error'
 import { botItemListScope } from '../../../bots/bot-item-access'
@@ -71,12 +72,26 @@ const LIST = defineMethod({
     const limit = pageSize(params.limit, BOT_ITEM_LIMITS.listPage, BOT_ITEM_LIMITS.listPageMax)
     const cursor = parseCursor(params.cursor)
     const link = params.link !== undefined ? parseItemLink(params.link) : undefined
+    const scope = botItemListScope(itemsAccess(context), params.everyone === true)
+    let refs = link ? [link.ref] : []
+    let dispatchLinkExactOnly = false
+    if (link?.kind === 'dispatch') {
+      try {
+        const db = runtime.getOrchestrationDb()
+        refs = await orchestrationReader().read(db, 'dispatchItemLinkRefs', {
+          dispatchId: link.ref
+        })
+      } catch {
+        // Direct links live in the item store and remain searchable if the lineage reader is busy.
+        dispatchLinkExactOnly = true
+      }
+    }
     const page = await runtime.botItems.store().list({
       botId: bot.id,
       statuses,
-      ...botItemListScope(itemsAccess(context), params.everyone === true),
+      ...scope,
       ...(chatId !== undefined ? { chatIds: [chatId] } : {}),
-      ...(link ? { link } : {}),
+      ...(link ? { link: { kind: link.kind, refs } } : {}),
       limit: limit + 1,
       ...(cursor ? { cursor } : {})
     })
@@ -88,6 +103,7 @@ const LIST = defineMethod({
       botName: bot.name,
       items: botItemsForClient(await runtime.botItems.views(rows), context),
       counts: botItemCountsForClient(page.counts, context),
+      ...(dispatchLinkExactOnly ? { dispatchLinkExactOnly } : {}),
       ...(more ? { nextCursor: `${last.lastActivityAt}:${last.number}` } : {})
     }
   }

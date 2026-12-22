@@ -12,7 +12,7 @@ export type BotItemListQuery = {
    *  accounts, or null for the owner's; absent: everyone's. */
   actsForAccounts?: readonly string[] | null
   /** Only items linking this: `item list --link`. */
-  link?: { kind: BotItemLinkKind; ref: string }
+  link?: { kind: BotItemLinkKind; refs: readonly string[] }
   /** Only these items; the counts stay the whole scope's. */
   uids?: readonly string[]
   /** Default: newest change first (`desc`); `asc` reads oldest first. */
