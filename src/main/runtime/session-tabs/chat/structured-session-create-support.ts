@@ -135,7 +135,9 @@ export abstract class OrcaRuntimeWithGetStructuredAgentSessionCreateSupport exte
             input.agent,
             input.worktree,
             'launch',
-            hostLaunchDirectory
+            hostLaunchDirectory,
+            undefined,
+            input.accountHome
           )
         )
     return !resolved.hostLaunchDirectory && hostLaunchDirectory

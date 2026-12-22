@@ -1,10 +1,11 @@
+import type * as chatCodexHome from './structured-chat-codex-home-cache-types'
 import type { StructuredAgentId } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
 import { structuredAgentRuntimeMetadata } from '../../agent-session/installation/structured-agent-runtime-metadata'
 import { getProfileUserDataPath } from '../../../orca-profiles/profile-storage-paths'
 import { resolveHostStructuredAgentLaunchEnvironment } from '../../agent-session/launch/structured-agent-launch-support'
 import { structuredAgentConfiguredArgs } from '../../../native-chat/agent-launch/structured-agent-configured-args'
 import { structuredChatWorkspaceTrustDecision } from '../../../agent-launch/trust/agent-workspace-trust-spawn'
-import { OrcaRuntimeWithStructuredSessionCliWriterHost } from './structured-session-cli-writer-host'
+import { OrcaRuntimeWithWorkerAccountHome } from './structured-worker-account-home'
 import * as accountHome from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 type AgentSessionAccountHome = accountHome.AgentSessionAccountHome
 import * as codexAccount from '../../../codex/structured/launch/codex-structured-launch-account'
@@ -14,18 +15,10 @@ import { normalizeCodexRuntimeSelection } from '../../../codex-accounts/account-
 import { getCompatibleSelectedCodexHomePath } from '../../../ipc/pty/host-env/codex-home'
 import { agentSessionRefusalError } from '../../../../shared/agent-session/failures/agent-session-wire-refusals'
 
-export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRuntimeWithStructuredSessionCliWriterHost {
+export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRuntimeWithWorkerAccountHome {
   // Single-flight and memoized per host Codex selection so concurrent/repeated non-Codex spawns prepare once.
-  private preparedNonCodexChatCodexHome: {
-    key: string
-    generation: number
-    home: string
-  } | null = null
-  private pendingNonCodexChatCodexHome: {
-    key: string
-    generation: number
-    promise: Promise<{ matched: boolean; home: string | null }>
-  } | null = null
+  private preparedNonCodexChatCodexHome: chatCodexHome.PreparedChatCodexHome | null = null
+  private pendingNonCodexChatCodexHome: chatCodexHome.PendingChatCodexHome | null = null
   private codexSelectionGeneration = 0
   private codexSelectionGenerationWatched = false
   private lastObservedCodexSelectionKey: string | null = null
@@ -36,8 +29,12 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     worktree: string,
     purpose: 'launch' | 'read' | 'identity' | 'catalog',
     hostLaunchDirectory?: string,
-    accountFence?: AgentSessionAccountHome
+    accountFence?: AgentSessionAccountHome,
+    pinnedHome?: AgentSessionAccountHome
   ) {
+    if (pinnedHome) {
+      return async () => pinnedHome
+    }
     const registration = structuredAgentRuntimeMetadata(agent)
     if (!registration) {
       return null
@@ -86,6 +83,10 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     purpose: 'read' | 'identity' = 'read'
   ): Promise<AgentSessionAccountHome | null> {
     const { provider, location } = record
+    const pinned = this.readPinnedWorkerAccountHome(record)
+    if (pinned) {
+      return pinned
+    }
     const metadata = structuredAgentRuntimeMetadata(provider)
     // A chat with no conversation yet starts wherever the selection now points (its catalog read).
     const beforeFirstTurn =
@@ -133,6 +134,10 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     fence?: AgentSessionAccountHome
   ): Promise<AgentSessionAccountHome | codexAccount.CodexPreparedLaunchAccount | null> {
     const { provider, location } = record
+    const pinned = await this.preparePinnedWorkerAccountHome(record, directory)
+    if (pinned) {
+      return pinned
+    }
     if (!structuredAgentRuntimeMetadata(provider)?.launchFollowsSelection?.()) {
       return null
     }
