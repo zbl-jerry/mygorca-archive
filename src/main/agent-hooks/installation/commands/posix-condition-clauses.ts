@@ -1,3 +1,6 @@
+import { quotePosixShell } from '../../../../shared/shell/launch/shell-argument-quoting'
+import { POSIX_HOOK_STDIN_DRAIN_COMMAND } from '../scripts/hook-stdin-contract'
+
 // Pane, hook-root, hook-port, and HOME guards Orca emits, e.g. [ -n "${ORCA_PANE_KEY-}${ORCA_AGENT_PANE-}" ].
 const CODEX_POSIX_ENV_GUARD_CLAUSE =
   /^(?:\[ -n "(?:\$\{(?:ORCA_PANE_KEY|ORCA_AGENT_PANE|ORCA_AGENT_HOOK_ROOT|ORCA_AGENT_HOOK_PORT|HOME)-\})+" \]|\[ -z "\$\{ORCA_AGENT_HOOK_ROOT-\}" \])$/
@@ -99,5 +102,34 @@ export function isOrcaPosixCondition(
         (POSIX_SCRIPT_FILE_TEST_PREFIX.test(clause) &&
           isManagedScriptPathToken(clause.slice('[ -f '.length, -' ]'.length)))
     )
+  )
+}
+
+const CODEX_POSIX_MANAGED_SCRIPT_NAME = 'codex-hook.sh'
+const CODEX_POSIX_MANAGED_SCRIPT_SUFFIX = `/.orca/agent-hooks/${CODEX_POSIX_MANAGED_SCRIPT_NAME}`
+
+/** Matches only the exact unmarked Codex readable (WSL/redirected SSH) and ordinary SSH wrappers. */
+export function isExactUnmarkedCodexPosixWrapper(
+  body: string,
+  ctx: { scriptNames: ReadonlySet<string> }
+): boolean {
+  const pathMatch = body.match(/^if \[ -f ('[^']*'(?:\\''[^']*')*) \]/)
+  if (!pathMatch) {
+    return false
+  }
+  const quoted = pathMatch[1]
+  const unquoted = unquoteSinglePosixToken(quoted)
+  if (
+    unquoted === null ||
+    quotePosixShell(unquoted) !== quoted ||
+    !ctx.scriptNames.has(CODEX_POSIX_MANAGED_SCRIPT_NAME) ||
+    !unquoted.endsWith(CODEX_POSIX_MANAGED_SCRIPT_SUFFIX)
+  ) {
+    return false
+  }
+  const tail = `; then /bin/sh ${quoted}; else ${POSIX_HOOK_STDIN_DRAIN_COMMAND}; fi`
+  return (
+    body === `if [ -f ${quoted} ] && [ -r ${quoted} ]${tail}` ||
+    body === `if [ -f ${quoted} ] && [ -r ${quoted} ] && [ -x ${quoted} ]${tail}`
   )
 }

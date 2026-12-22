@@ -1,6 +1,10 @@
 import { quotePosixShell } from '../../../../shared/shell/launch/shell-argument-quoting'
 import { quoteStartupArg } from '../../../../shared/agent-launch/startup/tui-agent-startup-shell'
-import { isOrcaPosixCondition, unquoteSinglePosixToken } from './posix-condition-clauses'
+import {
+  isExactUnmarkedCodexPosixWrapper,
+  isOrcaPosixCondition,
+  unquoteSinglePosixToken
+} from './posix-condition-clauses'
 import { POSIX_HOOK_ASYNC_FLAG } from './posix-hook-command'
 import { parseOrcaRuntimeHomeCommand } from './runtime-home-hook-command'
 import { HOOK_PARENT_CAPTURE } from '../scripts/hook-process-capture'
@@ -241,6 +245,9 @@ export function isManagedPosixWrapperCommand(
       return false
     }
     rest = unwrapped.trim()
+  }
+  if (ctx.agentName === 'codex' && rest.startsWith(ALIAS_SILENT_PANE_EXIT_PREFIX)) {
+    return isExactUnmarkedCodexPosixWrapper(rest.slice(ALIAS_SILENT_PANE_EXIT_PREFIX.length), ctx)
   }
   const stripped = stripLeadingPosixWrapperPrefixes(rest, ctx)
   if (!stripped) {

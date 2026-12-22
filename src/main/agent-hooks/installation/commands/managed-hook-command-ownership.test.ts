@@ -23,8 +23,10 @@ import {
 import { buildCodexHookCommand } from '../../../codex/hooks/definitions/codex-hook-command-form'
 import {
   buildCodexManagedHook,
-  CODEX_EVENTS
+  CODEX_EVENTS,
+  wrapReadablePosixHookCommand
 } from '../../../codex/hooks/definitions/codex-hook-definition'
+import { buildCodexRemoteHookCommand } from '../../../codex/hooks/installation/codex-hook-remote-install'
 import { planRealHomeCodexHookEntries } from '../../../codex/hooks/reconciliation/codex-real-home-hook-entry-plan'
 import {
   getPosixManagedCommand as getCursorPosixManagedCommand,
@@ -207,6 +209,82 @@ describe('createManagedCommandMatcher ownership across Orca hook builders', () =
     expect(
       matchesAntigravity(`/bin/sh -c ${quotePosixShell(`${HOOK_PARENT_CAPTURE}${agyInner}`)}`)
     ).toBe(true)
+
+    // Historical form 2, current form 3, future form 4, and historical/current WSL/SSH commands stay owned.
+    const matchesCodex = createManagedCommandMatcher('codex-hook.sh')
+    const codexForm2 = `: orca-agent-hook-form=2; if [ -n "\${ORCA_PANE_KEY-}" ] && [ -n "\${ORCA_AGENT_HOOK_ROOT-}" ] && [ -f "\${ORCA_AGENT_HOOK_ROOT-}/agent-hooks/codex-hook.sh" ]; then /bin/sh "\${ORCA_AGENT_HOOK_ROOT-}/agent-hooks/codex-hook.sh" || :; elif [ -z "\${ORCA_AGENT_HOOK_ROOT-}" ] && [ -n "\${ORCA_PANE_KEY-}" ] && [ -n "\${ORCA_AGENT_HOOK_PORT-}" ] && [ -f "\${HOME-}/.orca/agent-hooks/codex-hook.sh" ]; then /bin/sh "\${HOME-}/.orca/agent-hooks/codex-hook.sh" || :; else ${POSIX_HOOK_STDIN_DRAIN_COMMAND}; fi`
+    const codexForm4 = buildCodexHookCommand(
+      '/Users/dev/.orca/agent-hooks/codex-hook.sh',
+      'darwin'
+    ).replace('orca-agent-hook-form=3', 'orca-agent-hook-form=4')
+    const codexScriptPath = '/home/dev/.orca/agent-hooks/codex-hook.sh'
+    const readableCurrent = wrapReadablePosixHookCommand(codexScriptPath)
+    const sshOrdinaryCurrent = buildCodexRemoteHookCommand(codexScriptPath, false)
+    const sshOrdinaryHistorical = `if [ -n "\${ORCA_PANE_KEY-}\${ORCA_AGENT_PANE-}" ] && [ -f '${codexScriptPath}' ] && [ -r '${codexScriptPath}' ] && [ -x '${codexScriptPath}' ]; then /bin/sh '${codexScriptPath}'; else ${POSIX_HOOK_STDIN_DRAIN_COMMAND}; fi`
+    const readableHistorical = `if [ -f '${codexScriptPath}' ] && [ -r '${codexScriptPath}' ]; then /bin/sh '${codexScriptPath}'; else ${POSIX_HOOK_STDIN_DRAIN_COMMAND}; fi`
+    expect(matchesCodex(codexForm2)).toBe(true)
+    expect(matchesCodex(codexForm4)).toBe(true)
+    expect(matchesCodex(readableCurrent)).toBe(true)
+    expect(
+      matchesCodex(
+        wrapReadablePosixHookCommand("/home/o'brien/a ] && [ -r b/.orca/agent-hooks/codex-hook.sh")
+      )
+    ).toBe(true)
+    expect(matchesCodex(sshOrdinaryCurrent)).toBe(true)
+    expect(
+      matchesCodex(
+        buildCodexRemoteHookCommand("/home/o'brien/.orca/agent-hooks/codex-hook.sh", false)
+      )
+    ).toBe(true)
+    expect(matchesCodex(sshOrdinaryHistorical)).toBe(true)
+    expect(matchesCodex(readableHistorical)).toBe(true)
+
+    // User-edited unmarked Codex wrappers must be rejected and survive removeManagedCommands.
+    const editedCodexWrappers = [
+      `${readableCurrent}; echo user`,
+      readableCurrent.replace('; if ', '; echo user; if '),
+      readableCurrent.replace('; if ', `; ${POSIX_HOOK_ASYNC_FLAG}if `),
+      readableCurrent.replace('${ORCA_AGENT_PANE-}', ''),
+      sshOrdinaryCurrent.replace('${ORCA_AGENT_PANE-}', ''),
+      readableCurrent.replace('then /bin/sh', 'then MY_FLAG=custom /bin/sh'),
+      sshOrdinaryCurrent.replace('then /bin/sh', 'then MY_FLAG=custom /bin/sh'),
+      readableCurrent.replace('&& [ -r ', '&& [ -x '),
+      readableCurrent.replace(`; else ${POSIX_HOOK_STDIN_DRAIN_COMMAND}; fi`, '; else exit 0; fi'),
+      sshOrdinaryCurrent.replace(
+        `; else ${POSIX_HOOK_STDIN_DRAIN_COMMAND}; fi`,
+        '; else exit 0; fi'
+      ),
+      readableCurrent.replace(
+        `&& [ -r '${codexScriptPath}' ]`,
+        "&& [ -r '/other/.orca/agent-hooks/codex-hook.sh' ]"
+      ),
+      readableCurrent.replace(
+        `then /bin/sh '${codexScriptPath}'`,
+        "then /bin/sh '/other/.orca/agent-hooks/codex-hook.sh'"
+      ),
+      readableCurrent.replaceAll(`'${codexScriptPath}'`, `"${codexScriptPath}"`),
+      readableCurrent.replaceAll('/home/dev/.orca/', '/opt/my-tools/'),
+      sshOrdinaryCurrent.replaceAll('/home/dev/.orca/', '/opt/my-tools/'),
+      readableCurrent.replaceAll('codex-hook.sh', 'codex-hook.ps1'),
+      sshOrdinaryCurrent.replaceAll('codex-hook.sh', 'codex-hook.ps1')
+    ]
+    for (const edited of editedCodexWrappers) {
+      expect(matchesCodex(edited), edited).toBe(false)
+      expect(
+        removeManagedCommands([{ hooks: [{ type: 'command', command: edited }] }], matchesCodex),
+        edited
+      ).toHaveLength(1)
+    }
+    expect(matchesKiro(readableCurrent)).toBe(false)
+    expect(matchesKiro(sshOrdinaryCurrent)).toBe(false)
+    expect(
+      matchesKiro(
+        wrapPosixHookCommand('/home/dev/.orca/agent-hooks/kiro-hook.sh').replace(
+          '${ORCA_AGENT_PANE-}',
+          ''
+        )
+      )
+    ).toBe(false)
 
     const hostPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
     const prevSystemRoot = process.env.SystemRoot

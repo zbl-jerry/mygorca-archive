@@ -8,7 +8,10 @@ import {
 } from '../../../agent-hooks/installation/configuration/hook-config-schema'
 import { getSharedManagedScriptPath } from '../../../agent-hooks/installation/scripts/managed-hook-script-path'
 import { writeHooksJson } from '../../../agent-hooks/installation/configuration/hooks-json-write'
-import { POSIX_HOOK_STDIN_DRAIN_COMMAND } from '../../../agent-hooks/installation/scripts/hook-stdin-contract'
+import {
+  buildPosixPaneEarlyExitCommand,
+  POSIX_HOOK_STDIN_DRAIN_COMMAND
+} from '../../../agent-hooks/installation/scripts/hook-stdin-contract'
 import {
   getOrcaManagedCodexHomePath,
   getSystemCodexHomePath
@@ -152,10 +155,18 @@ export function getCodexManagedHookInstallMaterial(): CodexManagedHookInstallMat
   }
 }
 
-export function wrapReadablePosixHookCommand(scriptPath: string): string {
+export function wrapLegacyReadablePosixHookCommand(scriptPath: string): string {
   const quoted = quotePosixShell(scriptPath)
-  // /bin/sh avoids unreliable WSL/UNC exec bits; missing scripts must still drain stdin.
   return `if [ -f ${quoted} ] && [ -r ${quoted} ]; then /bin/sh ${quoted}; else ${POSIX_HOOK_STDIN_DRAIN_COMMAND}; fi`
+}
+
+export function wrapReadablePosixHookCommand(scriptPath: string): string {
+  // /bin/sh avoids unreliable WSL/UNC exec bits; exit outside Orca first using the alias-aware guard older builds recognize.
+  return `${buildPosixPaneEarlyExitCommand({ acceptScrubSafeAlias: true })}; ${wrapLegacyReadablePosixHookCommand(scriptPath)}`
+}
+
+export function getReadablePosixHookCommands(scriptPath: string): readonly [string, string] {
+  return [wrapReadablePosixHookCommand(scriptPath), wrapLegacyReadablePosixHookCommand(scriptPath)]
 }
 
 export function getSystemConfigPath(): string {
