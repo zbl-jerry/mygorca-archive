@@ -180,7 +180,7 @@ export function BotChatsTab({
   )
   const search = useBotChatSearch(ask, chats, query)
   const { found, older, onlyHome, noMatch, searchFailed, moreMatches, noneFromPick } =
-    botChatListView(chats, { steps, query, search, pick })
+    botChatListView(chats, { steps, query, search, pick, isMarked })
   const searchLabel = own
     ? t('bots.chats.searchOwn', 'Search your chats')
     : pickName
