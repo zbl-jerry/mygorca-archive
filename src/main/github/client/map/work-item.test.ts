@@ -19,6 +19,32 @@ describe('mapPullRequestWorkItem', () => {
       false
     )
   })
+
+  it('keeps a reviewer verdict that a later comment review follows, unless it was dismissed', () => {
+    const review = (login: string, state: string) => ({ author: { login }, state })
+    const item = mapPullRequestWorkItem({
+      number: 7,
+      latestReviews: ['approver', 'blocker', 'dismissed', 'commenter'].map((login) =>
+        review(login, 'COMMENTED')
+      ),
+      reviews: [
+        review('approver', 'CHANGES_REQUESTED'),
+        review('approver', 'APPROVED'),
+        review('approver', 'COMMENTED'),
+        review('blocker', 'CHANGES_REQUESTED'),
+        review('blocker', 'COMMENTED'),
+        review('dismissed', 'DISMISSED'),
+        review('dismissed', 'COMMENTED'),
+        review('commenter', 'COMMENTED')
+      ]
+    })
+    expect(item.latestReviews?.map(({ login, state }) => [login, state])).toEqual([
+      ['approver', 'APPROVED'],
+      ['blocker', 'CHANGES_REQUESTED'],
+      ['dismissed', 'COMMENTED'],
+      ['commenter', 'COMMENTED']
+    ])
+  })
 })
 
 describe('mapIssueWorkItem', () => {

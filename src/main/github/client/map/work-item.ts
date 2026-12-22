@@ -129,7 +129,7 @@ export function mapPullRequestWorkItem(
       ? { reviewRequests: usersFromUnknown(item.reviewRequests ?? item.requested_reviewers) }
       : {}),
     ...(item.latestReviews !== undefined
-      ? { latestReviews: latestReviewsFromUnknown(item.latestReviews) }
+      ? { latestReviews: latestReviewsFromUnknown(item.latestReviews, item.reviews) }
       : {}),
     ...(item.assignees !== undefined ? { assignees: usersFromUnknown(item.assignees) } : {}),
     ...(item.statusCheckRollup !== undefined
