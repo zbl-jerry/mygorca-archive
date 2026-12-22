@@ -208,6 +208,25 @@ describe('deleting a detached worktree against the real Git binary', () => {
     expect(await localBranches()).toBe(before)
   })
 
+  it('keeps commits made by hand while a branch is paused mid-rebase', async () => {
+    await git(['checkout', '-q', '-b', 'feat'], detachedPath)
+    await writeFile(join(detachedPath, 'seed.txt'), 'feature\n')
+    await git(['commit', '-qam', 'feature edit'], detachedPath)
+    await writeFile(join(repoPath, 'seed.txt'), 'main\n')
+    await git(['commit', '-qam', 'main edit'], repoPath)
+    await expect(git(['rebase', 'main'], detachedPath)).rejects.toThrow()
+    // Committing instead of continuing the rebase leaves it paused with a clean checkout.
+    await writeFile(join(detachedPath, 'seed.txt'), 'resolved\n')
+    await git(['commit', '-qam', 'resolved'], detachedPath)
+    const sha = await commitInDetached('more.txt')
+
+    const result = await removeWorktree(repoPath, detachedPath, false)
+
+    const branchName = `detached-scratch-${sha.slice(0, 7)}`
+    expect(result.preservedBranch).toEqual({ branchName, head: sha, reason: 'detached-commits' })
+    expect(await git(['rev-parse', `refs/heads/${branchName}`], repoPath)).toBe(sha)
+  })
+
   it('creates no branch when rolling back a failed creation', async () => {
     await commitInDetached('work.txt')
     const before = await localBranches()

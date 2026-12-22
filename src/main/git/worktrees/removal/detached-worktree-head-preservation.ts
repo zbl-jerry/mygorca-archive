@@ -3,7 +3,10 @@ import { getRuntimePathBasename } from '../../../../shared/file-access/cross-pla
 import { sanitizeBranchSlug } from '../../../../shared/source-control/ai/naming/branch-name-from-work'
 import { CHECKPOINT_REFS_PREFIX } from '../../../native-chat/checkpoints/git-checkpoint-env'
 import { gitExecFileAsync } from '../../command-runner/git-exec-file'
-import { readRebasingBranch } from '../../source-control/mutations/rebase-continue'
+import {
+  readRebaseRunFiles,
+  readRebasingBranch
+} from '../../source-control/mutations/rebase-continue'
 import { resolveUniqueBranchName } from '../checkout/branch-rename'
 import { type RemoveWorktreeOptions, gitExecOptions } from '../worktree-operation-options'
 
@@ -17,7 +20,7 @@ export async function readDetachedHeadBeforeRemoval(
     return ''
   }
   // A branch paused mid-rebase lists as detached, but the branch still holds its commits.
-  if (await readRebasingBranch(worktreePath, options).catch(() => null)) {
+  if (await holdsOnlyRebaseCopies(worktreePath, options).catch(() => false)) {
     return ''
   }
   try {
@@ -32,6 +35,36 @@ export async function readDetachedHeadBeforeRemoval(
   } catch {
     return listedHead
   }
+}
+
+// HEAD reflog lines like `<oid> rebase (pick): <title>` or `<oid> pull --rebase (pick): <title>`.
+const MADE_BY_REBASE = /^\w+ (?:rebase|pull .*\(\w+\): )/
+
+/** True when a branch is paused mid-rebase and the rebase itself made every commit it added. */
+async function holdsOnlyRebaseCopies(
+  worktreePath: string,
+  options: RemoveWorktreeOptions
+): Promise<boolean> {
+  const branch = await readRebasingBranch(worktreePath, options)
+  const onto = branch && (await readRebaseRunFiles(worktreePath, options)).onto
+  if (!onto) {
+    return false
+  }
+  const execOptions = gitExecOptions(worktreePath, options)
+  const added = await gitExecFileAsync(
+    ['rev-list', 'HEAD', '--not', onto, `refs/heads/${branch}`, '--'],
+    execOptions
+  )
+  const reflog = await gitExecFileAsync(
+    ['reflog', 'show', '--no-show-signature', '--format=%H %gs', 'HEAD', '--'],
+    execOptions
+  )
+  const entries = reflog.stdout.split(/\r?\n/)
+  // Newest first: the last entry of a commit names the command that made it.
+  return added.stdout
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .every((oid) => MADE_BY_REBASE.test(entries.findLast((entry) => entry.startsWith(oid)) ?? ''))
 }
 
 /** Teardown may commit on a detached HEAD: expect that HEAD only while it holds the listed commit. */
