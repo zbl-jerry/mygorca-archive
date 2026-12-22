@@ -3,6 +3,14 @@ import { access } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { runProcess } from '@orca/process-host'
 import { isBunStandaloneRuntime } from '../../../shared/runtime/bun-compiled-executable'
+import { appImageEphemeralRootOf } from '../../../shared/desktop-distribution/appimage/appimage-ephemeral-root'
+import {
+  isAppImageExecPath,
+  resolveRustPtyHostAppImageContext,
+  rustPtyHostBinaryName,
+  type RustPtyHostAppImageContext,
+  type RustPtyHostAppImageLookup
+} from './rust-pty-appimage-host'
 import {
   currentWorkerEntryLayout,
   resolveDevCheckoutRoot,
@@ -10,9 +18,17 @@ import {
   type WorkerEntryLayout
 } from '../../worker-threads/worker-thread-entry-path'
 
-function binaryName(): string {
-  return process.platform === 'win32' ? 'orca-terminal-host.exe' : 'orca-terminal-host'
-}
+export {
+  ORCA_APPIMAGE_APP_VERSION_ENV,
+  ORCA_APPIMAGE_GENERATION_ROOT_ENV,
+  ORCA_APPIMAGE_SOURCE_PATH_ENV,
+  appImageHostBindingEnv,
+  resolveRustPtyHostAppImageContext
+} from './rust-pty-appimage-host'
+export type {
+  RustPtyHostAppImageContext,
+  RustPtyHostAppImageLookup
+} from './rust-pty-appimage-host'
 
 function platformArchVariants(): string[] {
   const base = `${process.platform}-${process.arch}`
@@ -23,9 +39,13 @@ function platformArchVariants(): string[] {
 }
 
 export function rustPtyHostCandidates(
-  layout: WorkerEntryLayout = currentWorkerEntryLayout(__dirname)
+  layout: WorkerEntryLayout = currentWorkerEntryLayout(__dirname),
+  appImageHost: RustPtyHostAppImageContext = {
+    candidates: [],
+    appImageContext: process.platform === 'linux' && isAppImageExecPath(process.execPath)
+  }
 ): string[] {
-  const binName = binaryName()
+  const binName = rustPtyHostBinaryName()
   const execDir = dirname(process.execPath)
   const scriptDir = resolveEntryScriptDir()
   const envBin = process.env.ORCA_TERMINAL_HOST_BIN?.trim()
@@ -65,6 +85,7 @@ export function rustPtyHostCandidates(
 
   const candidates = [
     ...(envBin && isAbsolute(envBin) ? [envBin] : []),
+    ...appImageHost.candidates,
     ...(layout.resourcesPath
       ? [
           join(layout.resourcesPath, 'daemon', 'bin', binName),
@@ -80,7 +101,12 @@ export function rustPtyHostCandidates(
     ...devCandidates
   ]
 
-  return [...new Set(candidates)]
+  // A detached host outlives its daemon; one backed by an ephemeral AppImage path dies with it.
+  return [...new Set(candidates)].filter(
+    (candidate) =>
+      !appImageHost.appImageContext ||
+      appImageEphemeralRootOf(candidate.replaceAll('\\', '/')) === null
+  )
 }
 
 export function isRustPtyHostEnabled(): boolean {
@@ -91,14 +117,17 @@ export function isRustPtyHostEnabled(): boolean {
 }
 
 export async function resolveRustPtyHostBinaryCandidates(
-  layout?: WorkerEntryLayout
+  layout?: WorkerEntryLayout,
+  lookup: RustPtyHostAppImageLookup = {}
 ): Promise<string[]> {
   if (!isRustPtyHostEnabled()) {
     return []
   }
-  const mode = process.platform === 'win32' ? fsConstants.F_OK : fsConstants.X_OK
+  const mode =
+    (lookup.platform ?? process.platform) === 'win32' ? fsConstants.F_OK : fsConstants.X_OK
+  const appImageHost = await resolveRustPtyHostAppImageContext(lookup)
   const found: string[] = []
-  for (const candidate of rustPtyHostCandidates(layout)) {
+  for (const candidate of rustPtyHostCandidates(layout, appImageHost)) {
     try {
       await access(candidate, mode)
       found.push(candidate)
