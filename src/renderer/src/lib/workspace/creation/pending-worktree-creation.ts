@@ -25,6 +25,7 @@ import type {
   WorkspaceRunContext
 } from '../../../../../shared/work-items/task-source-context'
 import type { AgentLaunchRoute } from '@/lib/agent-session/launch/routing/agent-launch-routing'
+import type { PluginTaskCreationRequestFields } from './plugin-task-creation-fields'
 import { translate } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
 import type { EnvironmentDoctorCheck } from '../../../../../shared/workspace-setup/environment-doctor/environment-doctor-types'
@@ -37,7 +38,7 @@ export type WorktreeCreationPhase = 'preparing' | 'provisioning-vm' | 'fetching'
 export type WorktreeCreationProgressMode = 'stepped' | 'indeterminate'
 
 /** Session-only creation intent, including script checks and compatibility planning retained for Retry. */
-export type WorktreeCreationRequest = {
+export type WorktreeCreationRequest = PluginTaskCreationRequestFields & {
   repoId: string
   /** Execution owner retained after script preparation, including retries. */
   executionHostId?: ExecutionHostId
