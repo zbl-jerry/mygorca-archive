@@ -11,6 +11,7 @@ import {
   publishWorkspaceLayout,
   type PublishedWorkspaceLayout
 } from '../../../../shared/workspace-layout/published-layout/workspace-layout-published'
+import { markLiveClosedTerminalTabs } from '../../../../shared/workspace-layout/published-layout/workspace-layout-closed-tabs'
 import type { WorkspaceLayout } from '../../../../shared/workspace-layout/workspace-layout-model'
 import type { WorkspaceSessionState } from '../../../../shared/workspace-session/workspace-session-state-types'
 import {
@@ -47,7 +48,7 @@ export function runtimeLayoutLoadContext(
 export type ProjectedLayout = {
   layout: PublishedWorkspaceLayout
   /** Kept off the public layout; only desktop window streams carry it. */
-  closedTerminalTabs?: WorkspaceLayout['closedTerminalTabs']
+  closedTerminalTabs?: PublishedWorkspaceLayout['closedTerminalTabs']
 }
 
 export type ProjectionStore = Pick<
@@ -65,9 +66,10 @@ export function publishProjectedLayout(
   workspace: WorkspaceLayout,
   hostId: WorkspaceSessionPartitionId
 ): ProjectedLayout {
+  const layout = publishWorkspaceLayout(workspace, hostId)
   return {
-    layout: publishWorkspaceLayout(workspace, hostId),
-    closedTerminalTabs: workspace.closedTerminalTabs
+    layout,
+    closedTerminalTabs: markLiveClosedTerminalTabs(layout.tabs, workspace.closedTerminalTabs)
   }
 }
 

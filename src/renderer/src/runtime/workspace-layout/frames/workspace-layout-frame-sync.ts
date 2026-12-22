@@ -95,8 +95,9 @@ export function openWorkspaceLayoutFrameSync(
   const shown = new Set<string>()
   /** Workspaces present in `cache` that are not yet in `shown`, avoiding full-cache scans per flush. */
   const unshown = new Set<string>()
-  /** Shown workspaces main removed since the last flush. */
-  const removed = createRemovedWorkspaces()
+  const isLocalSource = source.target.kind === 'local' && !source.subscribeParams?.environmentId
+  /** Shown workspaces main removed, and tabs it closed, since the last flush. */
+  const removed = createRemovedWorkspaces(isLocalSource ? cacheStore : null)
   /** Workspace key → what its records frames changed since the last flush. */
   const pending = new Map<string, PendingWorkspaceChanges>()
   let started = false
@@ -104,8 +105,7 @@ export function openWorkspaceLayoutFrameSync(
   let snapshotReceived = false
   let flushQueued = false
   let streamOpen = true
-  const isLocalSource = source.target.kind === 'local' && !source.subscribeParams?.environmentId
-  const closedTabs = isLocalSource ? createFrameClosedTerminalTabs() : null
+  const closedTabs = isLocalSource ? createFrameClosedTerminalTabs(cacheStore) : null
   const localRetirements = isLocalSource ? createLocalPaneRetirementTracker() : null
   // Workspaces needing pane trees after a build or skipped held-tab update.
   let paneTreeKeys = new Set<string>()
@@ -113,7 +113,7 @@ export function openWorkspaceLayoutFrameSync(
 
   let selectionsTaken: FramePatchSelectionsTaken[] = []
   const show = (patch: LayoutFrameBuildPatch, keys: readonly string[], before: AppState): void => {
-    const closes = closedTabs?.take(before, cacheStore.current)
+    const closes = closedTabs?.take(before)
     selectionsTaken.push(showFramePatch(store, { ...patch, ...closes }, keys, before))
   }
   const resetDrawn = (clear = localRetirements?.reset): void => {
@@ -178,7 +178,6 @@ export function openWorkspaceLayoutFrameSync(
       : { patch: {}, waiting: paneTreeKeys }
     paneTreeKeys = trees.waiting
     const treePatch = trees.patch
-    const layoutsBeforeFlush = base.terminalLayoutsByTabId
     applyFlushWithHeldDragEnds(heldDrags, () => {
       show({ ...rekeyed, ...restoredDrag, ...patch, ...treePatch, ...paneStarts }, builtKeys, base)
     })
@@ -214,7 +213,8 @@ export function openWorkspaceLayoutFrameSync(
       })
     }
     followHeldTabs()
-    reconcileMountedPaneTreesAfterFlush(layoutsBeforeFlush, layoutsAfterFlush)
+    reconcileMountedPaneTreesAfterFlush(base.terminalLayoutsByTabId, layoutsAfterFlush)
+    removed.retireClosedTabs(store, state)
   }
 
   const scheduleFlush = (): void => {
@@ -239,7 +239,7 @@ export function openWorkspaceLayoutFrameSync(
   const receive = (frame: WorkspaceLayoutChangeFrame): void => {
     const previous = cacheStore.apply(frame)
     const after = cacheStore.current
-    closedTabs?.noteFrame(frame, previous, after)
+    closedTabs?.noteFrame(frame, previous)
     localRetirements?.noteFrame(frame)
     cacheOracle?.verify(after, frame)
     removed.noteFrame(previous, after, shown)

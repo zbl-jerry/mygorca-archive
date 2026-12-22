@@ -20,7 +20,10 @@ import {
   closeInMainLayout,
   type MainLayoutClose
 } from '../../session-tabs/layout/main-layout-close-command'
-import type { ExplicitCloseStop } from '../../session-tabs/terminal-retirement/explicit-terminal-close-pty-stops'
+import type {
+  ExplicitCloseStop,
+  OwedPtyIncarnations
+} from '../../session-tabs/terminal-retirement/explicit-terminal-close-pty-stops'
 import {
   closeMobileEditorSessionTab,
   type MobileEditorSessionTab
@@ -30,8 +33,10 @@ import { retireTerminalSurfacesFromSnapshot } from '../../terminal/surface/mobil
 export abstract class OrcaRuntimeWithCloseMobileRowInMainLayout extends OrcaRuntimeWithRefuseUnattributedMobileSessionTabClose {
   protected abstract stopExplicitlyClosedTabPtys(
     ptyIds: readonly string[],
-    addressedPtyId: string
+    addressedPtyId: string,
+    owed?: OwedPtyIncarnations
   ): Promise<ExplicitCloseStop>
+  protected abstract captureOwedPtyStops(ptyIds: Iterable<string>): OwedPtyIncarnations
 
   /** Close parent::leaf as a pane or parent as a tab; null falls back for workspaces/rows main does not own. */
   protected async closeMobileRowInMainLayout(
@@ -50,9 +55,11 @@ export abstract class OrcaRuntimeWithCloseMobileRowInMainLayout extends OrcaRunt
     }
     const close = await closeInMainLayout(
       {
+        stopFence: { runtime: this, capture: (ptyIds) => this.captureOwedPtyStops(ptyIds) },
         panesOfTab: (id) => surfaces.panesOfTab(id),
         applyLayoutCommand: (command) => this.applyLayoutCommand(command),
-        stop: (ptyIds, addressed) => this.stopExplicitlyClosedTabPtys(ptyIds, addressed),
+        stop: (ptyIds, addressed, owed) =>
+          this.stopExplicitlyClosedTabPtys(ptyIds, addressed, owed),
         remoteSessionIdOf: (id) =>
           this.getWorkspaceSessionForWorktree(worktreeId)?.remoteSessionIdsByTabId?.[id]
       },

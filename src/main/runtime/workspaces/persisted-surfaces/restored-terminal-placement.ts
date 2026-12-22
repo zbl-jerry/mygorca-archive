@@ -14,6 +14,7 @@ import { hasPendingInitialOrcadMigrationForTarget } from '../../../persistence/m
 import { appUserDataPath } from '../../../persistence/migrating-orcad-catalog/source/catalog/orcad-source-visibility'
 import { recordPtySurface } from '../../terminal/surface/pty-recorded-surface-topology'
 import type { WindowLayoutCommand } from '../../terminal/layout/runtime-layout-apply'
+import { isMainLayoutPtyClosing } from '../../session-tabs/layout/main-layout-close-command'
 import {
   placeUnshownLiveTerminals,
   placeUnshownLiveTerminalsBestEffort,
@@ -173,6 +174,7 @@ export abstract class OrcaRuntimeWithRestoredTerminalPlacement extends LegacyWor
       paneOf: (pty) => this.paneOfPty(pty),
       // Window spawns hold the workspace lock through pane recording; pending registration also reserves its binding.
       isStillBinding: (pty) =>
+        isMainLayoutPtyClosing(this, pty.ptyId, pty.incarnationId) ||
         this.pendingPtyRegistrationIncarnations.has(pty.ptyId) ||
         this.terminalMutationLock.hasActiveSpawns(worktreeIdentityKey(pty.worktreeId)),
       hostIds: () => this.store?.getWorkspaceSessionHostIds?.() ?? [],
