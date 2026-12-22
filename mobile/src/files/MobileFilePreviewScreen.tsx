@@ -122,22 +122,23 @@ function MobileFilePreviewDocument({ route, routeKey }: Props & { routeKey: stri
   const routeWritesFiles = useRouteCapability(MOBILE_FILE_WRITE_RUNTIME_CAPABILITY)
   const [editRequested, setEditRequested] = useState(false)
   const isArtifact = previewSource?.source === 'terminalArtifact'
-  const canEdit =
-    previewSource !== null &&
-    isEditableMobileFilePreview(
-      preview,
-      previewSource.source === 'terminalArtifact'
-        ? previewSource.readOnly === true
-        : !routeWritesFiles
-    )
+  const sourceReadOnly =
+    previewSource === null ||
+    (previewSource.source === 'terminalArtifact'
+      ? previewSource.readOnly === true
+      : !routeWritesFiles)
+  const canEdit = useMemo(
+    () => isEditableMobileFilePreview(preview, sourceReadOnly),
+    [preview, sourceReadOnly]
+  )
   const isMarkdownPreview = preview.status === 'ready' && preview.kind === 'markdown'
   // Rendered Markdown artifacts open to read (with an Edit button); plain text artifacts open in the editor.
   const editing = canEdit && ((isArtifact && !isMarkdownPreview) || editRequested)
   const draftLoaded = draftSourceKeyRef.current === previewSourceKey
   const onSaved = useCallback((fileText: string, draftUnchanged: boolean) => {
-    setPreview((current) => previewWithSavedText(current, fileText))
-    // Typing during the save keeps the editor open on the newer draft.
+    // Keep a newer draft in the editor even if the saved text exceeds the preview budget.
     if (draftUnchanged) {
+      setPreview((current) => previewWithSavedText(current, fileText))
       setEditRequested(false)
     }
   }, [])
