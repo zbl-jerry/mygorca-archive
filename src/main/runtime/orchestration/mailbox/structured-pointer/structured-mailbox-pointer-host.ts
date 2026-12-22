@@ -24,7 +24,11 @@ import {
   type StructuredSessionTurnOutcome
 } from '../../turn-delivery/send-agent-turn'
 import { startRefusalIsFinal } from '../../../../../shared/agent-session/requests/structured-agent-session-dispatch-rejection'
-import { subscribeForRedrive } from './structured-session-journal-redrive'
+import { journalIsOpen, subscribeForRedrive } from './structured-session-journal-redrive'
+import {
+  StructuredMailNoRunningAgentError,
+  StructuredMailObsoleteError
+} from './structured-mail-host-errors'
 import { observeMailSend, waitingMailCard } from './structured-mail-card-reads'
 import type { JournalPublication } from '../../../../native-chat/agent-session-wire/host/structured-agent-session-conversations'
 import { readAgentJournalTurn } from '../../../../../shared/agent-session/lifecycle/records/agent-session-turn-record'
@@ -135,6 +139,7 @@ export function createStructuredMailboxPointerHost(
   return {
     narrowBatch: owner?.narrowBatch,
     mailHeld: owner?.mailHeld,
+    journalOpen: journalIsOpen,
     agentReady(sessionId) {
       const host = getStructuredAgentSessionHost()
       return !!host && host.agentRunning(sessionId) && !host.reads.agentStarting(sessionId)
@@ -163,7 +168,9 @@ export function createStructuredMailboxPointerHost(
     },
 
     wakeQueue(sessionId, mailboxHandle) {
-      return wakeStructuredMailQueue(getStructuredAgentSessionHost(), sessionId, mailboxHandle)
+      return wakeStructuredMailQueue(getStructuredAgentSessionHost(), sessionId, mailboxHandle, {
+        attachCold: true
+      })
     },
 
     waitingCard: waitingMailCard,
@@ -258,11 +265,8 @@ export function createStructuredMailboxPointerHost(
       )
     },
 
-    currentFence(sessionId) {
-      return (
-        getStructuredAgentSessionHost()?.deps.store.getConversation(sessionId)?.currentFence ?? null
-      )
-    },
+    currentFence: (sessionId) =>
+      getStructuredAgentSessionHost()?.deps.store.getConversation(sessionId)?.currentFence ?? null,
 
     async send(input) {
       const host = getStructuredAgentSessionHost()
@@ -323,12 +327,5 @@ export function createStructuredMailboxPointerHost(
           return { kind: 'sent', state: outcome.submission?.dispatchState ?? 'unknown' }
       }
     }
-  }
-}
-
-class StructuredMailObsoleteError extends Error {}
-class StructuredMailNoRunningAgentError extends Error {
-  constructor(readonly final: boolean) {
-    super()
   }
 }
