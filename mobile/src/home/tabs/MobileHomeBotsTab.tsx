@@ -22,7 +22,7 @@ import { layout, spacing } from '../../theme/mobile-theme'
 import { themedStyleSheet, useThemedStyles } from '../../theme/themed-styles'
 import type { ForceReconnect } from '../../transport/connection/rpc-client-context-contract'
 import type { HomeBotRow, HomeBotsUnavailable } from '../bots/home-bot-rows'
-import { homeBotsNotice } from '../bots/home-bots-notice'
+import { homeBotsNotice, homeBotsUpdateTarget } from '../bots/home-bots-notice'
 import { HomeBotsReadFailure } from '../bots/HomeBotsReadFailure'
 import { MobileHomeBotsList } from '../bots/MobileHomeBotsList'
 import { useHomeNewGroup } from '../bots/use-home-new-group'
@@ -62,14 +62,13 @@ export function MobileHomeBotsTab(props: {
   const styles = useThemedStyles(stylesSheet)
   const t = useMobileTranslation()
   const { isWideLayout, contentMaxWidth } = useResponsiveLayout()
-  const { data } = props
+  const { data, onBarHeightChange, onReconnect: force } = props
   const tabTitle = useMobileHomeTabTitle()
   const title = t('home.tabs.bots', 'Bots')
   const [query, setQuery] = useState('')
   const [barHeight, setBarHeight] = useState(0)
   const [menuOpen, setMenuOpen] = useState(false)
   const newRef = useRef<HostInstance>(null)
-  const { onBarHeightChange } = props
   const onBarHeight = useCallback(
     (height: number) => {
       setBarHeight(height)
@@ -95,8 +94,8 @@ export function MobileHomeBotsTab(props: {
   const listed = requests.length > 0
   const canCreate = props.onNewBot !== undefined
   const notice = useMemo(
-    () => homeBotsNotice(data.bots, t, listed, canCreate),
-    [data.bots, t, listed, canCreate]
+    () => homeBotsNotice(data.bots, t, listed, canCreate, data.onDemandHosts),
+    [data.bots, t, listed, canCreate, data.onDemandHosts]
   )
   const newActions: ActionSheetAction[] = [
     ...(props.onNewBot
@@ -272,18 +271,32 @@ export function MobileHomeBotsTab(props: {
   if (notice.kind === 'offline') {
     const { entry } = notice
     const host = pairedHostIdOfBotsKey(entry.key) ?? entry.key
-    const reconnect =
-      entry.desktopLabel === undefined && data.sortedHosts.some((item) => item.id === host)
-        ? props.onReconnect
+    const manual = data.onDemandHosts.get(host)
+    const connect =
+      force && entry.desktopLabel === undefined && data.sortedHosts.some((item) => item.id === host)
+        ? () => void force(host)
         : null
     return (
       <>
         {header}
-        <MobileOfflineState
-          hostName={entry.label}
-          onReconnect={reconnect ? () => void reconnect(host) : null}
-          bottomInset={props.bottomInset}
-        />
+        {manual !== undefined && connect ? (
+          <MobileStateView
+            icon={Bot}
+            title={manual}
+            action={{
+              label: t('hostScreen.hostListActionSheetActions.connect', 'Connect'),
+              onPress: connect
+            }}
+            bottomInset={props.bottomInset}
+          />
+        ) : (
+          <MobileOfflineState
+            hostName={entry.label}
+            onReconnect={connect}
+            bottomInset={props.bottomInset}
+          />
+        )}
+        {chrome}
       </>
     )
   }
@@ -369,14 +382,6 @@ export function MobileHomeBotsTab(props: {
       {chrome}
     </>
   )
-}
-
-/** The paired computer, with its Update; a server is named and its computer updates it. */
-function homeBotsUpdateTarget(entry: HomeBotsUnavailable) {
-  const hostId = pairedHostIdOfBotsKey(entry.key)
-  return entry.desktopLabel === undefined && hostId
-    ? { hostId, hostName: entry.label }
-    : { serverName: entry.label }
 }
 
 function HomeBotsUpdateRows(props: { entries: readonly HomeBotsUnavailable[] }) {

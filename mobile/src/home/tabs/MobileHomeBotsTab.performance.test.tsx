@@ -215,6 +215,7 @@ afterEach(() => {
 describe('MobileHomeBotsTab hidden-tab perf contract (STA-32671)', () => {
   it('skips ask-line building, folder arrangement, and row renders while hidden and updates on return', () => {
     const hostCatalog = [{ id: 'host-1', name: 'MacBook' }]
+    const onDemandHosts = new Map<string, string>()
 
     const buildData = (tick: number): MobileHomeData => {
       const tickNow = BASE_NOW + tick * 30_000
@@ -232,6 +233,7 @@ describe('MobileHomeBotsTab hidden-tab perf contract (STA-32671)', () => {
         allClients: [],
         sortedHosts: [],
         hostStates: { 'host-1': 'connected' as const },
+        onDemandHosts,
         router: {},
         hostCatalog,
         hostCatalogLoaded: true,

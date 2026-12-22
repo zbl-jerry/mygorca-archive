@@ -223,7 +223,7 @@ export function useMobileHomeData(options?: { readAllBotAsks?: boolean }) {
   const hostIds = useMemo(() => hosts.map((host) => host.id), [hosts])
   const stats = useMemo(() => totalHomeStats(statsByHost, hostIds), [statsByHost, hostIds])
   const { autoConnectHostIds, hostAttempts } = connections
-  const unreachableHosts = useHomeUnreachableHosts(
+  const { unreachableHosts, onDemandHosts, offlineMessage } = useHomeUnreachableHosts(
     hosts,
     { autoConnectHostIds, hostAttempts, hostConnections, hostLastConnected, hostStates },
     now
@@ -286,6 +286,8 @@ export function useMobileHomeData(options?: { readAllBotAsks?: boolean }) {
     homeFocused,
     hostsConnecting,
     needsYouByHost,
+    onDemandHosts,
+    offlineMessage,
     refreshAgents,
     router,
     setHostCatalog: setLoadedHostCatalog,
