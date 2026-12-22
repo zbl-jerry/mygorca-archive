@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../../../../shared/schema/lazy-zod-schema'
 import { app, nativeImage, type WebContents } from 'electron'
 import type {
+  BrowserCaptureStartResult,
+  BrowserCaptureStopResult,
   BrowserScreenshotResult,
   BrowserEvalResult
 } from '../../../../shared/browser/runtime/runtime-browser-contracts'
@@ -20,6 +22,10 @@ import { sendGuestCdpCommand } from '../../cdp/debugger/guest-cdp-command'
 import { AgentBrowserBridgePageMenuCommands } from './agent-browser-bridge-page-menu-commands'
 import { ORCA_TAB_SESSION_PREFIX } from '../session-lifecycle/agent-browser-session-name'
 import { captureRemoteCliBrowserWorkBound } from '../../../runtime/desktop-browser-bridge/remote-cli-browser-scope'
+import {
+  assertBrowserPasswordAgentMayRead,
+  claimBrowserPasswordAgentScript
+} from '../../../browser-passwords/browser-password-agent-page-guard'
 import {
   throwIfSignalAborted,
   waitForPromiseWithSignal
@@ -76,6 +82,8 @@ export abstract class AgentBrowserBridgeCaptureCommands extends AgentBrowserBrid
       async (_sessionName, target) => {
         throwIfSignalAborted(signal)
         const wc = this.requireTargetWebContents(target)
+        // Same tick as the CDP send: a saved-password fill and agent script never both pass.
+        claimBrowserPasswordAgentScript(target.webContentsId, 'eval')
         let releaseDebugger = (): void => {}
         try {
           releaseDebugger = acquireElectronDebugger(wc).release
@@ -137,6 +145,44 @@ export abstract class AgentBrowserBridgeCaptureCommands extends AgentBrowserBrid
       },
       { ensureSession: false }
     )
+  }
+
+  async captureStart(
+    worktreeId?: string,
+    browserPageId?: string
+  ): Promise<BrowserCaptureStartResult> {
+    return this.enqueueTargetedCommand(worktreeId, browserPageId, async (sessionName, target) => {
+      // A HAR records request bodies, so it would keep the sign-in request's password.
+      assertBrowserPasswordAgentMayRead(target.webContentsId, '`capture start`')
+      const result = (await this.execAgentBrowser(sessionName, [
+        'network',
+        'har',
+        'start'
+      ])) as BrowserCaptureStartResult
+      const session = this.sessions.get(sessionName)
+      if (session) {
+        session.activeCapture = true
+      }
+      return result
+    })
+  }
+
+  async captureStop(
+    worktreeId?: string,
+    browserPageId?: string
+  ): Promise<BrowserCaptureStopResult> {
+    return this.enqueueTargetedCommand(worktreeId, browserPageId, async (sessionName) => {
+      const result = (await this.execAgentBrowser(sessionName, [
+        'network',
+        'har',
+        'stop'
+      ])) as BrowserCaptureStopResult
+      const session = this.sessions.get(sessionName)
+      if (session) {
+        session.activeCapture = false
+      }
+      return result
+    })
   }
 }
 
