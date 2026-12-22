@@ -10,9 +10,17 @@ import {
   decodePersistedAgentSessionProviderHandleChain,
   encodePersistedAgentSessionProviderHandleChain
 } from '../provider-handles/agent-session-provider-handle'
+import {
+  isAgentSessionProviderHandleField,
+  isStructuredAgentId
+} from '../provider-handles/agent-session-provider-handle-encoding'
 import { isAgentSessionLastTurn } from './agent-session-last-turn'
 import type { AgentSessionDeathEvidence } from '../leases/agent-session-death-evidence'
 import type { AgentSessionBotContextKeys, AgentSessionRecord } from '../agent-session-record'
+
+export type AgentSessionPastConversation = NonNullable<
+  AgentSessionRecord['pastConversations']
+>[number]
 
 // Older builds accept only exit-observed, pid-absent and identity-mismatch and set aside any other
 // row, so a delivered kill is stored as the absent pid their restart probe would itself record.
@@ -66,6 +74,22 @@ function decodeBotContextKeys(value: unknown): AgentSessionBotContextKeys | unde
   return Object.keys(out).length > 0 ? out : undefined
 }
 
+const isPastConversation = (value: unknown): value is AgentSessionPastConversation =>
+  typeof value === 'object' &&
+  value !== null &&
+  'provider' in value &&
+  isStructuredAgentId(value.provider) &&
+  'nativeId' in value &&
+  isAgentSessionProviderHandleField(value.nativeId)
+
+function decodePastConversations(value: unknown): AgentSessionPastConversation[] | undefined {
+  const valid = Array.isArray(value) ? value.filter(isPastConversation) : []
+  if (Array.isArray(value) && valid.length === value.length) {
+    return valid.length > 0 ? value : undefined
+  }
+  return valid.length > 0 ? valid : undefined
+}
+
 /** Report decode changes needing writeback; handle encoding alone is unchanged across builds and needs none. */
 export function decodePersistedAgentSessionRecord<L extends PersistedAgentSessionObservationLease>(
   record: Omit<PersistedAgentSessionRecord, 'lease'> & { lease: L }
@@ -82,6 +106,7 @@ export function decodePersistedAgentSessionRecord<L extends PersistedAgentSessio
     lastTurn,
     instructionsKey,
     botContextKeys: rawContextKeys,
+    pastConversations: rawPastConversations,
     asyncQuestionsSkippedThrough: skipped,
     pendingProviderSwitch: _retiredPendingProviderSwitch,
     ...rest
@@ -91,6 +116,8 @@ export function decodePersistedAgentSessionRecord<L extends PersistedAgentSessio
     typeof reopenedAt === 'number' && Number.isFinite(reopenedAt) && reopenedAt > 0
   const validKey = isKey(instructionsKey)
   const botContextKeys = decodeBotContextKeys(rawContextKeys)
+  const pastConversations =
+    rawPastConversations === undefined ? undefined : decodePastConversations(rawPastConversations)
   const lease = normalizeLegacyHandoffLease(record.lease)
   return {
     record: {
@@ -99,6 +126,7 @@ export function decodePersistedAgentSessionRecord<L extends PersistedAgentSessio
       ...(validReopen ? { reopenedAt } : {}),
       ...(validKey ? { instructionsKey } : {}),
       ...(botContextKeys ? { botContextKeys } : {}),
+      ...(pastConversations ? { pastConversations } : {}),
       ...(isAgentSessionLastTurn(lastTurn) ? { lastTurn } : {}),
       ...(typeof skipped === 'string' && skipped ? { asyncQuestionsSkippedThrough: skipped } : {}),
       providerHandleChain,
@@ -110,6 +138,7 @@ export function decodePersistedAgentSessionRecord<L extends PersistedAgentSessio
       (reopenedAt !== undefined && !validReopen) ||
       (instructionsKey !== undefined && !validKey) ||
       (rawContextKeys !== undefined && botContextKeys === undefined) ||
+      (rawPastConversations !== undefined && pastConversations !== rawPastConversations) ||
       Object.hasOwn(record, 'pendingProviderSwitch')
   }
 }
