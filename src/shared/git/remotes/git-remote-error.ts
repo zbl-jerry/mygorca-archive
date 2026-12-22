@@ -134,9 +134,26 @@ function extractDiagnosticLine(message: string): string {
   const line = (findDiagnosticLine(stderr) ?? lastNonEmptyLine(stderr) ?? '')
     .replace(WRAPPED_CLAUSE_TAIL_PATTERN, '')
     .trimEnd()
+  return limitDiagnosticLine(line)
+}
+
+function limitDiagnosticLine(line: string): string {
   return line.length > DIAGNOSTIC_LINE_MAX_CHARS
     ? `${sliceAtCodeUnitLimit(line, DIAGNOSTIC_LINE_MAX_CHARS).trimEnd()}...`
     : line
+}
+
+// Why: Git prints merge conflicts on stdout, which error.message (stderr) never carries.
+function extractPullConflict(error: Error, stderr: string): string | null {
+  const stdout = 'stdout' in error && typeof error.stdout === 'string' ? error.stdout : ''
+  const conflict = /^CONFLICT \(.*/m.exec(stdout)?.[0]
+  if (!conflict) {
+    return null
+  }
+  const line = limitDiagnosticLine(stripCredentialsFromMessage(stripAnsiEscapeSequences(conflict)))
+  // Why: a rebase's stop line ("could not apply") keeps the renderer from advising a merge commit.
+  const stopLine = findDiagnosticLine(stderrTail(stderr))
+  return stopLine ? `${line}\n${limitDiagnosticLine(stopLine)}` : line
 }
 
 // Why: a window that starts mid-line would offer a fragment as the cause.
@@ -265,6 +282,12 @@ export function normalizeGitErrorMessage(error: unknown, operation?: GitRemoteOp
 
   // Why: scrub credentials up-front so every downstream branch operates on already-redacted text.
   const raw = stripCredentialsFromMessage(stripAnsiEscapeSequences(error.message))
+
+  // Why: checked first; a rebase's stderr quotes the commit subject that later checks scan.
+  const pullConflict = operation === 'pull' ? extractPullConflict(error, raw) : null
+  if (pullConflict) {
+    return pullConflict
+  }
 
   const submodulePushFailureDetail = formatSubmodulePushFailureDetail(raw)
   if ((operation === 'push' || operation === undefined) && submodulePushFailureDetail) {
