@@ -14,6 +14,7 @@ import { normalizeRepoWorkspaceCleanupPolicy } from '../../../shared/workspace-c
 import { normalizeWorktreeVisibilitySourcePreferences } from '../../../shared/worktree/visibility/visibility-sources'
 import type { GhAccountBinding } from '../../../shared/github/accounts/account-binding'
 import { invalidateGhAccountTokenCache } from '../../github/accounts/gh-account-token'
+import type { RepoAgentAccounts } from '../../../shared/claude/project-claude-account-preference'
 import { sanitizeRepoUpdatesForPersistence } from './repo-sanitization'
 import { isFolderRepo } from '../../../shared/repository/repo-kind'
 import { findExtraFolderWorkspaceIds } from '../../workspaces/catalog/folder-workspace-meta-presence'
@@ -132,6 +133,7 @@ export class RepoUpdatePersistenceOperations {
       externalWorktreeDiscoverySuppressedAt?: Repo['externalWorktreeDiscoverySuppressedAt'] | null
       hiddenAt?: Repo['hiddenAt'] | null
       ghAccount?: GhAccountBinding | null
+      agentAccounts?: RepoAgentAccounts | null
       browserProfileId?: string | null
     } & ExternalWorktreeImportBase
   ): Repo | null {
@@ -214,13 +216,11 @@ export class RepoUpdatePersistenceOperations {
       delete repo.issueSourcePreference
       delete sanitizedUpdates.issueSourcePreference
     }
-    if ('browserProfileId' in sanitizedUpdates && sanitizedUpdates.browserProfileId == null) {
-      delete repo.browserProfileId
-      delete sanitizedUpdates.browserProfileId
-    }
-    if ('ghAccount' in sanitizedUpdates && sanitizedUpdates.ghAccount == null) {
-      delete repo.ghAccount
-      delete sanitizedUpdates.ghAccount
+    for (const key of ['browserProfileId', 'ghAccount', 'agentAccounts'] as const) {
+      if (key in sanitizedUpdates && sanitizedUpdates[key] == null) {
+        delete repo[key]
+        delete sanitizedUpdates[key]
+      }
     }
     if ('worktreeBasePath' in sanitizedUpdates && sanitizedUpdates.worktreeBasePath === undefined) {
       delete repo.worktreeBasePath

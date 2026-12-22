@@ -5,6 +5,7 @@ import { retireReplacedPaneBinding } from '../../../ipc/pty/pane/pane-owner-repl
 import { stopAgentPaneWithOptionalCodexAccountPrep } from '../../../ipc/pty/host-env/codex-restart-runtime'
 import { makePaneKey, parsePaneKey } from '../../../../shared/workspace-layout/stable-pane-id'
 import { isRemoteRuntimePtyId } from '../../../../shared/remote-runtime/remote-runtime-pty-id'
+import * as pinnedClaude from './restart-agent-pane-claude-account'
 import type { TuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent'
 import type { WorktreeSleepResumeRecorder } from '../../terminal/stop/worktree-sleep-resume-records'
 import type { AgentProviderSessionMetadata } from '../../../../shared/agent-session/lifecycle/agent-session-resume'
@@ -26,11 +27,9 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
     ptyId: string
   ): Promise<{ busy: true } | { busy: false; historySeed?: PtyHistorySeed }>
 
-  /** Restarts a pane's agent conversation in a new terminal in the same tab and leaf; the spawn
-   *  applies whatever account is selected now, and `claudeResumeFolder` moves only the Claude
-   *  resume itself elsewhere. Refusals other than `stop_failed` and `create_failed` stop nothing.
-   *  `stillCurrent` confirms, last before the stop, that the pane still runs `session` and should
-   *  move. A null `providerSession` starts the agent afresh. */
+  /** Restarts a pane's agent in a new terminal in its tab and leaf, on its pinned Claude account or
+   *  else the selected one; `claudeResumeFolder` moves only the Claude resume. Refusals other than
+   *  `stop_failed`/`create_failed` stop nothing; `stillCurrent` is checked last before the stop. */
   async restartAgentPaneInPlace(
     ptyId: string,
     session: {
@@ -89,14 +88,13 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
       )
         .then((workspace) =>
           providerSession
-            ? this.resolveMobileSessionResumeCommand(workspace, {
-                ...session,
-                providerSession,
-                launchConfig: pty.launchConfig ?? undefined
-              })
+            ? this.resolveMobileSessionResumeCommand(
+                workspace,
+                pinnedClaude.resumeRequest(pty, session, providerSession)
+              )
             : this.resolveMobileSessionTerminalCommand(workspace, { agent: session.agent })
         )
-        .catch(() => null)
+        .then(pinnedClaude.settleLaunch(pty, session, this.store), () => null)
       if (!resume) {
         return { ok: false, reason: 'no_resume_command' }
       }
