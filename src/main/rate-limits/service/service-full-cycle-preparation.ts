@@ -25,6 +25,8 @@ export abstract class RateLimitServiceFullCyclePreparation extends RateLimitServ
       return null
     }
     const providerSignals = this.providerUsageGate.captureAllSignals()
+    // Capture before preparation awaits so disable or off->on skips this cycle.
+    const claudeFetchSignal = this.claudeUsageFetchSignal(signal)
     const force = options?.force === true
     const isBlocked = (p: GatedUsageProvider): boolean =>
       providerSignals[p].aborted || !this.isProviderUsageEnabled(p)
@@ -175,7 +177,7 @@ export abstract class RateLimitServiceFullCyclePreparation extends RateLimitServ
         claudeGeneration !== this.claudeFetchGeneration ||
         (!force && this.shouldSkipAutomatedFetch('claude', previousState.claude))
     )
-    const claudeFetchGated = cp.gated
+    let claudeFetchGated = cp.gated
     this.updateState(
       buildFullCycleStartState({
         previousState,
@@ -212,7 +214,7 @@ export abstract class RateLimitServiceFullCyclePreparation extends RateLimitServ
       gated: claudeFetchGated,
       runtime: claudeTarget.runtime,
       configDir: this.claudeWatchConfigDir(claudeAuthPreparation),
-      signal: providerSignals.claude
+      signal: claudeFetchSignal
     }
     const codexWatch = {
       gated: codexFetchGated,
@@ -223,6 +225,7 @@ export abstract class RateLimitServiceFullCyclePreparation extends RateLimitServ
     if (await this.credentialChangeWatcher.watchFullCycleHost(claudeWatch, codexWatch, signal)) {
       return null
     }
+    claudeFetchGated ||= claudeFetchSignal.aborted || !this.isClaudeOAuthUsageEnabled()
     const { resultsPromise, ...siblingResultPromises } = fetchers.startFullCycleProviderFetches({
       force,
       explicit: cp.explicit,
@@ -231,11 +234,7 @@ export abstract class RateLimitServiceFullCyclePreparation extends RateLimitServ
       ...siblingGates,
       cycleSignal: signal,
       providerSignals,
-      claudeFetchSignal: AbortSignal.any([
-        signal,
-        this.claudeUsageAbortController.signal,
-        providerSignals.claude
-      ]),
+      claudeFetchSignal,
       networkProxySettings: this.networkProxySettingsResolver?.(),
       claudeDisabled,
       claudeFetchGated,
