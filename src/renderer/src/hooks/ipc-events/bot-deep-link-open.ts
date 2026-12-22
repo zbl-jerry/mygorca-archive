@@ -8,6 +8,7 @@ import { readBots } from '@/lib/bot-catalog'
 import { routeBotOpen } from '@/lib/workspace/ownership/route-bot-open'
 import type { BotDeepLinkOutcome } from '../../../../shared/bot-deep-link'
 import { openAccessRequestLink, openBotLinkHome, openBotLinkItem } from '@/lib/bot-link-open'
+import { openBotLinkSideChat } from '@/lib/bot-link-side-chat-open'
 import { logBotDeepLinkOutcome, logBotDeepLinkReceived } from '@/lib/bot-link-open-feedback'
 import { openBotShareLink } from '@/components/bots/sharing/bot-share-receive-open'
 import {
@@ -22,7 +23,12 @@ import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execu
 import { readTeamSharingOffered } from '@/runtime/hosts/shared-bot-hosts/shared-bot-host-catalog'
 
 export function openBotLink(outcome: BotDeepLinkOutcome): void {
-  if (outcome.kind === 'chat' || outcome.kind === 'home' || outcome.kind === 'bot-item') {
+  if (
+    outcome.kind === 'chat' ||
+    outcome.kind === 'home' ||
+    outcome.kind === 'bot-item' ||
+    outcome.kind === 'new-side-chat'
+  ) {
     logBotDeepLinkReceived({
       kind: outcome.kind,
       ...('botId' in outcome ? { botId: outcome.botId } : {}),
@@ -55,6 +61,8 @@ export function openBotLink(outcome: BotDeepLinkOutcome): void {
     void openBotLinkHome(outcome.botId, outcome.conversation ?? null)
   } else if (outcome.kind === 'bot-item') {
     void openBotLinkItem(outcome.botId, outcome.botItem)
+  } else if (outcome.kind === 'new-side-chat') {
+    void openBotLinkSideChat(outcome.botId)
   } else if (outcome.kind === 'missing') {
     toast.info(translate('bots.deepLink.missing', "That conversation isn't open on this computer."))
   } else if (outcome.kind === 'bot-share') {
