@@ -15,7 +15,7 @@ export const WORK_ITEM_PR_LIST_JSON_FIELDS =
 
 // Keep first-paint reviewers in list payloads; defer costly checks, review decisions and merge metadata.
 export const WORK_ITEM_PR_DETAIL_JSON_FIELDS =
-  'number,title,state,url,labels,updatedAt,author,isDraft,headRefName,baseRefName,headRefOid,headRepositoryOwner,additions,deletions,changedFiles,reviewDecision,reviewRequests,latestReviews,assignees,mergeable,mergeStateStatus,autoMergeRequest,maintainerCanModify'
+  'number,title,state,url,labels,updatedAt,author,isDraft,headRefName,baseRefName,headRefOid,headRepositoryOwner,additions,deletions,changedFiles,reviewDecision,reviewRequests,latestReviews,reviews,assignees,mergeable,mergeStateStatus,autoMergeRequest,maintainerCanModify'
 
 export function createdAtFromUnknown(
   item: Record<string, unknown>
@@ -131,12 +131,31 @@ export function usersFromUnknown(
   return users
 }
 
+function standingVerdictsFromUnknown(reviews: unknown): Map<string, string> {
+  const verdicts = new Map<string, string>()
+  for (const review of Array.isArray(reviews) ? reviews : []) {
+    const login = userFromUnknown(review?.author)?.login
+    if (!login) {
+      continue
+    }
+    if (review.state === 'APPROVED' || review.state === 'CHANGES_REQUESTED') {
+      verdicts.set(login, review.state)
+    } else if (review.state === 'DISMISSED') {
+      verdicts.delete(login)
+    }
+  }
+  return verdicts
+}
+
+// GitHub's latest review can be a comment left after a verdict; the verdict still counts, so show it.
 export function latestReviewsFromUnknown(
-  value: unknown
+  value: unknown,
+  allReviews: unknown
 ): NonNullable<GitHubWorkItem['latestReviews']> {
   if (!Array.isArray(value)) {
     return []
   }
+  const verdicts = standingVerdictsFromUnknown(allReviews)
   const reviews: NonNullable<GitHubWorkItem['latestReviews']> = []
   for (const entry of value) {
     if (typeof entry !== 'object' || entry === null) {
@@ -149,7 +168,12 @@ export function latestReviewsFromUnknown(
     }
     reviews.push({
       login: author.login,
-      state: typeof raw.state === 'string' ? raw.state : null,
+      state:
+        raw.state === 'COMMENTED'
+          ? (verdicts.get(author.login) ?? raw.state)
+          : typeof raw.state === 'string'
+            ? raw.state
+            : null,
       avatarUrl: author.avatarUrl
     })
   }

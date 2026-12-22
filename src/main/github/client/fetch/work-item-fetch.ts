@@ -89,7 +89,7 @@ export async function fetchIssueWorkItem(
 }
 
 // REST pull data omits latestReviews; retain gh's reviewer fields.
-export const WORK_ITEM_PR_REVIEW_JSON_FIELDS = 'reviewRequests,latestReviews'
+export const WORK_ITEM_PR_REVIEW_JSON_FIELDS = 'reviewRequests,latestReviews,reviews'
 
 export async function fetchPullRequestReviewFields(
   number: number,
@@ -115,7 +115,7 @@ export async function fetchPullRequestReviewFields(
         ? { reviewRequests: usersFromUnknown(item.reviewRequests) }
         : {}),
       ...(item.latestReviews !== undefined
-        ? { latestReviews: latestReviewsFromUnknown(item.latestReviews) }
+        ? { latestReviews: latestReviewsFromUnknown(item.latestReviews, item.reviews) }
         : {})
     }
   } catch {
