@@ -12,9 +12,13 @@ const AGENT_REQUEST =
   '{"botRequest":{"from":"Scout","for":"Test Person","kind":"question: answer it"}}'
 
 // The stored banner shape: header, subject, body, [Payload: …], reply hint, separator.
-function banner(id: string, payload: string): { text: string; mail: OrchestrationMailMessage } {
+function banner(
+  id: string,
+  payload: string,
+  type = 'question'
+): { text: string; mail: OrchestrationMailMessage } {
   const text = [
-    `──── From: ${FROM.toUpperCase()} (${FROM}) (question) ────`,
+    `──── From: ${FROM.toUpperCase()} (${FROM}) (${type}) ────`,
     'Subject: Where is the guide',
     'Please answer.',
     `[Payload: ${payload}]`,
@@ -40,14 +44,14 @@ function banner(id: string, payload: string): { text: string; mail: Orchestratio
   }
 }
 
-function single(payload: string): string | undefined {
-  const { text, mail } = banner('msg_aaaaaaaaaaaa', payload)
+function single(payload: string, type?: string): string | undefined {
+  const { text, mail } = banner('msg_aaaaaaaaaaaa', payload, type)
   return orchestrationMailDisplayText(text, mail, false)
 }
 
-function folded(payload: string): string {
-  const first = banner('msg_aaaaaaaaaaaa', payload)
-  const second = banner('msg_bbbbbbbbbbbb', payload)
+function folded(payload: string, type?: string): string {
+  const first = banner('msg_aaaaaaaaaaaa', payload, type)
+  const second = banner('msg_bbbbbbbbbbbb', payload, type)
   const prefix = '[Orca: 2 messages, oldest first.]\n\n'
   const offset = prefix.length + first.text.length + 2
   const shiftBy = (
@@ -98,6 +102,22 @@ describe('mail payload on a message card', () => {
       `Please answer.\n\n${fenced(other)}`,
       `Please answer.\n\n${fenced(notJson)}`
     ])
+  })
+
+  it('keeps a successful worker report path literal and gives it its own fence', () => {
+    const path = 'C:\\worker\\报告 #1 ```.md'
+    const details = { dispatchId: 'ctx_1', outcome: 'succeeded' }
+    const payload = JSON.stringify({ ...details, reportPath: path })
+    const expected = ['````report-path', path, '````', '', fenced(JSON.stringify(details))].join(
+      '\n'
+    )
+    expect(single(payload, 'worker_done')).toBe(
+      `Where is the guide\n\nPlease answer.\n\n${expected}`
+    )
+    expect(folded(payload, 'worker_done')).toBe(`Please answer.\n\n${expected}`)
+    expect(single(payload)).toBe(
+      ['Where is the guide', '', 'Please answer.', '', '````', payload, '````'].join('\n')
+    )
   })
 
   it('keeps a payload cut by a shortened message visible', () => {
