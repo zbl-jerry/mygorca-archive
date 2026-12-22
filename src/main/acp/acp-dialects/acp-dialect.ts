@@ -39,6 +39,7 @@ import type {
   ToolCallUpdate
 } from '../generated/acp-protocol.generated'
 import type { AgentSessionCompactionTokens } from '../../../shared/agent-session/conversation-context/agent-session-compaction'
+import type { CodebuddyTurnUsage } from './codebuddy-turn-usage'
 
 export const pendingAcpResolution = {
   state: 'pending',
@@ -211,6 +212,8 @@ export type AcpTurnEnding = {
   cancel?: AcpPromptCancel
   /** The concurrent steer opening synchronously after this turn yields, keeping live tasks in the dock. */
   nextTurn?: string
+  /** Per-turn billing read from the provider's on-disk transcript at prompt end (CodeBuddy). */
+  turnUsage?: CodebuddyTurnUsage
 }
 
 type AcpReportedFailure = Omit<
@@ -389,6 +392,11 @@ export type AcpDialect = AcpDialectBase & {
   hookBlock?(meta: unknown): AcpHookBlock | undefined
   /** Context the agent reports in the prompt result's `_meta`. */
   promptUsage?(meta: unknown, at: number): AgentSessionContextUsage | undefined
+  /** Per-turn billing the agent records only on disk, read asynchronously by provider session id at prompt end. */
+  turnUsage?(
+    providerSessionId: string,
+    launchEnv?: Readonly<Record<string, string>>
+  ): Promise<CodebuddyTurnUsage | undefined>
   failedTurnText?(stopReason: string): string
   compactionReply?(text: string): AcpCompactionReply | undefined
   /** Context tokens before and after a compaction, as its reply states them. */
