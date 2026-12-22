@@ -9,10 +9,9 @@ import {
 import { botItemStaleDays } from '../../shared/bots/bot-item-groups'
 import { BoundedMap } from '../../shared/collections/bounded-map'
 import type { BotAgent } from '../../shared/bot-types'
-import type { BotWorkerSummary } from '../../shared/bots/bot-work-list'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { type BotActiveWorkSection, botActiveWorkSection } from './bot-active-work'
-import type { BotItemRecord } from './bot-items-schema'
+import type { BotActiveWorkListed, BotActiveWorkReads } from './bot-active-work-reads'
 import { type BotItemAccess, botItemListScope } from './bot-item-access'
 
 const FRESH_MS = 15_000
@@ -25,30 +24,6 @@ const WORKING_READ = 12
 const PLANNED_SCAN_PAGES = 4
 /** Needs you items are read whole, a page at a time, so the oldest ask is never the one cut. */
 const PAGE = 100
-
-type Listed = Pick<BotItemRecord, 'number' | 'lastActivityAt'> &
-  Partial<Pick<BotItemRecord, 'snoozedUntil'>>
-type Shown = Parameters<typeof botActiveWorkSection>[0][number]
-
-export type BotActiveWorkItemOptions = {
-  order?: 'desc' | 'asc'
-  activeAtMost?: number
-  skipCounts?: boolean
-}
-
-export type BotActiveWorkReads<R extends Listed = BotItemRecord> = {
-  items: (
-    status: 'needs_you' | 'working' | 'waiting' | 'planned',
-    limit: number,
-    cursor?: { at: number; number: number },
-    options?: BotActiveWorkItemOptions
-  ) => Promise<{ items: R[]; counts: Partial<Record<BotItem['status'], number>> }>
-  views: (items: readonly R[]) => Promise<Shown[]>
-  workers: () => Promise<BotWorkerSummary[]>
-  staleDays?: number | null
-  /** The agent of the turn the section is for, which quotes its titles its own way. */
-  agent?: BotAgent
-}
 
 type PlannedCursor = { at: number; number: number }
 type Cached = {
@@ -112,7 +87,7 @@ export function createBotActiveWorkReader() {
     expiryTimer.unref?.()
   }
 
-  return async <R extends Listed>(
+  return async <R extends BotActiveWorkListed>(
     /** The bot and the scope its reads cover: one cache entry each. */
     key: string,
     reads: BotActiveWorkReads<R>,
@@ -254,7 +229,8 @@ export function createBotActiveWorkReader() {
         unreadPlanned: Math.max(0, plannedTotal - shownStalePlanned.length),
         now: startedAt,
         staleDays,
-        agent: reads.agent
+        agent: reads.agent,
+        ...(reads.ownChat ? { ownChat: true } : {})
       })
     })()
     inFlight.set(key, section)
@@ -290,11 +266,20 @@ export function createBotActiveWorkReader() {
 
 const readers = new WeakMap<OrcaRuntimeService, ReturnType<typeof createBotActiveWorkReader>>()
 
-/** What a turn's live work holds: whose items, and whether the bot's workers too. */
-export type BotActiveWorkScope = { items: BotItemAccess; workers: boolean }
+/** What a turn's live work holds: whose items, and whether the bot's workers too; `chatIds` only
+ *  those chats' items (an `own` chat context). */
+export type BotActiveWorkScope = {
+  items: BotItemAccess
+  workers: boolean
+  chatIds?: readonly string[]
+}
 
-const scopeKey = ({ items, workers }: BotActiveWorkScope): string =>
-  JSON.stringify([items.kind === 'everyone' ? '*' : items.accounts, workers])
+const scopeKey = ({ items, workers, chatIds }: BotActiveWorkScope): string =>
+  JSON.stringify([
+    items.kind === 'everyone' ? '*' : items.accounts,
+    workers,
+    ...(chatIds ? [chatIds] : [])
+  ])
 
 /** The runtime's reads for a turn of one of `botId`'s chats. */
 export function readBotActiveWork(
@@ -314,6 +299,7 @@ export function readBotActiveWork(
         botId,
         statuses: [status],
         ...people,
+        ...(scope.chatIds ? { chatIds: scope.chatIds } : {}),
         limit,
         ...(cursor ? { cursor } : {}),
         ...(options?.order ? { order: options.order } : {}),
@@ -323,6 +309,7 @@ export function readBotActiveWork(
     views: (items) => runtime.botItems.views(items),
     workers: async () => (scope.workers ? runtime.botWork.listActive(botId) : []),
     staleDays,
-    agent
+    agent,
+    ...(scope.chatIds ? { ownChat: true } : {})
   })
 }
