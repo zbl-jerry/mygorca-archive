@@ -169,7 +169,8 @@ export function PinnedWorkspacePickerPopover({
       filterWorktreeParentCandidates(
         candidates.map((candidate) => candidate.worktree),
         search,
-        repoMap
+        repoMap,
+        (worktree) => candidateByWorktree.get(worktree)?.repo?.displayName
       ).flatMap((worktree) => {
         const candidate = candidateByWorktree.get(worktree)
         return candidate ? [candidate] : []
@@ -325,10 +326,13 @@ export function PinnedWorkspacePickerPopover({
                             })
                           ) ?? 'inactive'
                         }
-                        isCurrent={isActiveSidebarWorkspace(candidate.worktree, {
-                          worktreeId: activeWorktreeId,
-                          hostId: activeWorkspaceExecutionHostId
-                        })}
+                        isCurrent={isActiveSidebarWorkspace(
+                          { ...candidate.worktree, hostId: candidate.executionHostId },
+                          {
+                            worktreeId: activeWorktreeId,
+                            hostId: activeWorkspaceExecutionHostId
+                          }
+                        )}
                         machineHostId={
                           candidate.executionHostId === 'local'
                             ? undefined

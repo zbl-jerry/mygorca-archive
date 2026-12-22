@@ -19,4 +19,20 @@ describe('filterWorktreeParentCandidates', () => {
     expect(ids('한글')).toEqual(['r1'])
     expect(ids('other')).toEqual(['r2'])
   })
+
+  it('prefers a per-candidate repo name over the id-only repo map', () => {
+    const candidate = makeWorktree({
+      id: 'shared::/remote/shared',
+      repoId: 'shared',
+      displayName: 'Remote workspace',
+      path: '/remote/shared'
+    })
+    const filtered = filterWorktreeParentCandidates(
+      [candidate],
+      'ZZZ',
+      new Map([['shared', { displayName: 'AAA' }]]),
+      () => 'ZZZ'
+    )
+    expect(filtered).toEqual([candidate])
+  })
 })

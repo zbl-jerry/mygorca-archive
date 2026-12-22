@@ -5,6 +5,7 @@ import type { Worktree } from '../../../../../../shared/worktree/types'
 import {
   getRepoExecutionHostId,
   getWorktreeExecutionHostId,
+  LOCAL_EXECUTION_HOST_ID,
   type ExecutionHostId
 } from '../../../../../../shared/execution-host/execution-host'
 
@@ -19,25 +20,14 @@ function resolveCandidateRepo(args: {
   worktree: Worktree
   repos: readonly Repo[]
   repoMap: ReadonlyMap<string, Repo>
-  defaultHostId: ExecutionHostId
 }): Repo | undefined {
-  const { worktree, repos, repoMap, defaultHostId } = args
-  const matching = repos.filter((repo) => repo.id === worktree.repoId)
-  if (worktree.hostId) {
-    const hostRepo = matching.find((repo) => getRepoExecutionHostId(repo) === worktree.hostId)
-    if (hostRepo) {
-      return hostRepo
-    }
-    const fallback = repoMap.get(worktree.repoId)
-    return fallback && getRepoExecutionHostId(fallback) === worktree.hostId ? fallback : undefined
-  }
-  if (matching.length === 1) {
-    return matching[0]
-  }
-  return (
-    matching.find((repo) => getRepoExecutionHostId(repo) === defaultHostId) ??
-    (matching.length === 0 ? repoMap.get(worktree.repoId) : undefined)
+  const { worktree, repos, repoMap } = args
+  // Match the feed owner rule: an unqualified row belongs to this computer.
+  const hostId = worktree.hostId ?? LOCAL_EXECUTION_HOST_ID
+  const hostRepo = repos.find(
+    (repo) => repo.id === worktree.repoId && getRepoExecutionHostId(repo) === hostId
   )
+  return hostRepo ?? repoMap.get(worktree.repoId)
 }
 
 /** Pinned section members, including folder workspaces and descendants that follow a pinned ancestor. */
@@ -55,8 +45,7 @@ export function getPinnedWorkspaceCandidates(args: {
     const repo = resolveCandidateRepo({
       worktree,
       repos: args.repos,
-      repoMap: args.repoMap,
-      defaultHostId: args.defaultHostId
+      repoMap: args.repoMap
     })
     const executionHostId = getWorktreeExecutionHostId(worktree, repo, args.defaultHostId)
     const key = `${executionHostId}|${worktree.id}`

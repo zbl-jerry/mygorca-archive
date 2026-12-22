@@ -36,11 +36,16 @@ const remoteWorktree = makeWorktree({
   hostId: 'ssh:box',
   isPinned: true
 })
+const unstampedLocalWorktree = makeWorktree({
+  id: 'shared::/legacy-local',
+  repoId: 'shared',
+  isPinned: true
+})
 const plan: WorktreeOccurrencePlan<Worktree> = {
   bySection: new Map([
     [
       PINNED_GROUP_KEY,
-      [localWorktree, remoteWorktree].map((worktree) => ({
+      [localWorktree, remoteWorktree, unstampedLocalWorktree].map((worktree) => ({
         key: `${PINNED_GROUP_KEY}:${worktree.hostId}`,
         row: worktree,
         sectionKey: PINNED_GROUP_KEY,
@@ -68,7 +73,22 @@ describe('getPinnedWorkspaceCandidates', () => {
       candidates.map((candidate) => [candidate.executionHostId, candidate.repo?.kind])
     ).toEqual([
       ['local', 'folder'],
-      ['ssh:box', 'git']
+      ['ssh:box', 'git'],
+      ['local', 'folder']
     ])
+  })
+
+  it('keeps an unqualified row on the local owner when the default host is remote', () => {
+    const candidates = getPinnedWorkspaceCandidates({
+      occurrencePlan: plan,
+      repoMap: new Map([[remoteRepo.id, remoteRepo]]),
+      repos: [localRepo, remoteRepo],
+      defaultHostId: 'ssh:box'
+    })
+    const unstamped = candidates.find(
+      (candidate) => candidate.worktree.id === unstampedLocalWorktree.id
+    )
+    expect(unstamped?.executionHostId).toBe('local')
+    expect(unstamped?.repo?.kind).toBe('folder')
   })
 })
