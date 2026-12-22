@@ -1,9 +1,9 @@
+import type { CheckStatus } from '../../shared/github/pull-requests/pull-request-types'
+import { readGiteaCommitStatus } from './commit-status'
 import {
-  deriveGiteaCommitStatus,
   mapGiteaPullRequest,
   mapGiteaPullRequestState,
   type GiteaPullRequestInfo,
-  type RawGiteaCombinedStatus,
   type RawGiteaPullRequest
 } from './pull-request-mappers'
 import { shouldHideNonOpenReviewOnDefaultBranch } from '../source-control/repo-default-branch'
@@ -58,15 +58,14 @@ export function invalidateGiteaPullRequestScanForRepo(repo: GiteaRepoRef): void 
 async function getCommitStatus(
   repo: GiteaRepoRef,
   headSha: string | undefined
-): Promise<ReturnType<typeof deriveGiteaCommitStatus>> {
+): Promise<CheckStatus> {
   if (!headSha) {
     return 'neutral'
   }
-  const data = await requestJsonAtBase<RawGiteaCombinedStatus>(
+  return readGiteaCommitStatus(
     giteaApiBaseUrlForRepo(repo),
     `/repos/${encodedRepoPath(repo)}/commits/${encodeURIComponent(headSha)}/status`
   )
-  return deriveGiteaCommitStatus(data)
 }
 
 async function normalizePullRequest(
