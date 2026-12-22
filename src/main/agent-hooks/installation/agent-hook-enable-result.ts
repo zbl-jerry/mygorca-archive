@@ -15,9 +15,12 @@ const target = (name: unknown) =>
   typeof name === 'string' ? normalizeAgentHookWriteTarget(name) : null
 
 export async function readAgentHookRows(store: HookStore, args: unknown) {
-  const names = readAgentHookAdmission(store.getSettings()) && Array.isArray(args) ? args : []
+  const settings = store.getSettings()
+  const names = readAgentHookAdmission(settings) && Array.isArray(args) ? args : []
   const agents = [...new Set(names.flatMap((name) => target(name) ?? []))]
-  const live = agents.length ? await getManagedAgentHookStatuses(agents) : []
+  const live = agents.length
+    ? await getManagedAgentHookStatuses(agents, { launchSettings: settings })
+    : []
   return agents.map((agent) => {
     const status = live.find((entry) => entry.agent === agent)
     return { agent, present: status ? hasHooksOnDisk(status) : null }
