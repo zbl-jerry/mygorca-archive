@@ -1,6 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import type { AgentChatPermissionChoice } from '../../../../../../../shared/agent-launch/permissions/agent-chat-permission-mode'
-import type { AgentPermissionSettings } from '../../../../../../../shared/agent-launch/permissions/tui-agent-permission-choice'
+import {
+  normalizeAgentWorkerHonorAgentPermission,
+  type AgentPermissionSettings
+} from '../../../../../../../shared/agent-launch/permissions/tui-agent-permission-choice'
 import { codexStructuredPermissionPolicy } from '../../../../../../../shared/agent-launch/permissions/codex-permission-policy'
 import { formatOrcaSessionAddress } from '../../../../../../../shared/agent-session/identity/orca-session-address'
 import { testOrcaSessionId } from '../../../../../../../shared/agent-session/identity/orca-session-address-test-fixture'
@@ -460,7 +463,7 @@ it('takes no permission override on worker-start', () => {
 it.each<{
   name: string
   parent: CoordinatorChatPermission | undefined
-  worker: 'codex' | 'hermes'
+  worker: 'codex' | 'hermes' | 'antigravity'
   settings: AgentPermissionSettings
   expected: AgentChatPermissionChoice | undefined
 }>([
@@ -562,7 +565,72 @@ it.each<{
       agentPermissionOverrides: { hermes: 'accept-edits' }
     },
     expected: 'accept-edits'
+  },
+  {
+    name: 'an opt-in Full access row under a Codex Auto chat runs in Full access',
+    parent: { agent: 'codex', mode: 'auto' },
+    worker: 'antigravity',
+    settings: {
+      agentPermissionDefault: 'auto',
+      agentPermissionOverrides: { antigravity: 'full-access' },
+      agentWorkerHonorAgentPermission: { antigravity: true }
+    },
+    expected: 'full-access'
+  },
+  {
+    name: 'an opt-in own row under a Codex Auto chat uses the worker agent settings',
+    parent: { agent: 'codex', mode: 'auto' },
+    worker: 'antigravity',
+    settings: {
+      agentPermissionDefault: 'auto',
+      agentPermissionOverrides: { antigravity: 'own' },
+      agentWorkerHonorAgentPermission: { antigravity: true }
+    },
+    expected: 'own'
+  },
+  {
+    name: 'an opt-in Full access row under an Ask chat still asks',
+    parent: { agent: 'codex', mode: 'ask' },
+    worker: 'antigravity',
+    settings: {
+      agentPermissionDefault: 'auto',
+      agentPermissionOverrides: { antigravity: 'full-access' },
+      agentWorkerHonorAgentPermission: { antigravity: true }
+    },
+    expected: 'ask'
+  },
+  {
+    name: 'opt-in without an explicit worker override still follows the coordinator chat',
+    parent: { agent: 'codex', mode: 'auto' },
+    worker: 'antigravity',
+    settings: {
+      agentPermissionDefault: 'full-access',
+      agentWorkerHonorAgentPermission: { antigravity: true }
+    },
+    expected: 'auto'
+  },
+  {
+    name: 'an opt-in mode the worker agent lacks still falls back to Ask',
+    parent: { agent: 'claude', mode: 'auto' },
+    worker: 'codex',
+    settings: {
+      agentPermissionDefault: 'auto',
+      agentPermissionOverrides: { codex: 'accept-edits' },
+      agentWorkerHonorAgentPermission: { codex: true }
+    },
+    expected: 'ask'
   }
 ])('worker chat permission: $name', ({ parent, worker, settings, expected }) => {
   expect(workerChatPermissionMode(parent, worker, settings)).toBe(expected)
+})
+
+it('normalizes agentWorkerHonorAgentPermission to true entries for known agents only', () => {
+  expect(
+    normalizeAgentWorkerHonorAgentPermission({
+      antigravity: true,
+      codex: false,
+      claude: 'true',
+      unknownAgent: true
+    })
+  ).toEqual({ antigravity: true })
 })
