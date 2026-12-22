@@ -172,7 +172,7 @@ export async function sendQueuedStructuredAgentMessage(
             payloadFingerprint: row.fingerprint,
             body: row.body,
             ...(prepared.options ? { options: prepared.options } : {}),
-            ...clientTargetFields(prepared.targetSelection, record?.provider),
+            ...clientTargetFields(prepared.targetSelection, record?.provider, prepared.pick),
             fence: ctx.fence,
             handoverRecorded: true
           },
