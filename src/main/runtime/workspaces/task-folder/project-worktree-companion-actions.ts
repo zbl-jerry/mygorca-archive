@@ -168,7 +168,8 @@ export async function getCompanionFileDiff(args: {
         return { diff: '' }
       }
       const suffix = truncated ? '\n... (file preview truncated)' : ''
-      const lines = text.split('\n').map((line) => `+${line}`)
+      // As in Git, a final newline ends the last line; it must not render as one more empty row.
+      const lines = (text ? text.replace(/\n$/, '').split('\n') : []).map((line) => `+${line}`)
       return { diff: `--- /dev/null\n+++ b/${normalizedRel}\n${lines.join('\n')}${suffix}` }
     }
 
@@ -218,7 +219,7 @@ export async function getCompanionFileDiff(args: {
           : unstagedDiff
     const trimmed =
       diff.length > MAX_DIFF_PREVIEW_BYTES
-        ? `${sliceAtCodeUnitLimit(diff, MAX_DIFF_PREVIEW_BYTES)}\n... (diff truncated)`
+        ? `${sliceAtCodeUnitLimit(diff, MAX_DIFF_PREVIEW_BYTES).replace(/\n$/, '')}\n... (diff truncated)`
         : diff
     return { diff: trimmed }
   })
