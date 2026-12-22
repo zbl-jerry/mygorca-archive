@@ -6,7 +6,11 @@ import { OWNER_ACTS_FOR } from '../../shared/bots/bot-acts-for'
 import { randomUUID } from 'node:crypto'
 import { yieldToEventLoop } from '../../shared/concurrency/event-loop-yield'
 import type { Bot } from '../../shared/bot-types'
-import { botLookAround, lookAroundSupported } from '../../shared/bots/bot-look-around'
+import {
+  botForLookAround,
+  botLookAround,
+  lookAroundSupported
+} from '../../shared/bots/bot-look-around'
 import type { BotTurnEnd } from './bot-run-turn-watch'
 import type { LookUsageLimit } from './bot-background-run-history'
 import type { BotLookAroundRunnerDeps } from './bot-look-around-runner-deps'
@@ -44,13 +48,8 @@ export const LOOK_RUN_LIMIT_MS = 10 * 60 * 1000
 /** How long a stopped look's turn gets to end before its Stop is asked again. */
 export const LOOK_STOP_GRACE_MS = BACKGROUND_RUN_STOP_GRACE_MS
 
-export const LOOK_FAILURE_CODES = {
-  unfinished: botFailure('lookUnfinished'),
-  timedOut: botFailure('lookTimedOut', { minutes: LOOK_RUN_LIMIT_MS / 60_000 }),
-  interrupted: botFailure('lookInterrupted'),
-  couldNotStart: botFailure('lookCouldNotStart'),
-  asleep: botFailure('lookAsleep')
-}
+// prettier-ignore
+export const LOOK_FAILURE_CODES = { unfinished: botFailure('lookUnfinished'), timedOut: botFailure('lookTimedOut', { minutes: LOOK_RUN_LIMIT_MS / 60_000 }), interrupted: botFailure('lookInterrupted'), couldNotStart: botFailure('lookCouldNotStart'), asleep: botFailure('lookAsleep') }
 
 export const LOOK_FAILURES = botFailureEnglishTable(LOOK_FAILURE_CODES)
 
@@ -128,8 +127,9 @@ export class BotLookAroundRunner {
           }
           continue
         }
-        const account = this.deps.selectedAccount?.(bot.agent)
-        const slot = lookAroundDueAt(setting, state, now, true, account)
+        const lookAgent = botForLookAround(bot).agent
+        const account = this.deps.selectedAccount?.(lookAgent)
+        const slot = lookAroundDueAt(setting, state, now, true, account, lookAgent)
         const limited = state.runs.findLast((run) => run.endedAt !== undefined)
         // Only the slot the limited look took finishes in its chat; later slots are their own.
         if (
@@ -208,14 +208,10 @@ export class BotLookAroundRunner {
       return false
     }
     const state = withoutBackgroundRun(this.deps.store.get(botId), sessionId)
+    const { agent } = botForLookAround(bot)
+    const account = this.deps.selectedAccount?.(agent)
     return (
-      lookAroundDueAt(
-        botLookAround(bot),
-        state,
-        this.deps.now(),
-        true,
-        this.deps.selectedAccount?.(bot.agent)
-      ) === slot
+      lookAroundDueAt(botLookAround(bot), state, this.deps.now(), true, account, agent) === slot
     )
   }
 
@@ -275,7 +271,7 @@ export class BotLookAroundRunner {
           setup: () => this.deps.watchTurns(),
           start: async () => {
             await gate.beforeFirstMessage()
-            const send = await this.deps.sessions.startConversation(bot, {
+            const send = await this.deps.sessions.startConversation(botForLookAround(bot), {
               text,
               title: 'Look around',
               sessionId,
@@ -296,7 +292,8 @@ export class BotLookAroundRunner {
       failure = failureOf(ended)
       notifies = turnFailed(ended)
       if (notifies) {
-        usageLimited = (await this.deps.usageLimitOf(sessionId).catch(() => null)) ?? undefined
+        const limit = await this.deps.usageLimitOf(sessionId).catch(() => null)
+        usageLimited = limit ? { ...limit, agent: botForLookAround(bot).agent } : undefined
       }
     } catch (error) {
       if (!gate.deferred()) {
