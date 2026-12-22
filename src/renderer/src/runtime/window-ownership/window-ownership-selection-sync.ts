@@ -1,6 +1,7 @@
 import { activateAndRevealWorkspace } from '@/lib/workspace/activation/worktree-activation'
 import { getWorktreeVisitTimestamp } from '@/lib/workspace/activation/worktree-visit-recency'
 import {
+  isBotViewWindow,
   isWorkspaceOwnedByThisWindow,
   currentWindowWorkspaceRef,
   isSetWindow,
@@ -88,6 +89,9 @@ function pickOwnedSuccessorWorkspace(state: AppState, departedId: string): Owned
  * - source windows switch to an owned successor (else empty) when their active workspace moves out.
  */
 export function installWindowOwnershipSelectionSync(unsubs: (() => void)[]): void {
+  if (isBotViewWindow()) {
+    return
+  }
   let syncing = false
   const reconcileSelection = (): void => {
     if (syncing) {

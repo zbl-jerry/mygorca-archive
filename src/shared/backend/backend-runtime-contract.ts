@@ -222,7 +222,7 @@ export const BackendRuntimeCoreIpcInvokeParamsSchema = lazyZodSchema(() =>
     senderWindow: z
       .object({
         windowKey: z.string().min(1),
-        kind: z.enum(['main', 'workspace', 'tab', 'project', 'bot'])
+        kind: z.enum(['main', 'workspace', 'tab', 'project', 'bot', 'bot-view'])
       })
       .optional()
   })
