@@ -39,6 +39,7 @@ import { useBotCollapseAll } from './use-bot-collapse-all'
 import { useBotSidebarSearch } from './use-bot-sidebar-search'
 import { BotsRevealProvider } from './bots-sidebar-reveal-context'
 import { SidebarBotsEmptyState } from './SidebarBotsEmptyState'
+import { PairedServerBotsList, usePairedServerBots } from './PairedServerBotsList'
 import { BotSidebarVirtualRows } from './BotSidebarVirtualRows'
 import { useBotSidebarReorder } from './use-bot-sidebar-reorder'
 import { useBotSidebarSelection } from './use-bot-sidebar-selection'
@@ -76,6 +77,7 @@ export function SidebarBotsSectionContent({
 }): React.JSX.Element {
   const t = useTranslate()
   const hasRequests = useSharedBotRequests(!windowScoped).length > 0 && !windowScoped
+  const paired = usePairedServerBots()
   const savedCollapsed = useAppStoreKey('collapsedGroups', (s) => s.has(group.BOTS_GROUP_KEY))
   const activeRoomId = useAppStore(selectActiveBotGroupRoomId)
   const cycleOrigin = useAppStoreFields(cycleOriginFields, selectSidebarCycleOrigin)
@@ -388,6 +390,7 @@ export function SidebarBotsSectionContent({
                   ) : null}
                 </>
               )}
+              {collapsed || searchOpen ? null : <PairedServerBotsList servers={paired} />}
             </div>
           </BotsRevealProvider>
         </BotSidebarSearchHost>
