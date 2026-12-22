@@ -1,8 +1,7 @@
-import {
-  isNotificationCooldownActive,
-  reserveNotificationCooldown
-} from '../../../shared/notifications/notification-burst-cooldown'
+import { reserveNotificationCooldown } from '../../../shared/notifications/notification-burst-cooldown'
 import type { NotificationPushCoverageRequest } from '../../../shared/rpc-contract/notifications/notifications-params'
+import { AGENT_DONE_QUIET_MS } from '../../../shared/agent-status/lifecycle/agent-transitions'
+import { SESSION_MIRROR_ATTENTION_WAKE_HOLD_MS } from '../../../shared/notifications/terminal-notification-timing'
 
 // Keyed news is announced once by its producer, so only its own repeat may collapse it.
 export function pushBurstSubject(event: { attentionKey?: string; worktreeId?: string }): string {
@@ -17,6 +16,25 @@ const digestHolder = (tokenDigest: string): string => `digest:${tokenDigest}`
 
 /** Room for a host's 2 s send retry after a fast failure; the asker adds network headroom on top. */
 export const PUSH_COVERAGE_ANSWER_BUDGET_MS = 3_000
+
+/** Network and IPC headroom between the mirror's alert and its coverage ask reaching this host. */
+const PUSH_COVERAGE_WINDOW_MARGIN_MS = 2_000
+
+/** A hidden desktop's parked mirror alerts after its wake hold and quiet window, so coverage outlives the burst cooldown. */
+export const PUSH_COVERAGE_WINDOW_MS =
+  SESSION_MIRROR_ATTENTION_WAKE_HOLD_MS +
+  AGENT_DONE_QUIET_MS +
+  PUSH_COVERAGE_ANSWER_BUDGET_MS +
+  PUSH_COVERAGE_WINDOW_MARGIN_MS
+
+const MAX_COVERED_SLOTS = 512
+
+function isCoverageFresh(at: number, now: number): boolean {
+  // Two-sided, as the burst cooldown, so a backwards clock step releases coverage.
+  return Math.abs(now - at) < PUSH_COVERAGE_WINDOW_MS
+}
+
+type CoveredDelivery = { at: number; deliveredDigest: Promise<string | undefined> }
 
 /** A phone's re-paired rows share its token digest, so they share one slot; a legacy row holds its own. */
 export function pushBurstHolder(deviceId: string, tokenDigest: string | undefined): string {
@@ -37,8 +55,8 @@ type SlotDevice = { pushRegistration?: { tokenDigest?: string } }
 /** One push per phone and subject per cooldown, whichever host's push the gateway took first. */
 export class PushBurstSlots {
   private readonly reservedAt = new Map<string, number>()
-  // Per held slot: the token digest of the phone registration the gateway took its push for.
-  private readonly deliveries = new Map<string, Promise<string | undefined>>()
+  // Per slot, its latest reservation's push: the token digest of the registration the gateway took it for.
+  private readonly coverage = new Map<string, CoveredDelivery>()
 
   /** The slot this push holds for a pushBurstHolder key, or null while an earlier push holds it. */
   reserve(holder: string, subject: string, at: number): string | null {
@@ -46,21 +64,33 @@ export class PushBurstSlots {
     if (!reserveNotificationCooldown(this.reservedAt, slot, at)) {
       return null
     }
-    this.deliveries.delete(slot)
-    // Bounded by the cooldown map, which forgets expired slots.
-    for (const key of this.deliveries.keys()) {
-      if (!this.reservedAt.has(key)) {
-        this.deliveries.delete(key)
-      }
-    }
+    // A new reservation is new news; an earlier push, even one the gateway takes late, no longer covers it.
+    this.coverage.delete(slot)
     return slot
   }
 
   recordDelivery(slot: string, deliveredDigest: Promise<string | undefined>): void {
-    this.deliveries.set(slot, deliveredDigest)
+    const at = this.reservedAt.get(slot)
+    if (at === undefined) {
+      return
+    }
+    for (const [key, delivery] of this.coverage) {
+      if (!isCoverageFresh(delivery.at, at)) {
+        this.coverage.delete(key)
+      }
+    }
+    // Re-insert so the oldest slot is first when the cap evicts.
+    this.coverage.delete(slot)
+    this.coverage.set(slot, { at, deliveredDigest })
+    if (this.coverage.size > MAX_COVERED_SLOTS) {
+      const oldest = this.coverage.keys().next()
+      if (!oldest.done) {
+        this.coverage.delete(oldest.value)
+      }
+    }
   }
 
-  /** Of the asked phones, those a push the gateway took holds the subject's slot for. */
+  /** Of the asked phones, those a push the gateway took covers for the subject within the coverage window. */
   async coveredDigests(
     devices: readonly SlotDevice[],
     request: NotificationPushCoverageRequest,
@@ -79,10 +109,10 @@ export class PushBurstSlots {
     timer.unref?.()
     try {
       const answers = asked.map(async (digest) => {
-        const slot = slotKey(digestHolder(digest), request.subject)
-        const at = this.reservedAt.get(slot)
-        const held = isNotificationCooldownActive(at, now)
-        return held && (await Promise.race([this.deliveries.get(slot), late])) === digest
+        const delivery = this.coverage.get(slotKey(digestHolder(digest), request.subject))
+        return delivery &&
+          isCoverageFresh(delivery.at, now) &&
+          (await Promise.race([delivery.deliveredDigest, late])) === digest
           ? [digest]
           : []
       })
