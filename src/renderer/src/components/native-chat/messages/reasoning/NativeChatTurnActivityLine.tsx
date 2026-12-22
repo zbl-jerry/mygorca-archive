@@ -157,6 +157,29 @@ function retryStatusLabel(
         'Temporary error · retrying (HTTP {{httpStatus}})',
         params
       )
+    case 'agentBusyRetryingInAttempts':
+      return t(
+        'components.native-chat.status.agentBusyRetryingInAttempts',
+        'Waiting for current turn · retrying in {{duration}} ({{attempt}}/{{maxAttempts}})',
+        params
+      )
+    case 'agentBusyRetryingIn':
+      return t(
+        'components.native-chat.status.agentBusyRetryingIn',
+        'Waiting for current turn · retrying in {{duration}}',
+        params
+      )
+    case 'agentBusyRetryingAttempts':
+      return t(
+        'components.native-chat.status.agentBusyRetryingAttempts',
+        'Waiting for current turn · retrying ({{attempt}}/{{maxAttempts}})',
+        params
+      )
+    case 'agentBusyRetrying':
+      return t(
+        'components.native-chat.status.agentBusyRetrying',
+        'Waiting for current turn · retrying'
+      )
   }
 }
 

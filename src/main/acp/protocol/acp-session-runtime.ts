@@ -2,7 +2,7 @@ import { acpInitializeRequest, type AcpSessionRuntimeOptions } from './acp-sessi
 import type { Readable, Writable } from 'node:stream'
 import { z } from 'zod'
 import { AcpRpcError } from '../transport/acp-errors'
-import { AcpPromptRequest } from './acp-prompt-request'
+import { AcpPromptRequest, type AcpPromptRequestObserver } from './acp-prompt-request'
 import {
   callAcpSession,
   dispatchAcpSessionNotification,
@@ -172,28 +172,31 @@ export class AcpSessionRuntime {
     prompt: PromptRequest['prompt'],
     meta?: Meta,
     received?: (response: PromptResponse) => void,
-    rejected?: (error: unknown) => void
+    rejected?: (error: unknown) => void,
+    busyObserver?: AcpPromptRequestObserver
   ): Promise<PromptResponse> {
     const params: PromptRequest = { sessionId: this.sessionId(), prompt, ...withMeta(meta) }
-    return this.prompts.run((release) =>
-      this.call(
-        'session/prompt',
-        params,
-        PromptResponseSchema,
-        (response) => {
-          release()
-          received?.(response)
-        },
-        null,
-        {
-          rejected: (error) => {
-            if (!this.prompts.willRetry(error)) {
-              release()
-              rejected?.(error)
+    return this.prompts.run(
+      (release) =>
+        this.call(
+          'session/prompt',
+          params,
+          PromptResponseSchema,
+          (response) => {
+            release()
+            received?.(response)
+          },
+          null,
+          {
+            rejected: (error) => {
+              if (!this.prompts.willRetry(error)) {
+                release()
+                rejected?.(error)
+              }
             }
           }
-        }
-      )
+        ),
+      busyObserver
     )
   }
 
