@@ -43,9 +43,7 @@ import {
   type EventRunOptions
 } from './automation-trigger-runs'
 import { runDueAutomations } from './automation-due-runs'
-import type { AutomationServiceOptions } from './automation-service-options'
-
-const DEFAULT_TICK_MS = 60 * 1000
+import { DEFAULT_TICK_MS, type AutomationServiceOptions } from './automation-service-options'
 
 export class AutomationService {
   private readonly opts: AutomationServiceOptions
@@ -270,6 +268,7 @@ export class AutomationService {
       store: this.store,
       runs: this.runs,
       wakeGateDelayMs,
+      deferForQuota: this.opts.deferForQuota,
       inLane: (automationId, operation) => this.runInAutomationLane(automationId, operation),
       describeRefusal: (target) => {
         const canDispatch = canDispatchTo(

@@ -6,6 +6,8 @@ import type { AutomationRunTerminalObserver } from './observation/run-completion
 import type { RunTerminalRetention } from './terminal-retention/run-terminal-retention'
 import type { AutomationService } from './automation-service'
 
+export const DEFAULT_TICK_MS = 60 * 1000
+
 export type AutomationServiceOptions = {
   tickMs?: number
   claudeUsage?: AutomationUsageClient
@@ -13,6 +15,7 @@ export type AutomationServiceOptions = {
   allowRemoteHostScheduling?: boolean
   terminalLauncher?: Launch.AutomationTerminalLauncher
   botDispatcher?: Launch.AutomationBotLauncher
+  deferForQuota?: (automation: Automation) => boolean
   onRunRefused?: (automation: Automation, error: string) => void
   /** A run that never started its agent: a launch step timed out or a restart stranded it. One
    *  notice per automation, so repeated failures update it instead of stacking. */
