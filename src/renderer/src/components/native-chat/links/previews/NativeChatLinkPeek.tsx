@@ -3,9 +3,12 @@ import { cn } from '@/lib/class-names'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { useTranslate } from '@/i18n/use-translate'
 import { PreviewLink, PreviewLinkBinding, type PreviewAnchor } from './PreviewLink'
+import { NativeChatShortcutPeekBody } from './NativeChatShortcutLinkPeek'
 import { useUrlPeekBody } from './use-url-peek-body'
 import { CARD_OFFSET, sideWithRoom, WINDOW_MARGIN, type PeekSide } from './link-peek-side'
 import { LinkPeekRetryContext, type LinkPeekRetryState } from './link-peek-retry-context'
+import { isWebClientLocation } from '@/app-shell/platform/web-client-location'
+import { parseShortcutStoryUrl } from '../../../../../../shared/shortcut/shortcut-story-reference'
 import {
   NativeChatImagePeekFigure,
   NativeChatImagePeekLoader,
@@ -43,7 +46,17 @@ export function NativeChatLinkPeek({
   children: ReactNode
 }): ReactNode {
   const imageFile = useNativeChatImageLinkFile(imageShown ? undefined : href)
-  const body = useUrlPeekBody(href, { githubFallback, githubFailedFallback })
+  // A story link is previewed with the Shortcut token, never fetched as a web page; the web client has no Shortcut bridge.
+  const shortcut = isWebClientLocation() ? null : parseShortcutStoryUrl(href)
+  const urlBody = useUrlPeekBody(shortcut ? undefined : href, {
+    githubFallback,
+    githubFailedFallback
+  })
+  const body = shortcut ? (
+    <NativeChatShortcutPeekBody key={`shortcut:${href}`} reference={shortcut} />
+  ) : (
+    urlBody
+  )
   if (!body && !imageFile) {
     return children
   }
