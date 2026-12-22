@@ -12,7 +12,11 @@ export type WindowsSecurityAddon = typeof WindowsSecurityModule
 /** Raw staged `.node` binaries omit `index.js`'s `hasNativeExport` wrapper, and stale builds may lack newer exports. */
 export type RawWindowsSecurityBinding = Omit<
   WindowsSecurityAddon,
-  'hasNativeExport' | 'compareAndWriteGenericCredential' | 'dpapiUnprotectData' | 'dpapiProtectData'
+  | 'hasNativeExport'
+  | 'compareAndWriteGenericCredential'
+  | 'dpapiUnprotectData'
+  | 'dpapiProtectData'
+  | 'withDetachedStdHandles'
 > &
   Partial<
     Pick<
@@ -21,6 +25,7 @@ export type RawWindowsSecurityBinding = Omit<
       | 'compareAndWriteGenericCredential'
       | 'dpapiUnprotectData'
       | 'dpapiProtectData'
+      | 'withDetachedStdHandles'
     >
   >
 
@@ -58,6 +63,11 @@ let loaded: WindowsSecurity | { error: string } | null = null
  * Bare package lookup could escape to C:\node_modules, which another local user can create. */
 export function loadWindowsSecurity(): WindowsSecurity | { error: string } {
   loaded ??= loadOnce()
+  return loaded
+}
+
+/** Already-loaded addon result, or null before `loadWindowsSecurity()` / `loadWindowsSecurityAsync()` runs. */
+export function getLoadedWindowsSecurity(): WindowsSecurity | { error: string } | null {
   return loaded
 }
 
@@ -208,6 +218,17 @@ function prepare(raw: RawWindowsSecurityBinding): WindowsSecurity {
       grantAccessAsync: (path, sid, mask, options) =>
         inPathOrder(path, (namespaced) => raw.grantAccessAsync(namespaced, sid, mask, options)),
       clearStdHandleInheritance: () => raw.clearStdHandleInheritance(),
+      withDetachedStdHandles: (fn) => {
+        if (
+          typeof raw.withDetachedStdHandles !== 'function' ||
+          raw.hasNativeExport?.('withDetachedStdHandles') === false
+        ) {
+          throw new Error(
+            'withDetachedStdHandles is unavailable in windows-security; rebuild the addon'
+          )
+        }
+        return raw.withDetachedStdHandles(fn)
+      },
       spawnDetachedIsolated: (file, commandLine, cwd, environmentBlock, onExit) =>
         raw.spawnDetachedIsolated(file, commandLine, cwd, environmentBlock, onExit),
       isolatedSpawnBreaksAwayFromJob: () => raw.isolatedSpawnBreaksAwayFromJob(),
