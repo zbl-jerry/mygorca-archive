@@ -32,6 +32,7 @@ import { readJournalDomainTurnScope } from './journal-domain-turn-scope'
 import * as pauses from './journal-domain-queue-pauses'
 import { appendJournalSqlEvent } from './journal-sql-event-tail'
 import { advanceJournalDomainSubmissionRevision } from './journal-domain-submission-revision'
+import { submissionPickFields } from './journal-sql-turn-pick'
 import {
   JOURNAL_DOMAIN_SUBMISSION_COLUMNS,
   journalDomainSubmissionColumns
@@ -151,8 +152,7 @@ export function applyJournalDomainSubmission(
       : {}),
     ...(input.source !== undefined ? { source: { kind: input.source.kind } } : {}),
     ...(options ? { options } : {}),
-    ...(input.targetSelection ? { targetSelection: input.targetSelection } : {}),
-    ...(input.defaultTarget ? { defaultTarget: true } : {})
+    ...submissionPickFields(input)
   }
   const itemId = agentJournalSubmissionKey(input.clientMessageId)
   const scope = input.handoverRecorded
