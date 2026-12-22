@@ -2,8 +2,11 @@
 // account is another than the one its cut hit. Each account's (and group's) last known reset is
 // kept, so moving to an account still out of quota on the same group waits instead of releasing.
 
+import { isUnnamedAgyLogin } from '../../../antigravity/agy-login-key'
 import { agyRecordQuotaGroup } from '../../../antigravity/agy-quota-group'
 import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
+import type { AgentSessionLaunchedAccountRoute } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+import type { HostUsageLimitCut } from './structured-agent-session-usage-limit-chain'
 
 /** A move to another saved account in the same home; `limitedUntil` when that account is still out. */
 export type UsageLimitSavedAccountMove = { account: string; limitedUntil?: number }
@@ -24,6 +27,24 @@ export class UsageLimitSavedAccountResets {
       if (!shown.has(id)) {
         this.agyGroups.delete(id)
       }
+    }
+  }
+
+  /** Notes a quota cut's reset on the account it hit, when the launch's route names that account. */
+  noteCut(
+    provider: string | undefined,
+    hit: string | undefined,
+    route: AgentSessionLaunchedAccountRoute | undefined,
+    limited: Pick<HostUsageLimitCut, 'resetsAt' | 'switchOnly' | 'signedOut'>,
+    group: string,
+    now: number
+  ): void {
+    const quota = limited.signedOut ? limited.signedOut.cause === 'quota' : !limited.switchOnly
+    const attributable = limited.signedOut || route === 'managed' || route === 'system'
+    const named = !isUnnamedAgyLogin(provider, hit)
+    if (provider !== undefined && quota && attributable && named) {
+      const resetsAt = limited.signedOut ? limited.signedOut.resetsAt : limited.resetsAt
+      this.note(provider, hit, resetsAt, group, now)
     }
   }
 

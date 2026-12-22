@@ -129,7 +129,8 @@ it('joins cold reads and never restores evicted or superseded descriptions', asy
     statFile: async () => ({ size: 7, mtimeMs: 1, ino }),
     readText
   }
-  const roster = (bots = [bot]) => readBotRoster(bots, filesystem, 'bots', cache)
+  const host = { filesystem, botsRoot: () => 'bots', getStore: () => null }
+  const roster = (bots = [bot]) => readBotRoster(bots, host, cache)
   const joined = Promise.all([roster(), roster()])
   await roster([])
   expect(readText).toHaveBeenCalledTimes(1)

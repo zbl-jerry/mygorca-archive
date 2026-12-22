@@ -15,6 +15,7 @@ import type {
   AutomaticAccountSwitchResult,
   AutomaticSwitchProvider
 } from '../../../providers/accounts/automatic-switch-adapter'
+import { isPinnedClaudeChat } from '../../../claude-accounts/profiles/routing/claude-account-pins'
 
 export function eligibleAccountSwitchCut(
   deps: StructuredAgentSessionMutationContext['deps'],
@@ -37,7 +38,9 @@ export function eligibleAccountSwitchCut(
     !record ||
     (record.provider === 'antigravity' && cut.chain !== 0) ||
     record.location.executionHostId !== store.hostId ||
-    record.location.wslDistro !== null
+    record.location.wslDistro !== null ||
+    // A chat pinned to a bot's own account never moves the host's selection: it stays on its pin.
+    isPinnedClaudeChat(record)
   ) {
     return null
   }
