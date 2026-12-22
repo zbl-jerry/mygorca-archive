@@ -35,6 +35,12 @@ const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u
 const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u
 const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu
+export function pullRequestCreateProviders(code: string) {
+  return new Set(
+    CREATE_RUNS.filter(({ run }) => code.match(run) !== null).map(({ provider }) => provider)
+  )
+}
+
 function createCount(code: string): number {
   return CREATE_RUNS.reduce((count, { run }) => count + [...code.matchAll(run)].length, 0)
 }
@@ -144,6 +150,15 @@ function parseChangeRequestUrl(url: string): NativeChatOpenedPullRequest | null 
     : null
 }
 
+export function* changeRequestsInOutput(text: string): Generator<NativeChatOpenedPullRequest> {
+  for (const [, url = ''] of text.matchAll(URL_LINE)) {
+    const parsed = parseChangeRequestUrl(url)
+    if (parsed) {
+      yield parsed
+    }
+  }
+}
+
 /**
  * The pull requests a shell command opened: URLs on lines of their own in the output of a command
  * that runs a host's create command. One the command also names, as `gh pr view 12` does, existed
@@ -181,9 +196,7 @@ export function pullRequestsOpenedBy(
       return [segment, ...ownBodies.map(({ text }) => text)]
     })
     .join('\n')
-  const creators = new Set(
-    CREATE_RUNS.filter(({ run }) => code.match(run) !== null).map(({ provider }) => provider)
-  )
+  const creators = pullRequestCreateProviders(code)
   const opened = new Map<string, NativeChatOpenedPullRequest>()
   for (const [, url = ''] of output.matchAll(URL_LINE)) {
     const parsed = parseChangeRequestUrl(url)
@@ -254,7 +267,7 @@ function messageEvidence(
     if (creates || changesPullRequest(shellCode(script))) {
       changeKey = `${message.id}:${pairIndex}`
     }
-    if (!creates) {
+    if (!creates || result.incompletePrEvidence) {
       continue
     }
     let output = result.output
@@ -342,6 +355,6 @@ export function nativeChatRowRunsPullRequestCreate(message: NativeChatMessage): 
   })
 }
 
-function isPullRequestCreateScript(script: string): boolean {
+export function isPullRequestCreateScript(script: string): boolean {
   return CREATE_COMMANDS.some(({ command }) => command.test(script))
 }

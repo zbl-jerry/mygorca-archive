@@ -7,19 +7,19 @@ import {
   codexItemBody,
   codexMessageBlocks
 } from '../../structured/items/codex-structured-item-translation'
+import { readCodexCappedOutputMeta } from '../../structured/items/codex-item-result-readers'
 import {
-  codexCommandOutput,
-  codexDynamicToolOutput,
-  mcpToolOutput
-} from '../../structured/items/codex-item-result-readers'
-import { isWholeOfCutOutput } from '../../../native-chat/agent-session-journal/journal-tool-output-cap'
+  isCapCut,
+  isWholeOfCutOutput
+} from '../../../native-chat/agent-session-journal/journal-tool-output-cap'
 import type { CodexThreadItem } from '../../structured/items/codex-thread-item-identity'
 import { readRecord } from '../../app-server/codex-item-field-readers'
 import { readCodexCollabStates } from '../../structured/items/codex-collab-agent-tool-call'
 import {
   HISTORY_TOOL_CALL_TYPES,
   historyInvocationFields,
-  STATUS_TRACKED_TOOL_TYPES
+  STATUS_TRACKED_TOOL_TYPES,
+  historyToolOutputText
 } from './codex-history-source-facts'
 
 /** Saved presentation supplies only the constraints and sparse payload it actually retains. */
@@ -179,28 +179,11 @@ export function constrainSavedHistoryItem(
       ) {
         item.durationMs = body.durationMs
       }
-      const output =
-        item.type === 'commandExecution'
-          ? codexCommandOutput(item)
-          : item.type === 'mcpToolCall'
-            ? mcpToolOutput(item)
-            : item.type === 'dynamicToolCall'
-              ? codexDynamicToolOutput(item)
-              : null
-      if (body.output?.truncated && output !== null && isWholeOfCutOutput(output, body.output)) {
-        // Hold the saved cut copy, not the whole provider output, so catch-up memory stays bounded.
-        if (item.type === 'commandExecution') {
-          item.aggregatedOutput = body.output.head
-        }
-        if (item.type === 'mcpToolCall') {
-          if (item.error == null) {
-            item.result = { content: [{ type: 'text', text: body.output.head }] }
-          } else {
-            item.error = { ...readRecord(item.error), message: body.output.head }
-          }
-        }
-        if (item.type === 'dynamicToolCall') {
-          item.contentItems = [{ type: 'inputText', text: body.output.head }]
+      const output = historyToolOutputText(item)
+      if (body.output && isCapCut(body.output) && body.state !== 'running' && output !== null) {
+        const capped = readCodexCappedOutputMeta(item, output)
+        if (capped?.digest !== body.output.digest || capped.byteLength !== body.output.byteLength) {
+          return null
         }
       }
       if (item.type === 'collabAgentToolCall' && body.output?.truncated) {

@@ -1,3 +1,7 @@
+import { historyActionScript } from './codex-history-item-values'
+import { incompletePrEvidence } from '../../../github/pr-watch/pr-action-output'
+import { journalLifecycleItemMutation } from '../../../native-chat/agent-session-journal/writing/journal-lifecycle-mutation'
+import type { AgentJournalItemIdentity } from '../../../../shared/agent-session/journal/agent-session-journal-identity'
 import { historicalTurnLifecycle } from '../../structured/journal/codex-structured-journal-translation-restore'
 import { agentJournalTurnBody } from '../../../../shared/agent-session/lifecycle/records/agent-session-turn-record'
 import { interruptedAgentJournalToolCall } from '../../../../shared/agent-session/journal/agent-journal-tool-call-lifecycle'
@@ -5,6 +9,7 @@ import { codexJournalItem } from '../../structured/items/codex-structured-item-t
 import type { CodexHelperName } from '../../structured/items/codex-collab-agent-item-translation'
 import type {
   AgentJournalItemBody,
+  AgentJournalRowAttribution,
   AgentJournalRenderItem
 } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import { readRecord } from '../../app-server/codex-item-field-readers'
@@ -108,6 +113,16 @@ export function projectCodexHistoryItem(
       delete body.durationMs
     }
   }
+  if (body.kind === 'tool-call' && body.output && body.output.truncated) {
+    const old = saved?.body?.kind === 'tool-call' ? saved.body : null
+    if (
+      typeof item.prActionOutput === 'string'
+        ? incompletePrEvidence(body.output.head, item.prActionOutput, historyActionScript(item))
+        : old?.output?.digest === body.output.digest && old.incompletePrEvidence
+    ) {
+      body.incompletePrEvidence = true
+    }
+  }
   return body
 }
 
@@ -122,4 +137,25 @@ export function projectCodexHistoryTurn(
     lifecycle.userItemId = userItemId
   }
   return agentJournalTurnBody(lifecycle)
+}
+
+export function codexHistoryMutation(
+  attribution: AgentJournalRowAttribution,
+  identity: AgentJournalItemIdentity,
+  body: AgentJournalItemBody,
+  source?: CodexThreadItem
+) {
+  const mutation = journalLifecycleItemMutation(attribution, identity, body)
+  if (body.kind === 'message' && body.role === 'user') {
+    mutation.echoOf = null
+  }
+  if (
+    body.kind === 'tool-call' &&
+    body.output?.truncated &&
+    typeof source?.prActionOutput === 'string' &&
+    typeof source.prPushOutput === 'string'
+  ) {
+    mutation.prActionOutput = { urls: source.prActionOutput, updates: source.prPushOutput }
+  }
+  return mutation
 }
