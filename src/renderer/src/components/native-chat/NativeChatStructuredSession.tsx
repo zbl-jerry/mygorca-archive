@@ -48,6 +48,8 @@ import { useNativeChatBotHome } from './NativeChatBotHomeScope'
 import { useNativeChatPaneFork } from '@/components/native-chat/messages/actions/use-native-chat-fork'
 import { NativeChatRewindDialogHost } from '@/components/native-chat/messages/actions/NativeChatRewindDialog'
 import { NativeChatDockTranscript } from './pane/dock/NativeChatDock'
+import { NativeChatModDock } from './mod-panes/NativeChatModDock'
+import { useNativeChatModPlacedRows } from './mod-panes/use-native-chat-mod-placed-rows'
 import { structuredAgentLabel } from '@/lib/agent-session/launch/structured-agent-session-launch-label'
 import { useNativeChatStructuredComposerTransport } from '@/components/native-chat/composer/submit/use-native-chat-structured-composer-transport'
 import { BotChatSwitchScopeContext, useBotChatHarnessSwitch } from '../bots/bot-chat-switch'
@@ -176,8 +178,14 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
     composerReady: composerShown && install.unavailableHint === undefined,
     surfaceReady: !composerShown || install.unavailableHint !== undefined,
     conversationShown: viewState.kind === 'ready',
+    modPaneTarget: activeAgent === 'claude' ? props.target : null,
     ...paneCommands
   })
+  const withPlacedRows = useNativeChatModPlacedRows(
+    surface.modPanes?.placed,
+    session.messages,
+    controller
+  )
   const hostFind = useStructuredNativeChatHostFind(
     props.target,
     props.sessionId,
@@ -314,7 +322,8 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
                                   structuredAttachments
                                   runtimeContext={imageRuntimeContext}
                                   deliveryNotices={deliveryNotices}
-                                  {...{ turnBot, botHome: bot.kickoff, timedRows, transport }}
+                                  {...{ turnBot, botHome: bot.kickoff, transport }}
+                                  timedRows={withPlacedRows(timedRows)}
                                   workerChip={<NativeChatWorkerChipSlot />}
                                 />
                               )}
@@ -357,6 +366,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
                 transport,
                 submits
               )}
+              <NativeChatModDock {...{ session, controller, prompt, surface }} />
               <NativeChatStructuredComposerTrayStack
                 hideTabStrips={prompt !== null}
                 runtimeContext={imageRuntimeContext}
