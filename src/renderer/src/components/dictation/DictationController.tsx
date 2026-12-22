@@ -2,6 +2,7 @@ import { useRef, useCallback, useState } from 'react'
 import { useAppStore } from '@/store'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { useAudioCapture } from '@/components/dictation/use-audio-capture'
+import { createMicrophoneFallbackNotice } from './microphone-recovery'
 import { DictationIndicator } from './DictationIndicator'
 import { captureInsertionTarget } from './dictation-insertion-target'
 import { captureDictationContext } from './dictation-context'
@@ -70,8 +71,10 @@ export function DictationController() {
   // Inserts the current session's finals where dictation started.
   const deliverRef = useRef<((text: string) => void) | null>(null)
   const [stoppedSessions] = useState(createDictationStoppedSessions)
-  // Push-to-talk restarts per utterance; report a missing preferred microphone once per preference.
-  const micFallbackNotifiedForRef = useRef<string | null>(null)
+  // Push-to-talk restarts per utterance, so keep the notice state across captures.
+  const [reportMicrophoneFallback] = useState(() =>
+    createMicrophoneFallbackNotice(showMicrophoneFallbackToast)
+  )
   // Reopening a device can leave a gap even when the engine returns a final transcript.
   const captureInterrupted = useRef(false)
   const [captureLive, setCaptureLive] = useState(false)
@@ -260,14 +263,8 @@ export function DictationController() {
         microphoneDeviceLabel: voice?.microphoneDeviceLabel ?? null,
         onFrame: kept.keep,
         onMicrophoneSelected: (fellBack) => {
-          if (!fellBack) {
-            micFallbackNotifiedForRef.current = null
-          } else if (
-            !stopQueued() &&
-            micFallbackNotifiedForRef.current !== preferredMicrophoneDeviceId
-          ) {
-            micFallbackNotifiedForRef.current = preferredMicrophoneDeviceId
-            showMicrophoneFallbackToast()
+          if (!fellBack || !stopQueued()) {
+            reportMicrophoneFallback(preferredMicrophoneDeviceId, fellBack)
           }
         },
         onInterrupted: () => {
@@ -327,6 +324,7 @@ export function DictationController() {
   }, [
     voice,
     dispatch,
+    reportMicrophoneFallback,
     startCapture,
     flushBufferedAudio,
     stopCapture,

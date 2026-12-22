@@ -310,15 +310,7 @@ export function useAudioCapture(publishMeter?: DictationMeterPublisher) {
     [cleanupCaptureResources, resetBufferedAudio, resetMeter]
   )
 
-  const stopAfterTail = useAudioCaptureStopTail(isCapturingRef, startRequestRef, stop)
-  const finish = useCallback(
-    (options?: StopCaptureOptions) => {
-      trackLostCleanupRef.current?.()
-      trackLostCleanupRef.current = null
-      return stopAfterTail(options)
-    },
-    [stopAfterTail]
-  )
+  const finish = useAudioCaptureStopTail(isCapturingRef, startRequestRef, trackLostCleanupRef, stop)
 
   return {
     start,

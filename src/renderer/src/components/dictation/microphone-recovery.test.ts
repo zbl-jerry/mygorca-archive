@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { watchMicrophoneTrack } from './microphone-recovery'
+import { createMicrophoneFallbackNotice, watchMicrophoneTrack } from './microphone-recovery'
 
 function microphone() {
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: Recovery only observes events, readyState and stop.
@@ -25,14 +25,21 @@ function capture(preferred: string | null = null) {
   vi.stubGlobal('navigator', { mediaDevices: devices })
   const { track } = microphone()
   const replacements: MediaStream[] = []
+  const fallbacks: boolean[] = []
+  const notices: number[] = []
+  const report = createMicrophoneFallbackNotice(() => notices.push(replacements.length))
   let losses = 0
   const stop = watchMicrophoneTrack(
     track,
     preferred,
-    (stream) => replacements.push(stream),
+    (stream, fellBackToDefault) => {
+      replacements.push(stream)
+      fallbacks.push(fellBackToDefault)
+      report(preferred, fellBackToDefault)
+    },
     () => losses++
   )
-  return { devices, track, replacements, stop, losses: () => losses }
+  return { devices, track, replacements, fallbacks, notices, stop, losses: () => losses }
 }
 
 afterEach(() => {
@@ -41,7 +48,7 @@ afterEach(() => {
 })
 
 it('recovers once per lost track and watches the replacement', async () => {
-  const { devices, track, replacements, losses } = capture('headset')
+  const { devices, track, replacements, fallbacks, losses } = capture('headset')
   const first = microphone()
   const second = microphone()
   devices.getUserMedia.mockImplementation(async (constraints) => {
@@ -63,11 +70,12 @@ it('recovers once per lost track and watches the replacement', async () => {
   devices.dispatchEvent(new Event('devicechange'))
   await vi.runAllTimersAsync()
   expect(replacements).toEqual([first.stream, second.stream])
+  expect(fallbacks).toEqual([false, false])
   expect(losses()).toBe(0)
 })
 
-it('falls back to the default input and releases a late preferred stream', async () => {
-  const { devices, track, replacements } = capture('headset')
+it('reports a default-input fallback and releases a late preferred stream', async () => {
+  const { devices, track, replacements, fallbacks } = capture('headset')
   const preferred = Promise.withResolvers<MediaStream>()
   const late = microphone()
   const fallback = microphone()
@@ -81,7 +89,39 @@ it('falls back to the default input and releases a late preferred stream', async
   preferred.resolve(late.stream)
   await vi.advanceTimersByTimeAsync(0)
   expect(replacements).toEqual([fallback.stream])
+  expect(fallbacks).toEqual([true])
   expect(late.track.readyState).toBe('ended')
+})
+
+it('warns again only after the preferred microphone has recovered', async () => {
+  const { devices, track, notices } = capture('headset')
+  const first = microphone()
+  const continued = microphone()
+  const recovered = microphone()
+  const next = microphone()
+  devices.getUserMedia
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValueOnce(first.stream)
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValueOnce(continued.stream)
+    .mockResolvedValueOnce(recovered.stream)
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValueOnce(next.stream)
+
+  for (const lost of [track, first.track, continued.track, recovered.track]) {
+    lost.stop()
+    lost.dispatchEvent(new Event('ended'))
+    await vi.runAllTimersAsync()
+  }
+  expect(notices).toEqual([1, 4])
+})
+
+it('does not report a fallback when no microphone was chosen', async () => {
+  const { devices, track, fallbacks } = capture()
+  devices.getUserMedia.mockResolvedValue(microphone().stream)
+  track.dispatchEvent(new Event('ended'))
+  await vi.runAllTimersAsync()
+  expect(fallbacks).toEqual([false])
 })
 
 it('reports loss once even when a retry stalls and later succeeds', async () => {
