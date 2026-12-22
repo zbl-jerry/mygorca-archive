@@ -2,6 +2,7 @@ import type { StructuredAgentSessionMutationContext } from '../operations/struct
 import type { StructuredAgentSessionClientDelivery } from '../publication/subscribers/structured-agent-session-client-delivery'
 import type { StructuredAgentSessionHost } from '../host/structured-agent-session-host'
 import { StructuredAgentSessionUsageLimitContinue } from './structured-agent-session-usage-limit-continue'
+import { refuseUnsupportedTargetPick } from '../operations/structured-agent-session-target-selection'
 export { startStructuredAgentSessionIdleCompaction as startIdleCompaction } from './structured-agent-session-idle-compaction'
 import {
   attemptIdentity,
@@ -109,6 +110,8 @@ export function start(
     sessions: context.sessions,
     readLoadedCut: readLoaded,
     readSavedCut: (id) => readSavedUsageLimitSweepCut(db, id),
+    readUnresponsiveCut: async (id, target) =>
+      (await context.sessions.get(id)?.journal.reads.unresponsiveCut(target)) ?? null,
     readUsageLimitCandidates: (ids) => readUsageLimitCandidateSessions(db, ids),
     readMigratedSavedCut: (id, options) => readMigratedSavedUsageLimitCut(db, id, options),
     onReadSuccess: () => conversationDelivery.pendingGoneRunRepairs?.promoteOnReaderSuccess(),
@@ -132,6 +135,8 @@ export function start(
     },
     ...usageLimitContinueHostCalls(host, context.now),
     publish: delivery.publishStatus,
+    canSwitchTo: (record, agent) =>
+      refuseUnsupportedTargetPick(context.deps, record, agent) === null,
     accountSwitch: createAccountSwitchController(
       context,
       host,

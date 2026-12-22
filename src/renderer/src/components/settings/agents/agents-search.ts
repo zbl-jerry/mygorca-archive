@@ -49,6 +49,7 @@ import {
   getDeleteOrcaChatsSearchEntry
 } from './behavior/delete-agent-history-search'
 import { getDefaultAgentSearchEntry } from './launch/default-agent-search'
+import { getFallbackAgentsSearchEntry } from './behavior/fallback-agents-copy'
 import { translate } from '@/i18n/i18n'
 import {
   searchKeywords,
@@ -241,6 +242,7 @@ const getAllAgentsPaneSearchEntries = createLocalizedCatalog(() => [
   getAgentAwakeSearchEntry(),
   getKeepScreenOnSearchEntry(),
   getDefaultAgentSearchEntry(),
+  getFallbackAgentsSearchEntry(),
   {
     targetSectionId: AGENT_PERMISSIONS_SECTION_ID,
     title: translate('auto.components.settings.agents.search.788559d398', 'Agent permissions'),

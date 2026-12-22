@@ -29,6 +29,7 @@ import {
 } from './queued-messages/queued-message-published-bytes'
 import type { JournalWriterCommand } from './journal-writer-command'
 import type { JournalSendAdmissionResult } from './journal-send-admission'
+import { targetSubmissionInput } from './journal-sql-turn-pick'
 
 /** Replay, queue eligibility, byte budget and acceptance share this writer position. */
 export function applyJournalSqlSendAdmission(
@@ -156,11 +157,17 @@ export function applyJournalSqlSendAdmission(
   const settleCarried = () =>
     settleJournalDomainCarriedCards(db, scope, id, carried, { fence: input.fence, savedAt })
   const failedTurn =
-    operation.continuationOfTurnItemId !== undefined && operation.continuationMode === 'failed-turn'
+    operation.continuationOfTurnItemId !== undefined &&
+    (operation.continuationMode === 'failed-turn' || operation.continuationMode === 'stopped-turn')
   if (failedTurn) {
     const stop = readJournalDomainQueueStopState(db, scope)
     if (
-      !isJournalSqlLatestFailedTurn(eligibility.context, operation.continuationOfTurnItemId!) ||
+      !isJournalSqlLatestFailedTurn(
+        eligibility.context,
+        operation.continuationOfTurnItemId!,
+        0,
+        operation.continuationMode === 'stopped-turn'
+      ) ||
       journalQueueStopHolds(stop.marks, stop.latestAcceptedTurnSequence)
     ) {
       return superseded()
@@ -272,17 +279,7 @@ export function applyJournalSqlSendAdmission(
     return empty({ kind: 'immediate' })
   }
   const settled = settleCarried()
-  const targetSel = input.targetSelection
-  const switches =
-    targetSel !== undefined &&
-    eligibility.record !== null &&
-    targetSel.agent !== eligibility.record.provider
-  const targetOpts = Object.keys(targetSel?.options ?? {}).length ? targetSel?.options : undefined
-  const submissionInput = targetOpts
-    ? { ...input, options: targetOpts }
-    : switches
-      ? { ...input, options: undefined }
-      : input
+  const submissionInput = targetSubmissionInput(input, eligibility.record?.provider)
   const subOp = { kind: 'submission' as const, input: submissionInput }
   const result = applyJournalDomainSubmission(db, stateDirectory, target, subOp, facts, savedAt)
   const submission = journalDomainSubmission(scope, id)

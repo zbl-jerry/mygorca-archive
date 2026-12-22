@@ -22,6 +22,8 @@ import { botOfSession } from './bot-session-tabs'
 import { createBotIdleItemChatRouter } from './bot-idle-item-chat'
 import { botSessionAgent } from './bot-preamble'
 import { noteBotGroupMemberReply } from './bot-group-latest'
+import { moveBotChatOffUnresponsiveAgent } from './bot-agent-fallback'
+import { createBotHungTurns } from './bot-hung-turns'
 
 /** A bot session's turn ended, its work too: settle the request it answered. */
 export function botTurnEnded(
@@ -111,6 +113,8 @@ function botTurnReplied(runtime: OrcaRuntimeService, sessionId: string, turnId: 
 /** Bot session work the runtime base needs but only the whole runtime can do. */
 export type BotSessionHooks = {
   turnEnded: (sessionId: string, turnId: string, ended?: TurnEndedVerdict) => void
+  /** A chat's status edge: a bot chat's turn silent past the limit is stopped and moved on. */
+  statusChanged: (sessionId: string, status: 'working' | 'attention' | 'idle' | null) => void
   turnReplied: (sessionId: string, turnId: string) => void
   /** A chat's request failed; only a bot's tells its senders why. */
   requestFailed: (failure: StructuredAgentSessionRequestFailure) => void
@@ -164,15 +168,28 @@ export function botSessionHooks(runtime: OrcaRuntimeService): BotSessionHooks {
     isLookOpening: (botId, sessionId, clientMessageId) =>
       isRegisteredLookOpening(runtime, botId, sessionId, clientMessageId)
   })
+  const hung = createBotHungTurns({
+    host: getStructuredAgentSessionHost,
+    isBotChat: (sessionId) =>
+      botOfSession(runtime.bots, sessionId, getStructuredAgentSessionHost()) !== null
+  })
   return {
-    turnEnded: (sessionId, turnId, ended) => botTurnEnded(runtime, sessionId, turnId, ended),
+    turnEnded: (sessionId, turnId, ended) => {
+      hung.turnEnded(sessionId, turnId)
+      botTurnEnded(runtime, sessionId, turnId, ended)
+    },
+    statusChanged: hung.statusChanged,
     turnReplied: (sessionId, turnId) => botTurnReplied(runtime, sessionId, turnId),
-    requestFailed: (failure) =>
+    requestFailed: (failure) => {
+      if (botOfSession(runtime.bots, failure.sessionId, getStructuredAgentSessionHost())) {
+        moveBotChatOffUnresponsiveAgent(failure, getStructuredAgentSessionHost())
+      }
       void import('../runtime/rpc/methods/orchestration/messaging/bot-request-outcome')
         .then(({ settleBotRequestFailure }) => settleBotRequestFailure(runtime, failure))
         .catch((error: unknown) =>
           console.warn('[bots] could not settle a failed bot request', error)
-        ),
+        )
+    },
     groupRoomOf: (sessionId) => botGroupRoomOfSession(runtime, sessionId),
     recentChats: notes.recentChats,
     unansweredQuestionNote: notes.turnNote,

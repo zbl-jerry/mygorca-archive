@@ -1,3 +1,7 @@
+import {
+  readSharedFallbackEntries,
+  type FallbackAgentEntry
+} from '../../../../shared/settings/fallback-agent-entries'
 import { OrcaRuntimeWithResolveBrowserNetworkExecutionHostForWorktree } from '../../terminal/launch/terminal-workspace-scope'
 import { getRepoExecutionHostId } from '../../../../shared/execution-host/execution-host'
 import type {
@@ -34,6 +38,11 @@ export abstract class RuntimeWorktreeLineageOperations extends OrcaRuntimeWithRe
     return resolveNestedWorkerMaxDepth({
       nestedWorkerMaxDepth: this.store?.getSettings?.()?.nestedWorkerMaxDepth
     })
+  }
+
+  /** The host's shared fallback list, which workers started without `--fallback-agent` use. */
+  getSharedFallbackAgents(): FallbackAgentEntry[] {
+    return readSharedFallbackEntries(this.store?.getSettings?.())
   }
 
   listWorktreeLineage(): Promise<Record<string, WorktreeLineage>> {

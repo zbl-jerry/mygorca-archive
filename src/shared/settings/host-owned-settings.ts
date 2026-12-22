@@ -13,6 +13,7 @@ import {
   ProviderAccountOrderUpdateSchema
 } from './provider-account-order-schema'
 import { PausedAccountsSchema } from './paused-accounts'
+import { SHARED_FALLBACK_SETTINGS } from './shared-fallback-agents'
 import { DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES } from '../native-chat/settings/native-chat-idle-stop'
 import { NESTED_WORKER_MAX_DEPTH_DEFAULT } from '../orchestration/workers/nested-worker-depth'
 import {
@@ -152,6 +153,7 @@ const HostOwnedSettingsSchema = z.object({
   nativeChatAutoName: z.boolean(),
   antigravityChatNaming: z.boolean(),
   nativeChatAutoContinueAfterUsageLimit: z.boolean(),
+  ...SHARED_FALLBACK_SETTINGS.shape(),
   nativeChatIdleStopMinutes: z.number().min(0),
   nativeChatIdleCompaction: z.boolean(),
   nativeChatBackgroundCompaction: z.boolean(),
@@ -200,6 +202,7 @@ const HOST_OWNED_SETTING_FALLBACKS: HostOwnedSettings = {
   nativeChatAutoName: true,
   antigravityChatNaming: false,
   nativeChatAutoContinueAfterUsageLimit: true,
+  ...SHARED_FALLBACK_SETTINGS.defaults(),
   nativeChatIdleStopMinutes: DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES,
   nativeChatIdleCompaction: true,
   nativeChatBackgroundCompaction: false,
@@ -237,17 +240,7 @@ export type ReportedHostOwnedSettings = Omit<HostOwnedSettings, WithholdableHost
     hostSettingWrites: HostWriteKey[]
   }
 
-/** These limit what agents and the CLI may do, so only a person at a paired Orca desktop app may change them. */
-export const PAIRED_DESKTOP_ONLY_HOST_SETTING_KEYS: readonly HostOwnedSettingKey[] = [
-  // Sharing shell history can expose commands from other workspaces.
-  'terminalScopeHistoryByWorktree',
-  'artifactSharingEnabled',
-  'agentSkillSharingEnabled',
-  'nestedWorkerMaxDepth',
-  'orchestrationWorkerAutoReleaseEnabled',
-  // Lets an agent allow a worker's permission prompt, so no agent, CLI, phone or browser may turn it on.
-  'orchestrationCoordinatorApprovalsEnabled'
-]
+export { PAIRED_DESKTOP_ONLY_HOST_SETTING_KEYS } from './paired-desktop-only-host-settings'
 
 // COMPAT(host-setting-writes): hosts older than `hostSettingWrites` accept exactly the keys they report from this set.
 const HOST_SETTINGS_WRITABLE_WHEN_REPORTED: ReadonlySet<string> = new Set<HostOwnedSettingKey>([

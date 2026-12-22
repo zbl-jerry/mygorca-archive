@@ -3,6 +3,7 @@ import type { BotSessionHooks } from './bot-turn-ended'
 
 export const UNSET_BOT_SESSION_HOOKS: BotSessionHooks = {
   turnEnded: () => {},
+  statusChanged: () => {},
   turnReplied: () => {},
   requestFailed: () => {},
   groupRoomOf: () => null,

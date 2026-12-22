@@ -21,6 +21,7 @@ import {
   AutomaticSwitchLimitReachedDeduper,
   noteChatUsageLimitReached
 } from '../../../telemetry/automatic-account-switch-limit-telemetry'
+import { UsageLimitProviderFallbackRunner as Fallback } from './structured-agent-session-usage-limit-fallback'
 import { UsageLimitProviderTracker } from './structured-agent-session-usage-limit-providers'
 import { followMove, timedQuota } from './structured-agent-session-usage-limit-account-cache'
 import { UsageLimitAccountHolds } from './structured-agent-session-usage-limit-account-hold'
@@ -61,6 +62,8 @@ export class StructuredAgentSessionUsageLimitContinue {
   private readonly schedule: UsageLimitSweepSchedule
   private shown = new Set<string>()
   private readonly limitedProviders: UsageLimitProviderTracker
+  /** Also moves a chat whose agent could not start, ended mid-turn or lost its provider. */
+  readonly fallback: Fallback
   private readonly limitReached = new AutomaticSwitchLimitReachedDeduper()
   private readonly startedAt: number
   private readonly told = new Set<(sessionId?: string) => void>()
@@ -84,6 +87,7 @@ export class StructuredAgentSessionUsageLimitContinue {
       switchReset,
       isOpen: (id) => !this.disposed && isUsageLimitChatOpen(deps.host.store, id)
     })
+    this.fallback = new Fallback(deps, this.cold, this.activeCut, this.restarts)
     this.limitedProviders = new UsageLimitProviderTracker(
       deps.host.usageLimitAutoContinue?.setUsageLimitedProviders
     )
@@ -103,24 +107,26 @@ export class StructuredAgentSessionUsageLimitContinue {
       warn: this.warn,
       retainShown: (visible) => this.retainShown(visible),
       isSessionCachedOrLoaded: this.isSessionCachedOrLoaded,
-      sweep: (candidates, scopedIds, onSwept) =>
-        runUsageLimitContinueSweep({
-          deps: this.deps,
-          holds: this.holds,
-          cold: this.cold,
-          attempts: this.attempts,
-          restarts: this.restarts,
-          selected: this.selected,
-          candidates,
-          scopedIds,
-          onSwept,
-          activeCut: this.activeCut,
-          noteLimitReached: this.noteLimitReached,
-          noteLimitedCut: this.noteLimitedCut,
-          continuable: this.continuable,
-          eligible: this.eligible,
-          publishScheduled: this.publishScheduled
-        })
+      sweep: async (candidates, scopedIds, onSwept) =>
+        runUsageLimitContinueSweep(
+          await this.fallback.pass({
+            deps: this.deps,
+            holds: this.holds,
+            cold: this.cold,
+            attempts: this.attempts,
+            restarts: this.restarts,
+            selected: this.selected,
+            candidates,
+            scopedIds,
+            onSwept,
+            activeCut: this.activeCut,
+            noteLimitReached: this.noteLimitReached,
+            noteLimitedCut: this.noteLimitedCut,
+            continuable: this.continuable,
+            eligible: this.eligible,
+            publishScheduled: this.publishScheduled
+          })
+        )
     })
     deps.accountSwitch?.bind({
       running: () => !this.disposed,
@@ -179,6 +185,7 @@ export class StructuredAgentSessionUsageLimitContinue {
     this.limitReached.clear()
     this.cold.clear()
     this.attempts.clear()
+    this.fallback.clear()
     this.restarts.clear()
     this.selected.retain(new Set())
     this.holds.clear()

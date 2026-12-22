@@ -6,6 +6,7 @@ import { QUEUED_MESSAGE_PAUSED_SEND_FAILED } from '../../../shared/agent-session
 import type { JournalAutomaticSubmissionResult } from './journal-automatic-submission'
 import { selectJournalAutomaticSubmission } from './journal-domain-automatic-selection'
 import { applyJournalDomainSubmission } from './journal-domain-submission-admission'
+import { queuedCardPickedByPerson } from './journal-sql-turn-pick'
 import { applyJournalDomainQueueCommand } from './journal-domain-queue-command'
 import { journalDomainEditLeaseDeadline } from './journal-domain-edit-leases'
 import { JournalSqlScope } from './journal-sql-scope'
@@ -129,7 +130,12 @@ export function applyJournalSqlAutomaticSubmissionCommand(
           payloadFingerprint: card.fingerprint,
           ...(effectiveCardOptions !== undefined ? { options: effectiveCardOptions } : {}),
           ...(selection.cardPicksApply && card.targetSelection
-            ? { targetSelection: card.targetSelection }
+            ? {
+                targetSelection: card.targetSelection,
+                ...(queuedCardPickedByPerson(card, selection.provider ?? selection.picks?.owner)
+                  ? { personPick: true as const }
+                  : {})
+              }
             : {})
         }
       },

@@ -197,6 +197,7 @@ export abstract class OrcaRuntimeWithGetPtyRecordForPaneKey extends RuntimeSlept
     }
     try {
       this.chatWorkerModelWait.observe(summary.sessionId, summary.status)
+      this.botSessions.statusChanged(summary.sessionId, summary.status)
     } catch (error) {
       console.warn('[orchestration] chat model-wait watch failed', summary.sessionId, error)
     }
