@@ -44,7 +44,8 @@ export function shouldSoftHideTaskPageGitHubWorkItem(args: {
     return true
   }
 
-  if (query.assignee) {
+  // Why: list rows omit assignees; unknown is not "unassigned", so an unrelated edit must not hide the row.
+  if (query.assignee && item.assignees !== undefined) {
     const assignee = query.assignee.trim()
     if (assignee.toLowerCase() === '@me') {
       if (!skipMeQualifiers && viewer && !includesLogin(item.assignees, viewer)) {
