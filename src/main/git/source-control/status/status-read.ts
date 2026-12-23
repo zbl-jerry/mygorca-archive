@@ -146,7 +146,12 @@ async function runGetStatus(
   }
 
   let entries: GitStatusEntry[] = []
-  const { head, branch, upstreamName, upstreamAheadBehind } = parser.branch
+  const { head, branch, upstreamName: trackedUpstreamName, upstreamAheadBehind } = parser.branch
+  // Git omits branch.ab when the tracked ref is gone (deleted on the remote and pruned).
+  const liveUpstream =
+    trackedUpstreamName && upstreamAheadBehind
+      ? { name: trackedUpstreamName, ...upstreamAheadBehind }
+      : undefined
   // Node filesystem probes need host paths even when Git reports guest spellings.
   const hostWorktreePath = resolveWorktreeHostPath(worktreePath, options) ?? worktreePath
 
@@ -180,6 +185,7 @@ async function runGetStatus(
     entries = await markRecursiveSubmoduleRestores(worktreePath, entries, options)
   }
 
+  const goneUpstreamName = liveUpstream ? undefined : trackedUpstreamName
   let isOwnedPushTarget = false
   let isTargetedPushTarget = false
   if (
@@ -188,13 +194,13 @@ async function runGetStatus(
     options.pushTarget &&
     doesBranchOwnPushTargetSync({
       currentBranch: branch,
-      upstreamName,
+      upstreamName: trackedUpstreamName,
       pushTarget: options.pushTarget
     })
   ) {
     isOwnedPushTarget = true
     const expectedUpstreamName = getPublishTargetDisplayName(options.pushTarget)
-    if (upstreamName !== expectedUpstreamName || upstreamAheadBehind === undefined) {
+    if (trackedUpstreamName !== expectedUpstreamName || upstreamAheadBehind === undefined) {
       isTargetedPushTarget = true
       upstreamProbe = readPushTargetStatusForGitStatus(worktreePath, head, options.pushTarget, {
         wslDistro: options.wslDistro,
@@ -205,16 +211,18 @@ async function runGetStatus(
     }
   } else if (
     statusSucceeded &&
-    !didHitLimit &&
+    // A gone upstream's push config is a cheap read that capped scans still need for linked-review Push.
+    (!didHitLimit || goneUpstreamName !== undefined) &&
     options.includeUpstreamStatus !== false &&
-    (upstreamAheadBehind === undefined || shouldProbeEffectiveUpstreamStatus(branch, upstreamName))
+    shouldProbeEffectiveUpstreamStatus(branch, liveUpstream?.name)
   ) {
     const branchName = getShortBranchName(branch)
     if (branchName) {
       const cacheKey = getEffectiveUpstreamStatusCacheKey(
         worktreePath,
         branchName,
-        upstreamName,
+        liveUpstream?.name,
+        goneUpstreamName,
         options
       )
       // Shared probes outlive individual callers and can run alongside line counts.
@@ -223,6 +231,7 @@ async function runGetStatus(
         cacheKey,
         worktreePath,
         branchName,
+        goneUpstreamName,
         sharedProbeOptions,
         options.bypassEffectiveUpstreamNegativeCache === true
       ).catch(() => undefined)
@@ -273,12 +282,12 @@ async function runGetStatus(
       : null
   const fallbackUpstreamStatus =
     effectiveUpstreamStatus ??
-    (upstreamName && upstreamAheadBehind
+    (liveUpstream
       ? {
           hasUpstream: true,
-          upstreamName,
-          ahead: upstreamAheadBehind.ahead,
-          behind: upstreamAheadBehind.behind
+          upstreamName: liveUpstream.name,
+          ahead: liveUpstream.ahead,
+          behind: liveUpstream.behind
         }
       : { hasUpstream: false, ahead: 0, behind: 0 })
   const resolvedUpstreamStatus = isTargetedPushTarget
