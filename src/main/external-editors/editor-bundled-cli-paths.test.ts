@@ -18,7 +18,7 @@ const SSH_TARGET = {
 }
 
 describe('home-relative editor launcher', () => {
-  it('resolves a home-relative Zed launcher locally even for an SSH workspace', () => {
+  it('resolves a home-relative Zed launcher locally even for an SSH workspace', async () => {
     const command = '~/.local/bin/zed'
     const spawnCmd = join(homedir(), '.local', 'bin', 'zed')
 
@@ -27,7 +27,9 @@ describe('home-relative editor launcher', () => {
       spawnCmd,
       spawnArgs: ['/repo']
     })
-    expect(resolveRemoteSshEditorLaunchSpec(command, '/repo', SSH_TARGET)).toMatchObject({
+    await expect(
+      resolveRemoteSshEditorLaunchSpec(command, '/repo', SSH_TARGET)
+    ).resolves.toMatchObject({
       ok: true,
       launchSpec: { spawnCmd, spawnArgs: ['ssh://alice@dev.example.com:22/repo'] }
     })
@@ -84,7 +86,7 @@ describe('bundled Cursor and Grok Build CLI fallback', () => {
     expect(findBundledEditorCli('grok-build', 'linux', () => true)).toBeNull()
   })
 
-  it('launches Grok Build bundle shims as Cursor for local and remote-SSH workspaces', () => {
+  it('launches Grok Build bundle shims as Cursor for local and remote-SSH workspaces', async () => {
     const grokCode = '/Applications/Grok Build.app/Contents/Resources/app/bin/code'
     const grokBuild = '/Applications/Grok Build.app/Contents/Resources/app/bin/grok-build'
     const vscodeCode = '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code'
@@ -111,12 +113,12 @@ describe('bundled Cursor and Grok Build CLI fallback', () => {
       spawnArgs: ['/repo']
     })
 
-    expect(
+    await expect(
       resolveRemoteSshEditorLaunchSpec(grokBuild, '/remote/ws', SSH_TARGET, {
         platform: 'darwin',
         fileExists: (path) => path === grokBuild
       })
-    ).toEqual({
+    ).resolves.toEqual({
       ok: true,
       launchSpec: {
         kind: 'executable',
