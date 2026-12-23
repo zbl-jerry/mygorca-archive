@@ -12,10 +12,7 @@ import {
   type NativeChatAttachmentOwner
 } from '../attachments/uploads/native-chat-attachment-owner'
 import { nativeChatAttachmentOwnerUnchanged } from '../attachments/uploads/native-chat-resolved-path-ownership'
-import {
-  stageNativeChatDraftFile,
-  startNativeChatStagedUploads
-} from '../drafts/native-chat-draft-attachment-staging'
+import { startNativeChatStagedUploads } from '../drafts/native-chat-draft-attachment-staging'
 import { currentDraftScope } from '../drafts/native-chat-launch-draft-source'
 import {
   nativeChatDraftScopeSupportsStagedRemoteUploads,
@@ -25,6 +22,7 @@ import {
   nativeChatImagePasteFailedNotice,
   saveNativeChatPastedClipboardImage
 } from './native-chat-clipboard-image-save'
+import { stageSettledImageDraftFile } from '../composer/editor/native-chat-removed-image-stash'
 import type { UseNativeChatComposerPasteArgs } from './native-chat-composer-paste-options'
 
 function resolveImagePasteDestinationOwner(
@@ -196,7 +194,7 @@ export function useNativeChatClipboardImagePaste({
             ) {
               pendingClipboardImages.delete(pendingId)
               if (staged || stageLocally) {
-                stageNativeChatDraftFile(scope, saved.tempPath)
+                stageSettledImageDraftFile(scope, pendingId, saved.tempPath)
                 if (stageLocally && owner.kind === 'runtime-session') {
                   void startNativeChatStagedUploads(scope, owner, [saved.tempPath])
                 }
