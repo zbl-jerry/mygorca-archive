@@ -203,6 +203,7 @@ const block = lazyZodSchema(() =>
 export const storedMessageBody = lazyZodSchema(() =>
   messageBody.extend({
     blocks: z.array(block),
+    asyncDelivery: z.literal(true).optional(),
     from: messageSource.nullable().optional(),
     typedBy: z
       .discriminatedUnion('by', [
