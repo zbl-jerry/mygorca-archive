@@ -4,11 +4,15 @@ import {
   normalizeSidebarThreadsPosition,
   swapSidebarSections
 } from '../../../../../shared/sidebar-section-order'
-import { DEFAULT_BOT_SIDEBAR_VIEW } from '../../../../../shared/bots/bot-sidebar-view'
+import {
+  DEFAULT_BOT_SIDEBAR_VIEW,
+  withBotSidebarPinnedKeys
+} from '../../../../../shared/bots/bot-sidebar-view'
 import { normalizeVisibleExecutionHostIds } from '../../../../../shared/execution-host/execution-host'
 import { botChatFoldKey, withBotChatFold } from '../../../../../shared/bots/bot-chat-tree'
 import { BOT_ITEM_ACTIVITY_MARKS_MAX } from '../../../../../shared/bots/bot-item-activity-marks'
 import { writeBotItemActivityMarks } from './bot-item-activity-marks-write'
+import { writeBotSidebarPinnedKeys } from './bot-sidebar-pinned-keys-write'
 import { withActivityMarkSeeds } from '../../../../../shared/agent-status/activity-marks/activity-mark-seeds'
 
 /** The bot sidebar's persisted preferences: its height, view, chat folds and hidden bot workspaces. */
@@ -24,6 +28,25 @@ export function createUiBotPreferenceActions(set: UISliceSet, get: UISliceGet): 
       const botSidebarView = { ...get().botSidebarView, ...patch }
       set({ botSidebarView })
       window.api.ui.set({ botSidebarView }).catch(console.error)
+    },
+    botSidebarPinnedKeys: [],
+    setBotSidebarPinned: (keys, pinned) => {
+      const current = get().botSidebarPinnedKeys
+      const botSidebarPinnedKeys = withBotSidebarPinnedKeys(current, keys, pinned)
+      if (botSidebarPinnedKeys === current) {
+        return
+      }
+      set({ botSidebarPinnedKeys })
+      writeBotSidebarPinnedKeys(botSidebarPinnedKeys)
+    },
+    toggleBotSidebarPinned: (key) => {
+      const current = get().botSidebarPinnedKeys
+      const botSidebarPinnedKeys = withBotSidebarPinnedKeys(current, [key], !current.includes(key))
+      if (botSidebarPinnedKeys === current) {
+        return
+      }
+      set({ botSidebarPinnedKeys })
+      writeBotSidebarPinnedKeys(botSidebarPinnedKeys)
     },
     botsVisibleHostIds: null,
     setBotsVisibleHostIds: (ids) => {

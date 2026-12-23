@@ -11,6 +11,8 @@ import {
   LogIn,
   Pause,
   Pencil,
+  Pin,
+  PinOff,
   Play,
   Settings,
   SquareArrowOutUpRight,
@@ -178,6 +180,7 @@ function BotSidebarRowMenuItems({
         <Pencil className="size-3.5" />
         {t('bots.row.rename', 'Rename')}
       </ContextMenuItem>
+      <BotPinMenuItem entryKey={entryKey} />
       <MoveToBotFolder keys={[entryKey]} />
       {menuItems}
       <ContextMenuItem disabled={actionsDisabled} onSelect={toggleUnread}>
@@ -378,6 +381,19 @@ export function BotRowContextMenuContent({
     <ContextMenuContent className={windowKey ? 'w-56' : 'w-52'}>
       <BotRowContextMenuBody bot={bot} home={home} windowKey={windowKey} onRename={onRename} />
     </ContextMenuContent>
+  )
+}
+
+/** Mounted only while the context menu is open, so closed rows never subscribe to the pinned list. */
+function BotPinMenuItem({ entryKey }: { entryKey: string }): React.JSX.Element {
+  const t = useTranslate()
+  const pinned = useAppStoreKey('botSidebarPinnedKeys', (keys) => keys.includes(entryKey))
+  const toggleBotSidebarPinned = appStoreActions.toggleBotSidebarPinned
+  return (
+    <ContextMenuItem onSelect={() => toggleBotSidebarPinned(entryKey)}>
+      {pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+      {pinned ? t('bots.row.unpin', 'Unpin') : t('bots.row.pin', 'Pin')}
+    </ContextMenuItem>
   )
 }
 
