@@ -309,7 +309,10 @@ export function BotGroupChat({
                       scrollRef={follow.scrollRef}
                       programmaticScrollMarks={follow.programmaticScrollMarks}
                       readerAtEnd={follow.readerAtEnd}
+                      isFollowingEnd={follow.isFollowingEnd}
                       leaveEnd={follow.leaveEnd}
+                      scrollToEnd={follow.scrollToEnd}
+                      recordApplicationGeometry={follow.recordApplicationGeometry}
                       ownerRows={ownerRows}
                       roomContext={roomContext}
                       fileContexts={fileContexts}

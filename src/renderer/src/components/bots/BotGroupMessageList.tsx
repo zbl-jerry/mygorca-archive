@@ -5,9 +5,16 @@ import type { ProgrammaticScrollMarks } from '@/lib/list-interaction/virtualized
 import type { BotGroup, BotGroupMessage } from '../../../../shared/bots/bot-group'
 import type { NativeChatMessage } from '../../../../shared/native-chat/native-chat-types'
 import { MessageRow } from '../native-chat/messages/rows/NativeChatMessageRow'
+import {
+  geometryOf,
+  type ScrollGeometry
+} from '../native-chat/viewport/scroll/native-chat-autoscroll'
 import { measureNativeChatRowElement } from '../native-chat/viewport/virtualization/use-native-chat-kept-row-sizes'
 import { useNativeChatRowMeasure } from '../native-chat/viewport/virtualization/use-native-chat-row-measure'
-import { useNativeChatScrollMargin } from '../native-chat/viewport/virtualization/use-native-chat-scroll-margin'
+import {
+  hasUnseenScrollWrite,
+  useNativeChatScrollMargin
+} from '../native-chat/viewport/virtualization/use-native-chat-scroll-margin'
 import { useNativeChatViewMemory } from '../native-chat/pane/ownership/native-chat-view-memory'
 import type { BotGroupRoomLinks } from './use-bot-group-room-links'
 import type { useBotGroupFileContexts } from './BotGroupTranscriptOwner'
@@ -38,7 +45,10 @@ export function BotGroupMessageList({
   scrollRef,
   programmaticScrollMarks,
   readerAtEnd,
+  isFollowingEnd,
   leaveEnd,
+  scrollToEnd,
+  recordApplicationGeometry,
   ownerRows,
   roomContext,
   fileContexts,
@@ -59,7 +69,10 @@ export function BotGroupMessageList({
   scrollRef: React.RefObject<HTMLDivElement | null>
   programmaticScrollMarks: ProgrammaticScrollMarks
   readerAtEnd: () => boolean
+  isFollowingEnd: () => boolean
   leaveEnd: () => void
+  scrollToEnd: () => void
+  recordApplicationGeometry: (geometry: ScrollGeometry) => void
   ownerRows: ReadonlyMap<string, NativeChatMessage>
   roomContext: BotGroupFileContext | null
   fileContexts: ReadonlyMap<string, BotGroupFileContext>
@@ -112,10 +125,14 @@ export function BotGroupMessageList({
         const landing = element?.scrollTop
         if (element && previous !== undefined && landing !== undefined && landing !== previous) {
           programmaticScrollMarks.mark(landing)
+          recordApplicationGeometry(geometryOf(element))
         }
       }
     },
     (item, _delta, instance) => {
+      if (isFollowingEnd()) {
+        return false
+      }
       // Do not shift scrollTop when the restored anchor row first measures above the fold.
       if (
         restoredAnchorKeyRef.current !== null &&
@@ -125,6 +142,9 @@ export function BotGroupMessageList({
         return false
       }
       const offset = instance.scrollOffset ?? 0
+      if (hasUnseenScrollWrite(offset, scrollRef.current)) {
+        return false
+      }
       const firstMeasure = !instance.itemSizeCache.has(item.key)
       return firstMeasure
         ? item.start < offset
@@ -134,6 +154,18 @@ export function BotGroupMessageList({
   useLayoutEffect(() => {
     virtualizerScrollOffset.current = () => virtualizer.scrollOffset
   }, [virtualizer])
+  // Re-pin following readers when same-frame shrink+grow swaps leave totalSize changed.
+  useLayoutEffect(() => {
+    const element = scrollRef.current
+    if (!isVisible || !isFollowingEnd() || !element) {
+      return
+    }
+    const previous = element.scrollTop
+    scrollToEnd()
+    if (element.scrollTop !== previous) {
+      recordApplicationGeometry(geometryOf(element))
+    }
+  }, [isFollowingEnd, isVisible, recordApplicationGeometry, scrollRef, scrollToEnd, totalSize])
 
   // Anchor reading position by message id + row offset so remounting with estimated row heights lands on the exact row.
   const readingAnchorMemory = useNativeChatViewMemory<BotGroupReadingAnchor>(

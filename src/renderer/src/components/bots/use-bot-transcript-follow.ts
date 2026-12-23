@@ -41,6 +41,7 @@ export function useBotTranscriptFollow({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
+  const pendingApplicationGeometryRef = useRef<ScrollGeometry | null>(null)
   const [marks] = useState(createProgrammaticScrollMarks)
   const scrollTo = useCallback(
     (offset: number) => {
@@ -55,6 +56,15 @@ export function useBotTranscriptFollow({
     },
     [marks]
   )
+  const scrollToEnd = useCallback(() => scrollTo(scrollRef.current?.scrollHeight ?? 0), [scrollTo])
+  const recordApplicationGeometry = useCallback((geometry: ScrollGeometry) => {
+    pendingApplicationGeometryRef.current = geometry
+  }, [])
+  const takePendingApplicationGeometry = useCallback(() => {
+    const geometry = pendingApplicationGeometryRef.current
+    pendingApplicationGeometryRef.current = null
+    return geometry
+  }, [])
   const scroll = useNativeChatTranscriptScroll({
     scrollRef,
     contentRef,
@@ -84,8 +94,9 @@ export function useBotTranscriptFollow({
       [scrollTo]
     ),
     isAlignPending: useCallback(() => false, []),
-    scrollToEnd: useCallback(() => scrollTo(scrollRef.current?.scrollHeight ?? 0), [scrollTo]),
+    scrollToEnd,
     restoreScrollOffset: scrollTo,
+    takePendingApplicationGeometry,
     consumeProgrammaticScroll: useCallback(
       (event: Event, previous: ScrollGeometry | null) => {
         const element = scrollRef.current
@@ -177,7 +188,10 @@ export function useBotTranscriptFollow({
     jumpToLatest: scroll.scrollToBottom,
     repinIfFollowing: scroll.repinIfFollowing,
     readerAtEnd: scroll.readerAtEnd,
+    isFollowingEnd: scroll.isFollowingEnd,
     leaveEnd: scroll.readerLeavesEnd,
+    scrollToEnd,
+    recordApplicationGeometry,
     forwardedGesture: reader.forwardedGesture,
     transcriptRef,
     scrollMessageToTop,
