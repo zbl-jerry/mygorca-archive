@@ -7,6 +7,7 @@ import type { ExecutionHostId } from '../../../../shared/execution-host/executio
 import type { WorkerDockPresence } from '../../../../shared/agent-session/background-tasks/agent-session-background-task-wire'
 import type * as modelCatalogs from '../../agent-model-catalog/agent-model-catalog-service-contract'
 import type { StructuredAgentSessionDeliveryLoop } from '../delivery/structured-agent-session-delivery-loop'
+import type { BotHomeCatalog } from '../delivery/structured-agent-session-writer-ownership'
 import type { StructuredAgentSessionIdleSweepDeps } from '../termination/structured-agent-session-idle-sweep'
 import type * as OpenTypes from './structured-agent-session-conversation-open'
 import type * as IdleRefresh from './structured-agent-session-idle-child-history-refresh'
@@ -182,7 +183,7 @@ export type StructuredAgentSessionHostSession = {
   restartResume?: NonNullable<AgentSessionStatusSummary['restartResume']> & { operationId: string }
 }
 
-export type StructuredAgentSessionHostDeps = {
+export type StructuredAgentSessionHostDeps = BotHomeCatalog & {
   bindWorkerRuntime?: (id: string) => ((ran?: Record<string, string>) => void) | undefined
   readWorkerDockPresence?: (sessionId: string) => WorkerDockPresence | undefined
   /** The read gate's group membership, as a non-throwing predicate; absent means every session. */
@@ -343,8 +344,6 @@ export type StructuredAgentSessionHostDeps = {
   /** A turn here that ends this way is no news (a bot's look-around: its owner hears through Up
    *  next and the failure rule); absent: only the quiet marker is. */
   quietTurnEnd?: QuietTurnEnd
-  /** Whether a workspace is a bot's home, whose quiet-marker answers previews skip; absent: none is. */
-  isBotHome?: (workspaceId: string) => boolean
   /** Whether a teammate's own workspace in a shared agent's Home holds the chat's tab, which this
    *  host's tab table never records; absent: none does. */
   teammateListsChat?: (sessionId: string, workspaceId: string) => boolean

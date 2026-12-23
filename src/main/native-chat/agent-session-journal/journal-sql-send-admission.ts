@@ -240,6 +240,7 @@ export function applyJournalSqlSendAdmission(
       target,
       {
         kind: 'queue-insert',
+        retryFacts: facts,
         input: {
           messageId: id,
           body: input.body,

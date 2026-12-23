@@ -12,6 +12,8 @@ import type { JournalWriterOperation } from './journal-writer-command'
 import { AgentSessionJournalError, assertJournalFence } from './writing/journal-write-guards'
 import { writeJournalDomainCurrentItem } from './journal-domain-current-item'
 import { selectJournalDomainSubmissionCard } from './journal-domain-submission-consume'
+import { writerRetryMarker } from './queued-messages/journal-writer-intent'
+import { journalDomainSourcePlacement } from './journal-domain-submission-records'
 import type {
   JournalDomainSubmissionCommit,
   JournalDomainSubmissionFacts,
@@ -83,7 +85,7 @@ export function applyJournalDomainSubmission(
   const selected =
     batch?.[0] ??
     (operation.consume
-      ? selectJournalDomainSubmissionCard(db, target, operation, facts, savedAt)
+      ? selectJournalDomainSubmissionCard(db, target, operation, facts, savedAt, stateDirectory)
       : input.queuedMessageId === undefined
         ? null
         : journalDomainQueueRow(db, target, input.queuedMessageId))
@@ -185,6 +187,10 @@ export function applyJournalDomainSubmission(
     claimJournalConnectorReplies(db, target, input.clientMessageId, input.body)
   }
   const payload = JSON.stringify(submission)
+  // A retry inherits its own admission facts, never the workspace's current classification.
+  const members = batch && batch.length > 1 ? batch : undefined
+  const proof = members ? undefined : (selected ?? facts)
+  const targets = members?.map(({ writerTarget }) => writerTarget ?? null)
   advanceJournalDomainSubmissionRevision(db, target, input.clientMessageId, payload)
   db.prepare(`INSERT INTO journal_submission_attempts(session_id,epoch,message_id,attempt_sequence,attempt_index,current,
     item_id,ordinal,candidate,admitted_personal,payload_json,
@@ -208,22 +214,18 @@ export function applyJournalDomainSubmission(
     familyId ?? null,
     JSON.stringify({
       admission: {
-        sourcePlacement: {
-          itemId,
-          revision: 0,
-          sequence,
-          observedAt: savedAt,
-          turnScope: { kind: 'thread' }
-        },
+        writerTarget: proof?.writerTarget,
+        nonBotAtAdmission: proof?.nonBotAtAdmission,
+        attachmentEvidence: proof?.attachmentEvidence,
+        sourcePlacement: journalDomainSourcePlacement({ ...item, turnScope: { kind: 'thread' } }),
         providerHandle: agentSessionJournalProviderHandle(facts.identity),
         fence: input.fence,
         scope: null,
         origin: input.origin ?? null,
         sourceKind: input.source?.kind ?? null,
         options: input.options ?? null,
-        ...(batch && batch.length > 1
-          ? { batchMessageIds: batch.map(({ card }) => card.messageId) }
-          : {})
+        batchMessageIds: members?.map(({ card }) => card.messageId),
+        batchWriterTargets: targets?.some(Boolean) ? targets : undefined
       },
       handover: null,
       handoverPlace: null,
@@ -247,7 +249,7 @@ export function applyJournalDomainSubmission(
       ownerFence: input.fence
     })
   }
-  if (batch && batch.length > 1 && selected && familyId !== undefined) {
+  if (members && selected && familyId !== undefined) {
     retainQueueBatchFallback(db, target, input, familyId, selected.card)
   }
   for (const row of batch ?? (selected ? [selected] : [])) {
@@ -257,7 +259,7 @@ export function applyJournalDomainSubmission(
       consumedAs: input.clientMessageId,
       holdReason: null,
       returnedReason: null,
-      returnedRejection: null
+      returnedRejection: writerRetryMarker(operation.consume?.botRetry, row.card)
     }
     replaceJournalDomainQueueRow(db, target, row, card)
     result.cards.push(card)

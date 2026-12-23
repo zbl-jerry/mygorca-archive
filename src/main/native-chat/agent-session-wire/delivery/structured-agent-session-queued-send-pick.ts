@@ -1,3 +1,7 @@
+import {
+  queuedWriterRetry,
+  type QueuedWriterRetryInput
+} from './structured-agent-session-writer-target'
 import { tuiAgentDisplayName } from '../../../../shared/agent-launch/catalog/tui-agent-display-names'
 import { isAgentSessionProviderSwitchReleased } from '../../../../shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch-release'
 import {
@@ -185,19 +189,14 @@ function queuedSendOptions(
 /** Resolves a manual queued Send/Retry to a refusal, a wait behind the running turn, or a send.
  *  Only a returned card's Retry follows a staged agent switch: a returned card never waits behind
  *  a turn, so the switch can't end one without the card saying so. */
-export async function prepareQueuedSendDispatch(args: {
-  context: StructuredAgentSessionMutationContext
-  caller: Pick<StructuredAgentSessionCaller, 'readsAgent'>
-  sessionId: string
-  record: AgentSessionRecord | null
-  row: QueuedMessageRow
-  work: Awaited<ReturnType<typeof contextStructuredAgentSessionCurrentWork>>
-  journal: Pick<SqlAgentSessionJournal, 'queuedMessages'>
-}): Promise<
+export async function prepareQueuedSendDispatch(
+  args: QueuedWriterRetryInput & { caller: Pick<StructuredAgentSessionCaller, 'readsAgent'> }
+): Promise<
   | { kind: 'refused'; refusal: AgentSessionWireRefusal }
   | { kind: 'wait'; card: QueuedMessageRow; interruptTurnId: string | null }
   | {
       kind: 'send'
+      botRetry?: true
       options?: Record<string, string>
       targetSelection?: QueuedMessageRow['targetSelection']
     }
@@ -211,6 +210,10 @@ export async function prepareQueuedSendDispatch(args: {
       ? { ...row, targetSelection: record.stagedTargetSelection }
       : row
   const picksOtherAgent = queuedCardPicksOtherAgent(record, retargeted, picksApply)
+  const retry = queuedWriterRetry(args, picksOtherAgent)
+  if (retry.kind === 'refused') {
+    return retry
+  }
   const refusal = picksOtherAgent
     ? await queuedSendPickRefusal(context, caller, sessionId, retargeted, work)
     : null
@@ -271,7 +274,7 @@ export async function prepareQueuedSendDispatch(args: {
     const interruptTurnId = await turnToInterrupt(journal, row, picksOtherAgent, work)
     return { kind: 'wait', card, interruptTurnId }
   }
-  return { kind: 'send', options, targetSelection }
+  return { kind: 'send', options, targetSelection, botRetry: retry.botRetry || undefined }
 }
 
 /** The running turn a pick may end: only when the drain would hand this card over next. */

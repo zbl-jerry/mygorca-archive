@@ -115,9 +115,9 @@ export function botStructuredSessionWiring(
     | 'turnContext'
     | 'readOnlySession'
     | 'quietTurnEnd'
-    | 'isBotHome'
   >
-> {
+> &
+  Pick<StructuredAgentSessionRuntimeDeps, 'isBotHome'> {
   const lookup = createBotLookupIndex(() => deps.store().getBots?.() ?? [])
   const botById = (botId: string) => lookup.byId(botId)
   const botOfRecord = (r: Pick<AgentSessionRecord, 'location'>) =>
@@ -322,6 +322,7 @@ export function botStructuredSessionWiring(
     readOnlySession,
     quietTurnEnd: (id, outcome, usageLimited) =>
       deps.lookAround.lookTurnIsQuiet(id, outcome, usageLimited === true),
-    isBotHome: (workspaceId) => lookup.byHome(workspaceId) !== null
+    // An absent catalog cannot establish that a new draft belongs to an ordinary chat.
+    isBotHome: deps.store().getBots ? (id) => lookup.byHome(id) !== null : undefined
   }
 }

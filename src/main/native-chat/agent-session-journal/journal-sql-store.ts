@@ -35,10 +35,7 @@ import { SqlJournalStopMarks } from './journal-sql-stop-marks'
 import { SqlJournalAppends } from './journal-sql-appends'
 import type { JournalCurrentWorkAuthority } from './journal-observer-read'
 import type { JournalWorkRead, JournalWorkAnswer } from './journal-work-read'
-import type {
-  JournalDomainHistoryRequest,
-  JournalDomainHistoryWork
-} from './journal-domain-history-page'
+import type * as pages from './journal-domain-history-page'
 import type { JournalDomainEditLeaseOutcome } from './journal-domain-edit-leases'
 
 /** Every writer command a live handle sends; the open command belongs to the database. */
@@ -48,6 +45,8 @@ export type JournalSqlStorePreparation = JournalAutomaticAnswers & {
   forkInstall?: JournalForkInstall
   facts?: Omit<JournalWriterHostFacts, 'identity'>
   receipt?: JournalOperationReceipt
+  /** Host-only recheck after asynchronous receipt staging, before submitting the writer command. */
+  assertBeforeWrite?: () => void
   /** Adopt host facts staged by prepare only after the writer acknowledges their commit. */
   settle?: (commit: JournalWriterCommit | undefined) => void
 }
@@ -57,7 +56,7 @@ export type JournalSqlStorePrepare = (
   context: JournalReceiptStage
 ) => JournalSqlStorePreparation | Promise<JournalSqlStorePreparation>
 
-type JournalHistoryAsk = Omit<JournalDomainHistoryRequest, 'sessionId'>
+type JournalHistoryAsk = Omit<pages.JournalDomainHistoryRequest, 'sessionId'>
 
 /** A live ownership token and worker ports; no reduced chat or writable connection lives here. */
 export class SqlAgentSessionJournal extends SqlJournalAppends {
@@ -191,6 +190,7 @@ export class SqlAgentSessionJournal extends SqlJournalAppends {
         }
         const queue = this.queuedMessages
         facts.releasedMailTurn = queue.releasedMailTurn
+        preparation.assertBeforeWrite?.()
         const command = {
           target: this.target,
           operation,
@@ -298,7 +298,7 @@ export class SqlAgentSessionJournal extends SqlJournalAppends {
   }
 
   /** One reader snapshot answers the page and, when asked, current work beside it. */
-  history(request: JournalHistoryAsk, work?: JournalDomainHistoryWork, signal?: AbortSignal) {
+  history(request: JournalHistoryAsk, work?: pages.JournalDomainHistoryWork, signal?: AbortSignal) {
     const sessionId = this.identity.sessionId
     return this.database.readers.domainHistoryFrame({ ...request, sessionId }, work, signal)
   }

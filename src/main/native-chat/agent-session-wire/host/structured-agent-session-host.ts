@@ -22,6 +22,7 @@ import { createStructuredAgentSessionPublicationWiring } from './structured-agen
 import * as resume from '../recovery/structured-agent-session-restart-resume-host'
 import { structuredAgentSessionHostRestartResumeSurfaces } from '../recovery/structured-agent-session-restart-resume-wiring'
 import * as conversation from '../delivery/structured-agent-session-host-delivery'
+import { watchWriterOwners } from '../delivery/structured-agent-session-writer-ownership'
 import { wireStructuredAgentSessionQueuedMessages as wireQueuedMessages } from '../delivery/structured-agent-session-queued-wiring'
 import * as sessionLogger from './structured-agent-session-logger'
 import { createStructuredAgentSessionWorkspaceSleeper } from '../termination/structured-agent-session-workspace-sleep'
@@ -74,16 +75,18 @@ export class StructuredAgentSessionHost {
   readonly restartResume: ReturnType<typeof resume.createStructuredAgentSessionRestartResume>
 
   readonly usageLimitContinue: ReturnType<typeof usageLimit.start>
+  private stopWatchingWriterOwners?: () => void
 
   constructor(readonly deps: HostTypes.StructuredAgentSessionHostDeps) {
     // Collaborators share a logger wrapper that cannot fail the operation it reports.
     this.deps = deps = sessionLogger.withNeverThrowingLogger(deps)
     deps.rewindCheckpoints = this.rewindCheckpoints
     this.clientDelivery.watchAtRestCommands(deps.adapter)
+    const { subscribers } = this.clientDelivery
     this.background = new Background(
       deps,
       this.sessions,
-      this.clientDelivery.subscribers,
+      subscribers,
       (sessionId) => this.lifetime.conversation(sessionId),
       this.clientDelivery.readCurrentWork,
       this.clientDelivery,
@@ -141,12 +144,13 @@ export class StructuredAgentSessionHost {
       deliveryActive: (id) => this.runtimeState.hasDeliveryWork(id),
       closeStatus: usageLimit.closeStatus(() => this.usageLimitContinue, this.tabs),
       childWorkOpen: this.clientDelivery.childWorkOpen,
-      viewed: (sessionId) => this.clientDelivery.subscribers.subscriberCount(sessionId) > 0
+      viewed: (sessionId) => subscribers.subscriberCount(sessionId) > 0
     })
     this.continuationContext = contextReader(deps, this.lifetime.conversation)
     this.usageLimitContinue = usageLimit.start(this.mutationContext(), this, this.collaborators())
     this.runtimeState.startLeaseRenewal()
     this.lifetime.idleSweep.start()
+    this.stopWatchingWriterOwners = watchWriterOwners(deps, this.sessions, subscribers)
   }
 
   private now = (): number => this.deps.now?.() ?? Date.now()
@@ -232,6 +236,8 @@ export class StructuredAgentSessionHost {
 
   /** Quit stops delivery and queued-card handover. */
   stopDelivery = () => {
+    this.stopWatchingWriterOwners?.()
+    this.stopWatchingWriterOwners = undefined
     this.clientDelivery.stopDelivery()
     ;[this.conversationDelivery, this.queued.drain, this.background].forEach((d) => d.dispose())
     ;[this.usageLimitContinue, this.idleCompaction].forEach((background) => background.dispose())

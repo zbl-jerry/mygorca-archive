@@ -86,7 +86,7 @@ export function createStructuredAgentSessionConversationDelivery(input: {
   >
   captureTurnBaseline?: StructuredAgentSessionDeliveryLoopDeps['captureTurnBaseline']
 }) {
-  const { deps, sessions, runtimeState } = input
+  const { deps, sessions, runtimeState, stopAgent } = input
   const { acquireAborts, deliveryOrder, startFlights, reconcileLeases } = runtimeState
   const workHost = { store: deps.store, sessions }
   const workSources = {
@@ -108,7 +108,7 @@ export function createStructuredAgentSessionConversationDelivery(input: {
     retainedWork,
     readStopping: input.clientDelivery.readStopping,
     stopOutgrownAgent: (id, onlyIf) =>
-      input.stopAgent(id, { cause: 'evict', evictedBy: 'outgrown-agent', resting: true, onlyIf })
+      stopAgent(id, { cause: 'evict', evictedBy: 'outgrown-agent', resting: true, onlyIf })
   })
   const openConversation = (id: string) =>
     openStructuredAgentSessionConversation({ deps, sessions, adoptOpened }, id)
@@ -134,11 +134,11 @@ export function createStructuredAgentSessionConversationDelivery(input: {
     sessions,
     adapter: deps.adapter,
     agents: deps.agents,
+    isBotHome: deps.isBotHome,
     serialize: input.serialize,
     trackStart: input.trackStart,
     startProviderChild: input.startProviderChild,
-    stopPermissionTransitionChild: (id, evictedBy) =>
-      input.stopAgent(id, { cause: 'evict', evictedBy }),
+    stopPermissionTransitionChild: (id, evictedBy) => stopAgent(id, { cause: 'evict', evictedBy }),
     retireOutgrownChild,
     childOnOtherAccount: (id) => structuredAgentSessionChildOnOtherAccount(deps, sessions, id),
     switchForSubmission: switchHooks.switchForSubmission,

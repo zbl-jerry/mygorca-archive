@@ -13,7 +13,7 @@ import {
   createStructuredAgentSessionProviderNaming,
   withProviderNaming
 } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-provider-naming'
-import { setStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import * as registry from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { areKeptSharedToolCallersReady } from './kept-shared-tool-callers-ready'
 import { createAgentHomeSessionFileEntry } from '../../../native-chat/chat-files/agent-home-session-file-cleanup'
 import {
@@ -81,15 +81,12 @@ export async function installOnJournal(
   const adapter = new StructuredAgentSessionAdapterRouter(agents, async () => {
     await Promise.all(registrations.map((registration) => registration.adapter.closeAll()))
   })
-  const providerNaming = createStructuredAgentSessionProviderNaming({
-    adapter,
-    logger: deps.logger
-  })
+  const naming = createStructuredAgentSessionProviderNaming({ adapter, logger: deps.logger })
   const isReadOnly = (sessionId: string): boolean =>
     (deps.readOnlySession?.(sessionId) ?? null) !== null
   const nameProvider = (record: AgentSessionRecord): void => {
     if (!isReadOnly(record.sessionId)) {
-      void providerNaming.push(record)
+      void naming.push(record)
     }
   }
   host = new StructuredAgentSessionHost({
@@ -97,7 +94,7 @@ export async function installOnJournal(
     adapter,
     nameProviderConversation: (record) => {
       if (!isReadOnly(record.sessionId)) {
-        void providerNaming.push(record, true)
+        void naming.push(record, true)
       }
     },
     agents,
@@ -156,6 +153,7 @@ export async function installOnJournal(
     ...(deps.autoVersionFallback ? { autoVersionFallback: deps.autoVersionFallback } : {}),
     ...(deps.quietTurnEnd ? { quietTurnEnd: deps.quietTurnEnd } : {}),
     ...(deps.isBotHome ? { isBotHome: deps.isBotHome } : {}),
+    ...(deps.onBotHomesChanged ? { onBotHomesChanged: deps.onBotHomesChanged } : {}),
     ...(deps.teammateListsChat ? { teammateListsChat: deps.teammateListsChat } : {}),
     ...(deps.queuedAgentMessageOwed ? { queuedAgentMessageOwed: deps.queuedAgentMessageOwed } : {}),
     ...(deps.startupLimits ? { startupLimits: deps.startupLimits } : {}),
@@ -169,49 +167,8 @@ export async function installOnJournal(
     ...(deps.assertNoTerminalWriter ? { assertNoTerminalWriter: deps.assertNoTerminalWriter } : {}),
     ...(catalogOwner.modelCatalog ? { modelCatalog: catalogOwner.modelCatalog } : {})
   })
-  // Relayed output is acked once the writes covering it landed; streamed text is flushed only on
-  // ask. A forced ack (the daemon's ask, a hand-off) saves all streamed text, deferrable included.
-  installProviderRelayDurability((sessionId, force) =>
-    force ? host.flushStreamedEvents(sessionId) : host.flushStreamedEvents(sessionId, true)
-  )
-  // A kept shared agent reads which chats' runs it still carries.
-  installProviderRelayRecords({
-    get: store.getRecord,
-    list: store.listRecords,
-    endPooledRunPart: (sessionId, workload) =>
-      store.updateRecord(sessionId, { kind: 'pooled-run-part-ended', workload })
-  })
-  const stopCodexProofPruning = store.onRecordsChanged(pruneSharedCodexProofs)
-  if (deps.attentionDelivery) {
-    const installed = host
-    const delivery = deps.attentionDelivery
-    installed.subscribeTurnCompletions({
-      id: 'host-attention-delivery',
-      includePrompts: true,
-      emit: (event) => {
-        if (event.type === 'end') {
-          return
-        }
-        const sessionId =
-          event.type === 'prompt' ? event.prompt.sessionId : event.completion.sessionId
-        delivery.deliver(event, installed.readStatusSummary(sessionId))
-      },
-      onState: delivery.reconcile,
-      onClosed: delivery.forget
-    })
-  }
-  const turnContextHost = host
-  subscribeTurnContextFeeds(
-    turnContextHost,
-    deps.turnContext,
-    (sessionId, clientMessageId, body) =>
-      writeStructuredAgentSessionOrcaNote(turnContextHost, sessionId, clientMessageId, body),
-    (sessionId, keys) =>
-      void store.updateRecord(sessionId, { kind: 'bot-context-keys', keys }).catch(() => {})
-  )
-  let turnAttention:
-    | ReturnType<NonNullable<StructuredAgentSessionRuntimeDeps['createTurnAttention']>>
-    | undefined
+  let turnAttention: ReturnType<NonNullable<typeof deps.createTurnAttention>> | undefined
+  let stopCodexProofPruning: (() => void) | undefined
   let stopAccountRecovery: (() => void) | undefined
   let stopTurnAttention: (() => void) | undefined
   let stopChatFileSweep: (() => void) | undefined
@@ -219,10 +176,10 @@ export async function installOnJournal(
   let detachCatalog: (() => void) | undefined
   const stopOwnedWork = (): Promise<void> => {
     stopAccountRecovery?.()
-    stopCodexProofPruning()
+    stopCodexProofPruning?.()
     turnAttention?.stop()
     stopTurnAttention?.()
-    const namingStopped = providerNaming.stop()
+    const namingStopped = naming.stop()
     detachCatalog?.()
     stopCommands?.()
     stopChatFileSweep?.()
@@ -231,6 +188,44 @@ export async function installOnJournal(
     return namingStopped
   }
   try {
+    // Relayed output is acked once the writes covering it landed; streamed text is flushed only on
+    // ask. A forced ack (the daemon's ask, a hand-off) saves all streamed text, deferrable included.
+    installProviderRelayDurability((sessionId, force) =>
+      force ? host.flushStreamedEvents(sessionId) : host.flushStreamedEvents(sessionId, true)
+    )
+    // A kept shared agent reads which chats' runs it still carries.
+    installProviderRelayRecords({
+      get: store.getRecord,
+      list: store.listRecords,
+      endPooledRunPart: (sessionId, workload) =>
+        store.updateRecord(sessionId, { kind: 'pooled-run-part-ended', workload })
+    })
+    stopCodexProofPruning = store.onRecordsChanged(pruneSharedCodexProofs)
+    if (deps.attentionDelivery) {
+      const delivery = deps.attentionDelivery
+      host.subscribeTurnCompletions({
+        id: 'host-attention-delivery',
+        includePrompts: true,
+        emit: (event) => {
+          if (event.type === 'end') {
+            return
+          }
+          const sessionId =
+            event.type === 'prompt' ? event.prompt.sessionId : event.completion.sessionId
+          delivery.deliver(event, host.readStatusSummary(sessionId))
+        },
+        onState: delivery.reconcile,
+        onClosed: delivery.forget
+      })
+    }
+    subscribeTurnContextFeeds(
+      host,
+      deps.turnContext,
+      (sessionId, clientMessageId, body) =>
+        writeStructuredAgentSessionOrcaNote(host, sessionId, clientMessageId, body),
+      (sessionId, keys) =>
+        void store.updateRecord(sessionId, { kind: 'bot-context-keys', keys }).catch(() => {})
+    )
     stopAccountRecovery = subscribeAccountRecoveryFeed(
       host,
       store,
@@ -239,12 +234,11 @@ export async function installOnJournal(
     )
     turnAttention = deps.createTurnAttention?.()
     if (turnAttention) {
-      const installed = host
       const onTurnAttention = turnAttention.onTurnAttention
-      stopTurnAttention = installed.subscribeTurnCompletions({
+      stopTurnAttention = host.subscribeTurnCompletions({
         id: 'host-turn-attention',
         includePrompts: true,
-        emit: (event) => onTurnAttention(event, installed.readStatusSummary)
+        emit: (event) => onTurnAttention(event, host.readStatusSummary)
       })
     }
     installAgentSessionAttachments({
@@ -256,16 +250,15 @@ export async function installOnJournal(
         : undefined,
       logger: deps.logger
     })
-    const installedHost = host
     chatFileCleanup = createChatFileCleanup({
       stateDirectory: deps.stateDirectory,
       listHeldSessionIds: () => (store.readOnly ? null : store.listHeldSessionIds()),
       listRecords: () => (store.readOnly ? null : store.listRecords()),
       getRecord: (sessionId) => store.getRecord(sessionId),
-      hasLiveChild: (sessionId) => installedHost.agentRunning(sessionId),
-      serialize: (sessionId, task) => installedHost.serialize(sessionId, task),
-      reconcileRestartLeases: () => installedHost.reconcileRestartLeases(),
-      deleteSessionCheckpoints: (sessionId) => installedHost.deleteSessionCheckpoints(sessionId),
+      hasLiveChild: (sessionId) => host.agentRunning(sessionId),
+      serialize: (sessionId, task) => host.serialize(sessionId, task),
+      reconcileRestartLeases: () => host.reconcileRestartLeases(),
+      deleteSessionCheckpoints: (sessionId) => host.deleteSessionCheckpoints(sessionId),
       extraEntries: [
         createAgentHomeSessionFileEntry({
           stateDirectory: deps.stateDirectory,
@@ -276,17 +269,25 @@ export async function installOnJournal(
       ],
       logger: deps.logger
     })
-    bindHostChatFileCleanup(installedHost, chatFileCleanup)
+    bindHostChatFileCleanup(host, chatFileCleanup)
     stopChatFileSweep = chatFileCleanup.start()
     stopCommands = bindAtRestCommandContexts(
       registrations.map(({ adapter }) => adapter.atRestCommands)
     )
     detachCatalog = catalogOwner.attach({ store, host })
     void host.deps.modelCatalog?.prewarm()
-    setStructuredAgentSessionHost(host)
+    registry.setStructuredAgentSessionHost(host)
     turnAttention?.start()
   } catch (error) {
-    await stopOwnedWork()
+    try {
+      host.stopDelivery()
+      if (registry.getStructuredAgentSessionHost() === host) {
+        registry.setStructuredAgentSessionHost(null)
+      }
+      await stopOwnedWork()
+    } catch (cleanup) {
+      host.deps.logger.warn('Host cleanup failed', { scope: 'host-install', error: cleanup })
+    }
     throw error
   }
   return {

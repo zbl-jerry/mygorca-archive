@@ -1,4 +1,6 @@
 import { isBotGroupMemberSession } from '../../../../shared/bots/bot-group'
+import { initialBotRetryFacts } from './structured-agent-session-attachment-retry'
+import { isOrdinaryAdmission } from './structured-agent-session-writer-ownership'
 import type { AgentJournalMessageItem } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import type { AgentSessionSendResult } from '../../../../shared/agent-session/agent-session-wire'
 import type { StructuredAgentId } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
@@ -203,6 +205,16 @@ export async function admitStructuredAgentSessionSend(
       : requested
   let refused: { error: unknown } | undefined
   try {
+    const ordinary =
+      fromPerson &&
+      (targetSelection?.agent ?? record?.provider) === 'codex' &&
+      isOrdinaryAdmission(ctx.journal, context.deps, record)
+    const retryFacts =
+      params.userSend && !switchesAgent && !queueOnly
+        ? await initialBotRetryFacts(context, ctx, params.envelope.clientOperationId, params.body)
+        : undefined
+    const stillOrdinary = () =>
+      isOrdinaryAdmission(ctx.journal, context.deps, context.deps.store.getRecord(ctx.sessionId))
     const commit = await ctx.journal.write(
       {
         kind: 'send-admission',
@@ -248,6 +260,9 @@ export async function admitStructuredAgentSessionSend(
         }
         return {
           facts: {
+            ...retryFacts,
+            nonBotAtAdmission:
+              ordinary && !retryFacts?.writerTarget && stillOrdinary() ? true : undefined,
             send: copyJournalCurrentWorkAuthority(
               captureHostStructuredAgentSessionWork(host, ctx.sessionId, ctx.journal)
             )

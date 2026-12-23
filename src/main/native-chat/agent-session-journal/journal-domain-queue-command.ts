@@ -29,6 +29,7 @@ import {
   type QueuedMessageRow
 } from './queued-messages/queued-message-table'
 import { queuedMessageUpdateDecision } from './queued-messages/queued-message-update'
+import { checkAttachmentEdit } from './queued-messages/journal-attachment-check'
 import { invalidateJournalDomainQueue } from './journal-domain-queue-revision'
 import { extendDraftMailHold } from './journal-domain-queue-pauses'
 import { STOP_WITHDRAWAL } from './journal-domain-control-command'
@@ -164,17 +165,13 @@ export function applyJournalDomainQueueCommand(
         result = { kind: 'queue-update', update: decision }
         break
       }
-      referencedUploads = claim(decision.body, true, decision.previous)
-      changes = [
-        { prior, card: { ...prior!.card, body: decision.body, fingerprint: decision.fingerprint } }
-      ]
+      const { body, fingerprint } = decision
+      referencedUploads = claim(body, true, decision.previous)
+      const checked = checkAttachmentEdit(db, target, prior!, operation.attachmentEdit)
+      changes = [{ prior: checked, card: { ...checked.card, body, fingerprint } }]
       result = {
         kind: 'queue-update',
-        update: {
-          status: 'updated',
-          messageId: input.messageId,
-          fingerprint: decision.fingerprint
-        }
+        update: { status: 'updated', messageId: input.messageId, fingerprint }
       }
       break
     }
@@ -267,7 +264,8 @@ export function applyJournalDomainQueueCommand(
   const sequence = cursor.sequence + 1
   for (const { prior, card, holdOnly } of changes) {
     if (!prior) {
-      insertJournalDomainQueueRow(db, target, card)
+      const proof = operation.kind === 'queue-insert' ? operation.retryFacts : undefined
+      insertJournalDomainQueueRow(db, target, card, proof)
     } else if (holdOnly) {
       holdJournalDomainQueueRow(db, target, prior, card.holdReason)
     } else {

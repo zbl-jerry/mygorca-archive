@@ -181,6 +181,7 @@ export function alreadySentQueuedMessageNotice(): void {
 }
 
 export async function sendQueuedMessageCard(args: {
+  expectedRetryRevision?: string
   sessionId: string
   messageId: string
   cards: readonly QueuedMessageCard[]
@@ -192,7 +193,10 @@ export async function sendQueuedMessageCard(args: {
     await args.mutate?.<AgentSessionSendResult>(
       'agentSession.queuedMessageSend',
       'agentSession.queuedMessageSend',
-      { messageId: args.messageId }
+      {
+        messageId: args.messageId,
+        ...(args.expectedRetryRevision && { expectedRetryRevision: args.expectedRetryRevision })
+      }
     )
   }
 }
