@@ -37,9 +37,16 @@ import {
   type PartialEscapeTailState
 } from '../../../../shared/terminal/protocol/escape/terminal-partial-escape-tail'
 import type { PreScannedEscapeBoundary } from '../../../ipc/pty/delivery/pty-escape-boundary'
+import type { BrowserOwnerWindowTarget } from '../../browser/commands/browser-command-contracts'
 
 export abstract class OrcaRuntimeWithFitOverrideListeners extends OrcaRuntimeWithStopRequestedPtyIds {
   protected readonly terminalIdentity = createCrewNotifiedTerminalIdentity(this.crewChanges)
+  ownerWindowKeyForWorkspaceKey(_workspaceKey: string): string | null {
+    return null
+  }
+  ownerWindowKeyForBrowserTarget(_target: BrowserOwnerWindowTarget): string | null {
+    return null
+  }
   hasLocalAgentPty(agent: string): boolean {
     for (const pty of this.ptysById.values()) {
       if (

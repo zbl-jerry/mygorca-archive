@@ -26,6 +26,7 @@ import {
   peekCachedBrowserFrame
 } from './screencast/mobile-browser-frame-state'
 import { displayBrowserUrl, normalizeBrowserUrl } from './pane-view/browser-url'
+import { useBrowserResumeHandoff } from './pane-view/use-browser-resume-handoff'
 import { useMobileBrowserCertificateProceed } from './certificate/mobile-browser-certificate-proceed'
 import type { BrowserDialogState } from './screencast/mobile-browser-stream-events'
 import {
@@ -36,6 +37,7 @@ import {
   browserStop
 } from './page-interaction/mobile-browser-command-operations'
 import { resolveMobileBrowserAddressSync } from './pane-view/mobile-browser-address-sync'
+import type { MobileBrowserStreamedDrawing } from './mobile-browser-drawing-menu'
 import { MobileBrowserPaneView } from './pane-view/MobileBrowserPaneView'
 import { useMobileBrowserInteractions } from './page-interaction/use-mobile-browser-interactions'
 import type { BrowserPageCommandSend } from './page-interaction/use-mobile-browser-request'
@@ -60,6 +62,11 @@ type MobileBrowserPaneProps = {
   onToast: (message: string, durationMs?: number) => void
   bare?: boolean
   pageOverlay?: ReactNode
+  // Offered when this phone can draw the page itself instead of streaming it.
+  drawing?: MobileBrowserStreamedDrawing
+  // The page the user left the phone-drawn tab on; the host page goes there before it streams.
+  resumeUrl?: string
+  onResumed?: () => void
 }
 
 const DEFAULT_ZOOM: BrowserZoomState = { scale: 1, offsetX: 0, offsetY: 0 }
@@ -74,7 +81,10 @@ export function MobileBrowserPane({
   bottomInset,
   onToast,
   bare,
-  pageOverlay
+  pageOverlay,
+  drawing,
+  resumeUrl,
+  onResumed
 }: MobileBrowserPaneProps) {
   const windowDimensions = useWindowDimensions()
   const isTabletWindow = getResponsiveLayoutMetrics(
@@ -236,9 +246,19 @@ export function MobileBrowserPane({
         lastZoomResetUrlRef.current = settled.url
         resetBrowserZoomState()
       }
+      return settled !== null
     },
     [resetBrowserZoomState, sendBrowserRequest]
   )
+
+  useBrowserResumeHandoff({
+    client,
+    pageId: tab.browserPageId,
+    tabUrl: tab.url,
+    resumeUrl,
+    navigateTo,
+    onResumed
+  })
 
   const navigateToAddress = useCallback(async () => {
     const url = normalizeBrowserUrl(addressValue)
@@ -246,8 +266,10 @@ export function MobileBrowserPane({
       setError(translate('browser.pane.invalidUrl', 'Enter a valid URL.'))
       return
     }
+    // The user's own address replaces the page the drawn tab handed over.
+    onResumed?.()
     await navigateTo(url)
-  }, [addressValue, navigateTo])
+  }, [addressValue, navigateTo, onResumed])
 
   const { setViewportSurfaceNode, cancelGesture, pageInput, sendDialogCommand } =
     useMobileBrowserInteractions({
@@ -372,6 +394,7 @@ export function MobileBrowserPane({
       goForward={goForward}
       keyboardLift={keyboardLift}
       layoutRef={layoutRef}
+      drawing={drawing}
       proceedCertificate={proceedCertificate}
       reconnectStream={reconnectStream}
       reloadPage={reloadPage}

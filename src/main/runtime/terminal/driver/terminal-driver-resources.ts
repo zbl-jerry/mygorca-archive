@@ -7,7 +7,6 @@ import type { WorkspaceSessionState } from '../../../../shared/workspace-session
 import type { RuntimeAccountController } from '../../agent-session/environment/runtime-account-controller'
 import type { BrowserNetworkExecutionHost } from '../../../../shared/browser/client-hosting/browser-network-execution-host'
 import type { BrowserSessionTabSelectionOptions } from '../../browser/tabs/browser-tab-create-publication'
-import type { BrowserOwnerWindowTarget } from '../../browser/commands/browser-command-contracts'
 import type { RuntimeStore } from '../../construction/runtime-store-contract'
 import type { PtyLivenessVerdict } from '../../../../shared/terminal/pty/lifecycle/pty-liveness-verdict'
 import type {
@@ -106,12 +105,6 @@ export abstract class OrcaRuntimeWithTerminalDrivers extends OrcaRuntimeWithFitO
   ): boolean
   protected abstract resolveEmulatorWorkspaceId(selector: string): Promise<string>
   protected abstract resolveEmulatorCleanupWorkspaceId(selector: string): Promise<string>
-  ownerWindowKeyForWorkspaceKey(_workspaceKey: string): string | null {
-    return null
-  }
-  ownerWindowKeyForBrowserTarget(_target: BrowserOwnerWindowTarget): string | null {
-    return null
-  }
   abstract requireStore(): RuntimeStore
   abstract getRuntimeId(): string
   abstract hasRawTerminalViewSubscriber(ptyId: string): boolean
@@ -198,6 +191,8 @@ export abstract class OrcaRuntimeWithTerminalDrivers extends OrcaRuntimeWithFitO
 
   serveBrowserPageNavigated(page: ServeBrowserPageState): void {
     this.serveBrowserTabs.navigated(page)
+    // A phone drawing the tab itself gets no screencast; the tab list is how it learns the page's address.
+    this.notifyMobileSessionTabsChanged(page.worktreeId)
   }
 
   abstract ensureAgentBrowserBridge(): Promise<typeof this.agentBrowserBridge>
