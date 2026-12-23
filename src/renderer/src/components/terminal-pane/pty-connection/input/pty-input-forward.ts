@@ -23,6 +23,10 @@ import { noteTerminalWebglAtlasTyping } from '@/lib/pane-manager/terminal-render
 
 export function installPtyInputForward(session: ConnectPanePtySession): void {
   session.forwardPtyInput = (data: string, wasUserInput = false): void => {
+    if (!wasUserInput && session.hiddenSixelReplies) {
+      session.hiddenSixelReplies.push(data)
+      return
+    }
     if (wasUserInput) {
       noteTerminalWebglAtlasTyping()
     }
