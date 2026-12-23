@@ -177,7 +177,8 @@ export function botChatListView(
     query,
     search,
     first = CHAT_TREE_CAPS.step,
-    pick = { kind: 'everyone' }
+    pick = { kind: 'everyone' },
+    isMarked
   }: {
     steps: number
     query: string
@@ -186,6 +187,8 @@ export function botChatListView(
     first?: number
     /** Whose chats show; everyone's by default. */
     pick?: BotChatPersonPick
+    /** Marked chats always show, on top of the page's count. */
+    isMarked?: (chatId: string) => boolean
   }
 ): BotChatListView {
   const searching = query.trim() !== ''
@@ -198,9 +201,10 @@ export function botChatListView(
         const chat = botChatOfPick(pick, hit.chat)
         return chat ? [chat === hit.chat ? hit : { ...hit, chat }] : []
       })
-    : chats
-        .slice(0, shownRowCount(chats.length, first + CHAT_TREE_CAPS.step * steps))
-        .map((chat) => ({ chat, matches: null }))
+    : pageWithMarked(chats, first + CHAT_TREE_CAPS.step * steps, isMarked).map((chat) => ({
+        chat,
+        matches: null
+      }))
   return {
     found,
     older: searching ? 0 : chats.length - found.length,
@@ -213,11 +217,29 @@ export function botChatListView(
   }
 }
 
-/** The Chats tab's one list: chats with something going (replying, waiting on the owner, or a worker
- *  running) first, then the rest; newest first in each. */
-export function orderChatsTab(chats: readonly BotChatTreeChat[]): BotChatTreeChat[] {
+/** A page of the list with every marked chat kept, wherever it sorts. */
+function pageWithMarked(
+  chats: readonly BotChatTreeChat[],
+  limit: number,
+  isMarked?: (chatId: string) => boolean
+): BotChatTreeChat[] {
+  const marked = new Set(chats.filter((chat) => isMarked?.(chat.chatId)))
+  const rest = chats.filter((chat) => !marked.has(chat))
+  const shown = new Set(rest.slice(0, shownRowCount(rest.length, limit)))
+  return chats.filter((chat) => marked.has(chat) || shown.has(chat))
+}
+
+/** The Chats tab's one list: marked chats first, then chats with something going (replying, waiting
+ *  on the owner, or a worker running), then the rest; newest first in each. */
+export function orderChatsTab(
+  chats: readonly BotChatTreeChat[],
+  isMarked?: (chatId: string) => boolean
+): BotChatTreeChat[] {
   return [...chats].sort(
-    (a, b) => Number(chatIsGoing(b)) - Number(chatIsGoing(a)) || b.lastActiveAt - a.lastActiveAt
+    (a, b) =>
+      Number(isMarked?.(b.chatId) === true) - Number(isMarked?.(a.chatId) === true) ||
+      Number(chatIsGoing(b)) - Number(chatIsGoing(a)) ||
+      b.lastActiveAt - a.lastActiveAt
   )
 }
 

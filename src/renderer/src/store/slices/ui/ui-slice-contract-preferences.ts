@@ -31,7 +31,7 @@ import type { UsageMachine } from '../../../../../shared/agent-usage/display/usa
 import type { PersistedUIWriteBaseline } from './persisted-ui-write-baseline'
 import type { UISliceCore } from './ui-slice-contract-core'
 import type { BotSidebarView } from '../../../../../shared/bots/bot-sidebar-view'
-import type { BotChatFold } from '../../../../../shared/bots/bot-chat-tree'
+import type { BotChatFold, BotChatMarks } from '../../../../../shared/bots/bot-chat-tree'
 import type { BotItemActivityMark } from '../../../../../shared/bots/bot-item-activity-marks'
 
 export type UISlicePreferences = {
@@ -77,6 +77,12 @@ export type UISlicePreferences = {
   botChatFold: (hostId: string, botId: string, chatId: string) => BotChatFold | undefined
   /** Null clears the manual choice, so the chat folds by its default again. */
   setBotChatFold: (hostId: string, botId: string, chatId: string, fold: BotChatFold | null) => void
+  /** The owner's marks on bot chats, keyed by `botChatMarkKey`; marked chats sort first and draw a flag. */
+  botChatMarks: BotChatMarks
+  /** Whether a chat is marked. */
+  botChatMark: (hostId: string, botId: string, chatId: string) => boolean
+  /** Marks or clears a chat's mark. */
+  setBotChatMark: (hostId: string, botId: string, chatId: string, marked: boolean) => void
   /** Activity's marks on bots' Needs you items, keyed by `botItemActivityMarkKey`. */
   botItemActivityMarks: Record<string, BotItemActivityMark>
   /** Null deletes a mark; the rest replace theirs whole. */

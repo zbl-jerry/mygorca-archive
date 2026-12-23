@@ -22,6 +22,7 @@ import type { Worktree } from '../../../../shared/worktree/types'
 import type { AppState } from '@/store/types'
 import { useShallow } from '@/store/shallow'
 import { createWatchedAttentionReader } from './bot-sidebar-attention'
+import { useBotChatMarkLookup } from './use-bot-chat-mark'
 
 /** How often fold times are compared with the clock; a chat folds up to this late. */
 const OLDER_CHATS_CLOCK_MS = 5 * 60_000
@@ -66,7 +67,8 @@ export function useBotHomeFrontTab(folderWorkspaceId: string): BotHomeFrontTab |
 }
 
 export function useBotSidebarOlderChats(input: {
-  bot: Pick<Bot, 'hostId' | 'folderWorkspaceId'>
+  /** With its id, its marked chats never fold. */
+  bot: Pick<Bot, 'hostId' | 'folderWorkspaceId'> & Partial<Pick<Bot, 'id'>>
   entryKey: string
   views: readonly BotSidebarChatView<Worktree>[]
   /** The read's every chat, those with no row too: their workers are evidence of a shared workspace id. */
@@ -88,6 +90,7 @@ export function useBotSidebarOlderChats(input: {
   held: boolean
 }): OlderBotSidebarChats<Worktree> {
   const { bot, entryKey, views, workspaces, lineageChildrenByParentIdentity, fresh, front } = input
+  const isMarked = useBotChatMarkLookup(bot)
   const homeKey = useMemo(() => folderWorkspaceKey(bot.folderWorkspaceId), [bot.folderWorkspaceId])
   const homeTabs = useAppStoreEntry('unifiedTabsByWorktree', homeKey)
   // A front tab of unknown host holds conservatively; one stamped with another host never does.
@@ -248,12 +251,12 @@ export function useBotSidebarOlderChats(input: {
     const unplaced = heldChats.has(null)
     const times = new Map(baseTimes)
     for (const [chatId] of baseTimes) {
-      if (unplaced || heldChats.has(chatId)) {
+      if (unplaced || heldChats.has(chatId) || isMarked(chatId)) {
         times.set(chatId, Number.POSITIVE_INFINITY)
       }
     }
     return times
-  }, [baseTimes, attentionIds, watched])
+  }, [baseTimes, attentionIds, watched, isMarked])
   const split = useMemo(() => {
     const shown = olderByBot.get(entryKey)
     // No fresh read, or the owner over or in the list (or not yet sampled on mount): only what was folded
