@@ -183,7 +183,23 @@ export function terminalThreadTitle(
     return generatedTitle
   }
   const title = tab.title?.trim()
+  // Rows without a status entry carry only a tab-level title; an unchanged default is no title.
   return title && title !== tab.defaultTitle?.trim() ? title : ''
+}
+
+/** What a row is called: its own title, else where it runs, else the placeholder. */
+export function threadRowTitle(
+  thread: Pick<AgentPaneThread, 'paneTitle' | 'repo' | 'worktree'>,
+  names: { home?: string; untitled: string }
+): string {
+  return (
+    thread.paneTitle.trim() ||
+    names.home ||
+    thread.worktree.displayName?.trim() ||
+    thread.worktree.branch?.trim() ||
+    thread.repo?.displayName?.trim() ||
+    names.untitled
+  )
 }
 
 export function placeUntitledChat(

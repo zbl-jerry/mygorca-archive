@@ -26731,7 +26731,8 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "봇 및 프로젝트 영역 크기 조정"
+      "resize": "봇 및 프로젝트 영역 크기 조정",
+      "resizeThreads": "봇 및 스레드 영역 크기 조정"
     },
     "projectsSection": {
       "collapse": "{{title}} 축소",

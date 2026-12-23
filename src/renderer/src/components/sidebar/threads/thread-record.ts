@@ -124,12 +124,8 @@ export function closedThread(
   const repo = findIndexedRepoOwnerForHost(store.repos, worktree.repoId, saved.host)
   const title = isUntitledTitle(saved.title, untitledTitle) ? '' : saved.title
   const cached = closedRows.get(saved)
-  if (
-    cached &&
-    cached.worktree === worktree &&
-    cached.repo === repo &&
-    cached.paneTitle === title
-  ) {
+  const sameTitle = cached?.paneTitle === title
+  if (cached && cached.worktree === worktree && cached.repo === repo && sameTitle) {
     return cached
   }
   const id = `history:${saved.key}`
@@ -229,10 +225,8 @@ export function pendingLaunchForPane(
   return undefined
 }
 
-function isUntitledTitle(title: string, untitledTitle?: string): boolean {
-  const trimmed = title.trim().toLowerCase()
-  return !trimmed || trimmed === untitledTitle?.trim().toLowerCase()
-}
+const isUntitledTitle = (title: string, untitledTitle?: string) =>
+  !title.trim() || title.trim().toLowerCase() === untitledTitle?.trim().toLowerCase()
 
 export function mergeThread(
   row: SavedThread,
@@ -256,10 +250,12 @@ export function mergeThread(
   const at = Math.max(old?.at ?? 0, prior?.at ?? 0, row.at)
   const priorPlaceholder = prior !== undefined && isUntitledTitle(prior.title, untitledTitle)
   const rowNamed = !isUntitledTitle(row.title, untitledTitle)
-  const title =
+  const chosen =
     prior && prior.at > row.at && !newTurn && !named && !(priorPlaceholder && rowNamed)
       ? prior.title
       : row.title
+  // A placeholder names nothing: stored as no title, the row stays untitled in every UI language.
+  const title = isUntitledTitle(chosen, untitledTitle) ? '' : chosen
   const reopenedAt = newTurn ? now : prior?.reopenedAt
   if (
     old &&

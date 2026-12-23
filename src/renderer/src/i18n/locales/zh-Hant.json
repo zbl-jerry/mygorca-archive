@@ -82,7 +82,8 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "調整 bots 與專案的大小"
+      "resize": "調整機器人與專案的大小",
+      "resizeThreads": "調整機器人與討論串的大小"
     },
     "projectsSection": {
       "collapse": "收合 {{title}}",

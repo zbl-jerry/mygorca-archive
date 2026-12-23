@@ -854,7 +854,8 @@
       "working": "Trabalhando"
     },
     "botsSplit": {
-      "resize": "Redimensionar bots e projetos"
+      "resize": "Redimensionar bots e projetos",
+      "resizeThreads": "Redimensionar bots e threads"
     },
     "agentMarkStack": {
       "summary": "{{agents}} · {{status}}"

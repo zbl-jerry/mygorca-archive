@@ -26778,7 +26778,8 @@
       "keptBodyDisplayOnly": "在这里打开“卡片显示”，选择要显示的内容。"
     },
     "botsSplit": {
-      "resize": "调整 bots 和项目区域的大小"
+      "resize": "调整 bots 和项目区域的大小",
+      "resizeThreads": "调整 bots 和对话区域的大小"
     },
     "projectsSection": {
       "collapse": "折叠 {{title}}",

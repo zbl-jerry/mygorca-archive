@@ -16,6 +16,7 @@ import {
   threadAgentStateLabel
 } from '../../activity/threads/activity-thread-presentation'
 import type { SidebarThread as AgentPaneThread } from './thread-history'
+import { threadRowTitle } from './sidebar-threads'
 import type { AgentListStatus as ActivityThreadStatusId } from '../../../../../shared/agent-status/presentation/agent-list-status'
 
 export function ThreadDoneButton({
@@ -90,15 +91,26 @@ export const ThreadCard = memo(function ThreadCard({
   const workspace = home
     ? t('threads.home', 'Home')
     : thread.worktree.displayName?.trim() || thread.worktree.branch?.trim()
-  const taskTitle =
-    thread.paneTitle.trim() || workspace || project || t('threads.untitled', 'New thread')
-  const location = [project, workspace !== project && workspace].filter(Boolean).join(' · ')
+  const taskTitle = threadRowTitle(thread, {
+    home: home ? t('threads.home', 'Home') : undefined,
+    untitled: t('threads.untitled', 'New thread')
+  })
+  // A row named after its place does not repeat that place in its subtitle or tooltip.
+  const repeats = (text: string | undefined) =>
+    Boolean(text) && !thread.paneTitle.trim() && text === taskTitle
+  const location = [project, workspace !== project && workspace]
+    .filter((text) => text && !repeats(text))
+    .join(' · ')
   const badgeRepo = display.projectBadge && thread.repo
   const showProject = Boolean(
-    project && (display.projectName || (display.workspaceName && !workspace))
+    project && !repeats(project) && (display.projectName || (display.workspaceName && !workspace))
   )
   const showWorkspace = Boolean(
-    display.workspaceName && !home && workspace && (!showProject || workspace !== project)
+    display.workspaceName &&
+    !home &&
+    workspace &&
+    !repeats(workspace) &&
+    (!showProject || workspace !== project)
   )
   const pending = !thread.latestEvent && !thread.currentAgentState && !thread.paneEntry
   const status = thread.saved?.pendingClose

@@ -96,7 +96,8 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "Resize bots and projects"
+      "resize": "Resize bots and projects",
+      "resizeThreads": "Resize bots and threads"
     },
     "projectsSection": {
       "collapse": "Collapse {{title}}",

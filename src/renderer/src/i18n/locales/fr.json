@@ -27423,7 +27423,8 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "Redimensionner les bots et les projets"
+      "resize": "Redimensionner les bots et les projets",
+      "resizeThreads": "Redimensionner les bots et les fils"
     },
     "projectsSection": {
       "collapse": "Réduire {{title}}",

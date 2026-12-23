@@ -28000,7 +28000,8 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "Ajustar el tamaño de las secciones de bots y proyectos"
+      "resize": "Ajustar el tamaño de las secciones de bots y proyectos",
+      "resizeThreads": "Ajustar el tamaño de las secciones de bots y hilos"
     },
     "projectsSection": {
       "collapse": "Contraer {{title}}",

@@ -45,7 +45,10 @@ import { SidebarBotsSplit } from './SidebarBotsSplit'
 import { SidebarProjectsListSlot } from './sidebar-projects-list-slot'
 import { SidebarContentViewport } from './SidebarContentViewport'
 import { SidebarSectionDragArea } from './SidebarSectionDragOverlay'
-import { sidebarCollapseLayout } from '../../../../shared/sidebar-section-layout'
+import {
+  foldedSectionFlags,
+  sidebarCollapseLayout
+} from '../../../../shared/sidebar-section-layout'
 import { sidebarSectionVisibility } from './sidebar-section-visibility'
 import { selectBotsEnabled } from '@/lib/bots-enabled'
 import { selectActivityInboxEnabled } from '@/lib/activity-center-enabled'
@@ -163,9 +166,10 @@ function Sidebar({
   const threadsEnabled = !setScoped && sectionsVisible.threads
   const threadsShown = mainList && sectionsVisible.threads
   const projectsHidden = mainList && !sectionsVisible.projects
-  const collapsedGroups = useAppStoreKey('collapsedGroups')
-  const layout = sidebarCollapseLayout({ botsShown, projectsHidden, threadsShown, collapsedGroups })
+  const folded = useAppStoreKey('collapsedGroups', foldedSectionFlags)
+  const layout = sidebarCollapseLayout({ botsShown, projectsHidden, threadsShown, folded })
   const { projectsCollapsed, botsOnly } = layout
+  const threadsAboveBots = sectionOrder.indexOf('threads') < sectionOrder.indexOf('bots')
   const sidebarRef = React.useCallback(
     (node: HTMLDivElement | null) => {
       containerRef.current = node
@@ -183,6 +187,7 @@ function Sidebar({
         projectsHidden={projectsHidden}
         standalone={botsOnly}
         projectsFirst={sidebarProjectsFirst}
+        siblingAbove={layout.projectsCollapsed ? threadsAboveBots : undefined}
       >
         <SidebarLoadingBoundary section="bots">
           <MainSidebarBotsSection.WithFallback

@@ -127,14 +127,15 @@ export function useThreadHistory(
       }
       records.set(row.pane, record)
       const list = record.done ? doneThreads : threads
+      // Only a saved title of its own renames the live row; a saved non-title leaves it as it is.
+      const savedTitle = Boolean(record.title) && record.title !== thread.paneTitle
       list.push(
-        record.at === thread.latestTimestamp && record.title === thread.paneTitle
+        record.at === thread.latestTimestamp && !savedTitle
           ? thread
           : {
               ...thread,
               latestTimestamp: record.at,
-              paneTitle: record.title,
-              ...(record.title !== thread.paneTitle && { untitledChat: false })
+              ...(savedTitle && { paneTitle: record.title, untitledChat: false })
             }
       )
     }
