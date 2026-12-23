@@ -8,7 +8,6 @@ import {
 import {
   BotItemsOwnerList,
   BotItemsOwnerMark,
-  BotItemsOwnerOpened,
   BotItemsOwnerShow,
   BotItemsOwnerSnooze,
   BotItemsOwnerStatus
@@ -22,6 +21,8 @@ import {
   mergeBotItemActivityMarks
 } from '../../../../shared/bots/bot-item-activity-marks'
 import { defineMethod } from '../core'
+import { BOT_ITEM_OWNER_EDIT_METHOD } from './bots-items-owner-edit'
+import { BOT_ITEM_OWNER_OPENED_METHOD } from './bots-items-owner-opened'
 import {
   currentBotItemMarkFacts,
   prunedBotItemActivityMarks,
@@ -38,7 +39,6 @@ import {
   itemMarksChange,
   itemsClearedOf,
   itemsClearToOf,
-  markItemsSeen,
   ownerActor
 } from './bots-items-owner-person'
 import { resolveItem } from './bots-items-write-support'
@@ -186,25 +186,6 @@ const SNOOZE = defineMethod({
   }
 })
 
-const OPENED = defineMethod({
-  name: 'bots.items.owner.opened',
-  permission: 'workspace',
-  share: SHARE_BY_BOT,
-  params: BotItemsOwnerOpened,
-  handler: async (params, context) => {
-    ownerActor(context)
-    const { runtime } = context
-    const requested =
-      params.seenEventId !== undefined ? parseBotItemEventId(params.seenEventId) : null
-    if (params.seenEventId !== undefined && requested === null) {
-      throw new BotItemError('invalid_argument', 'seenEventId takes an event id such as e41.')
-    }
-    const latest = await runtime.botItems.store().latestEventId(params.botId)
-    const target = requested !== null ? Math.min(requested, latest) : latest
-    return { seenEventId: await markItemsSeen(context, params.botId, target) }
-  }
-})
-
 // Activity's read / clear / unread per item, kept on the bot so the desktop, a paired desktop and the phone
 // agree; each person's own, as their seen mark is (`bots.items.owner.opened`).
 const MARK = defineMethod({
@@ -302,7 +283,8 @@ export const BOT_ITEMS_OWNER_METHODS = [
   SHOW,
   BOT_ITEM_OWNER_COMMENT_METHOD,
   STATUS,
+  BOT_ITEM_OWNER_EDIT_METHOD,
   SNOOZE,
-  OPENED,
+  BOT_ITEM_OWNER_OPENED_METHOD,
   MARK
 ]
