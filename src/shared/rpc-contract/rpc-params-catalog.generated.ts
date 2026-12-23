@@ -1185,7 +1185,9 @@ import {
   AgentTeamsPrepareLaunch,
   AgentTeamsTmuxCompat,
   TerminalCloseAll,
+  TerminalCodeBlockRunStarted,
   TerminalCreateParams,
+  TerminalRunCodeBlock,
   TerminalSetViewerColors,
   TerminalStopExact
 } from './terminal/terminal-unary-params'
@@ -2547,6 +2549,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'terminal.close': TerminalHandle,
   'terminal.closeAll': TerminalCloseAll,
   'terminal.closeTab': TerminalHandle,
+  'terminal.codeBlockRunStarted': TerminalCodeBlockRunStarted,
   'terminal.create': TerminalCreateParams,
   'terminal.createAgentSession': CreateAgentSessionParams,
   'terminal.ensureAgentSession': EnsureAgentSessionParams,
@@ -2570,6 +2573,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'terminal.resolvePane': TerminalResolvePane,
   'terminal.restoreFit': TerminalHandle,
   'terminal.reveal': TerminalReveal,
+  'terminal.runCodeBlock': TerminalRunCodeBlock,
   'terminal.send': TerminalSend,
   'terminal.setAutoRestoreFit': TerminalSetAutoRestoreFit,
   'terminal.setDisplayMode': TerminalSetDisplayMode,
