@@ -5,7 +5,6 @@ import { resolveCliCommandAsync } from '../../../shared/shell/command-resolution
 import { homedir } from 'node:os'
 import type { AgentSessionAccountHome } from '../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import type { resolveCliCommand } from '../../../shared/shell/command-resolution/node-cli-command-resolution'
-import { hasExplicitTuiLaunchCommand } from '../../../shared/agent-launch/startup/tui-agent-launch-command-override'
 import {
   resolveStructuredAgentCommand,
   resolveStructuredAgentCommandAsync,
@@ -28,6 +27,7 @@ import {
   withoutWindowsDriveMountDirs
 } from '../../wsl/filesystem/wsl-guest-windows-drive-path'
 import { STRUCTURED_CHILD_ENV_TO_DELETE } from '../../runtime/agent-session/environment/structured-session-child-env'
+import { hasBuiltinCommandSetting } from './acp-agent-id'
 import {
   inheritWindowsDiscoveryPath,
   readWindowsDiscoveryPath
@@ -81,7 +81,7 @@ export function resolveAcpLaunchCommand(
       resolveStructuredAgentCommand(spec.agent, settings, { pathEnv: searchPath, homePath }, stock)
     )
   const { managedRuntime } = spec
-  if (!managedRuntime || hasExplicitTuiLaunchCommand(settings, spec.agent)) {
+  if (!managedRuntime || hasBuiltinCommandSetting(settings, spec.agent)) {
     return resolve(pathEnv)
   }
   const pin = managedRuntime.pin()
@@ -119,7 +119,7 @@ export async function resolveAcpLaunchCommandAsync(
       )
     )
   const { managedRuntime } = spec
-  if (!managedRuntime || hasExplicitTuiLaunchCommand(settings, spec.agent)) {
+  if (!managedRuntime || hasBuiltinCommandSetting(settings, spec.agent)) {
     return resolve(pathEnv)
   }
   const pin = managedRuntime.pin()
@@ -263,7 +263,7 @@ export async function acpHostBackendInput(
   let commandResolutionError: Error | undefined
   const explicitCommand =
     !backend.spec.ignoreAgentCommandSetting &&
-    hasExplicitTuiLaunchCommand(settings, backend.spec.agent)
+    hasBuiltinCommandSetting(settings, backend.spec.agent)
   if (explicitCommand) {
     try {
       const resolved = await resolveAcpLaunchCommandAsync(backend.spec, env, {

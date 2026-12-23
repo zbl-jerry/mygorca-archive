@@ -7,9 +7,8 @@ import { chatReplyFollowUp } from './rpc/methods/orchestration/messaging/reply-f
 import type { SessionOptionValue } from '../../shared/native-chat/input/native-chat-session-options'
 import type { RuntimeLinearCommandSurface } from './integrations/linear/runtime-linear-command-surface'
 import { installRuntimeLinearCommandSurface } from './integrations/linear/runtime-linear-command-surface'
-import { publishNativeChatPreferenceChanges } from './agent-session/launch/runtime-native-chat-preference-events'
+import { followRuntimeSettings } from './client/settings/runtime-settings-subscribers'
 import { watchManualAccountSwitches } from './agent-session/installation/manual-switch-limited-agents'
-import { publishSettingsChanges } from './client/settings/runtime-settings-change-events'
 import { publishWorkspaceViewChanges } from './client/settings/runtime-workspace-view-change-events'
 import { syncPRAutoRefreshCadence } from '../github/pull-requests/refresh/pr-auto-refresh-cadence-sync'
 import { sidebarFactsRuntime } from './sidebar-inputs/orca-runtime-sidebar-temporal'
@@ -205,8 +204,7 @@ class OrcaRuntimeService extends OrcaRuntimeWithWindowOwnership {
     registerWorktreeCatalogRoutes(this.store, (repoId) => this.notifyPublishedCatalog(repoId))
     publishWorkspaceViewChanges(this.store, (event) => this.emitClientEvent(event))
     withBotHosts((bots) => bots.publishBotViewChanges(this.store, this))
-    publishNativeChatPreferenceChanges(this.store, (event) => this.emitClientEvent(event))
-    publishSettingsChanges(this.store, (event) => this.emitClientEvent(event))
+    followRuntimeSettings(this.store, (event) => this.emitClientEvent(event))
     watchManualAccountSwitches(this, this.store)
     this.wireActivityMarkChanges()
     announceAgentCliUpdatesFinished((event) => this.emitClientEvent(event))
