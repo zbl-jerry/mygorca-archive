@@ -6,7 +6,7 @@ type RightSidebarActivityVisibilityState = {
   isFolderWorkspace: boolean
   /** The workspace runs on an SSH host (directly or through its managed server) or a paired server. */
   hasRemoteHost: boolean
-  /** The workspace is a bot's home, whose page keeps only its own panels. */
+  /** Show the bot page. True on a bot's home, and on a workspace whose middle selection belongs to one of its chats. */
   isBot: boolean
   /** The workspace is a bot group's home: members' workers attach to each bot's own home, so its folder panels are always empty. */
   isGroupHome?: boolean

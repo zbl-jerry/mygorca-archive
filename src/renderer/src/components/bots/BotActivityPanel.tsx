@@ -31,6 +31,7 @@ import {
 import type { BotNeedsYouAsks } from './BotNeedsYouSection'
 import { BotUpcomingSection } from './BotUpcomingSection'
 import { useBotForWorkspace, useBotGroupForWorkspace } from './bot-workspace'
+import { useOwnedBot } from './use-bot-chat-follow'
 import { BotGroupItemsPanel } from './BotGroupItemsPanel'
 import { setBotSettingsPlace, useBotSettingsPlace } from './settings-view/bot-settings-place'
 import { BotSettingsView } from './settings-view/BotSettingsView'
@@ -80,7 +81,8 @@ function focusGearAfterClose(panel: HTMLElement | null): void {
  *  members' items, or the focused chat's workers. */
 export default function BotActivityPanel(): React.JSX.Element | null {
   const workspaceId = useAppStoreKey('activeWorktreeId')
-  const bot = useBotForWorkspace(workspaceId)
+  const ownedBot = useOwnedBot()
+  const bot = useBotForWorkspace(workspaceId) ?? ownedBot
   const group = useBotGroupForWorkspace(bot ? null : workspaceId)
   if (group) {
     return <BotGroupItemsPanel key={group.id} group={group} />

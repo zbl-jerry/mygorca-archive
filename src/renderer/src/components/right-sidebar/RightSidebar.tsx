@@ -1,20 +1,18 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSharedBotPendingBot } from '@/lib/shared-bot-pending-open'
 import { RightSidebarPendingBotChats } from './RightSidebarPendingBotChats'
-import { SidebarToggleIcon } from '@/components/icons/SidebarToggleIcon'
 import { useAppStore } from '@/store/index'
 import { useAppStoreFields, useAppStoreKey } from '@/store/use-app-store-keys'
 import { useShallow } from '@/store/shallow'
 import { cn } from '@/lib/class-names'
 import { useSidebarResize } from '@/hooks/useSidebarResize'
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from '@/components/ui/tooltip'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { DndContext, useSensor, useSensors, closestCenter } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { TabDragPointerSensor } from '../tab-group/drag/tab-drag-pointer-sensor'
 import { getTopActivityBarLayout } from './activity-bar/activity-bar-overflow'
 import { measureTabTitle } from './right-sidebar-tab-title-width'
-import { keepPaneFocusPressProps } from '@/lib/overlay-interaction/focus-keeping-press'
 import { TopActivityOverflowMenu } from './activity-bar/activity-bar-buttons'
 import { SortableActivityButton } from './activity-bar/sortable-activity-button'
 import {
@@ -24,7 +22,7 @@ import {
   reorderActivityOrders
 } from './activity-bar/activity-bar-arrangement'
 import { getActiveChecksStatus } from './checks-panel/status/active-checks-status'
-import { useShortcutLabel } from '@/lib/keyboard/useShortcutLabel'
+import { RightSidebarCloseButton } from './right-sidebar-close-button'
 import {
   RIGHT_SIDEBAR_MIN_WIDTH,
   selectRightSidebarActivityBarWidth
@@ -55,6 +53,11 @@ import {
   RIGHT_SIDEBAR_WINDOWS_TOP_ACTIVITY_STRIP_PADDING
 } from './layout/right-sidebar-titlebar-drag-regions'
 import { useRightSidebarBotActivityItems } from './activity-bar/use-right-sidebar-bot-activity-items'
+import {
+  BotChatFollowProvider,
+  useBotChatFollow,
+  useBotChatFollowTab
+} from '../bots/use-bot-chat-follow'
 import { useRightSidebarTabRouting } from './activity-bar/use-right-sidebar-tab-routing'
 import { useRightSidebarPanelWidth } from './layout/use-right-sidebar-panel-width'
 import { selectWorktreeCreationSurfaceShown } from '@/lib/workspace/creation/worktree-creation-surface'
@@ -74,7 +77,6 @@ function RightSidebarInner(): React.JSX.Element {
     platform: getRendererAppPlatform(),
     isWebClient: isPairedWebClientWindow()
   })
-  const rightSidebarShortcut = useShortcutLabel('sidebar.right.toggle')
   const rightSidebarOpen = useAppStoreKey('rightSidebarOpen')
   const rightSidebarTab = useAppStoreKey('rightSidebarTab')
   const routeRequestId = useAppStoreKey('rightSidebarRouteRequestId')
@@ -93,6 +95,7 @@ function RightSidebarInner(): React.JSX.Element {
   const activityBarPosition = useAppStoreKey('activityBarPosition')
   const setActivityBarPosition = appStoreActions.setActivityBarPosition
   const [topActivityStripWidth, setTopActivityStripWidth] = useState<number | null>(null)
+  const follow = useBotChatFollow()
   const {
     visibleItems: availableItems,
     activeFolderWorkspaceKey,
@@ -108,8 +111,11 @@ function RightSidebarInner(): React.JSX.Element {
     pluginSystemEnabled,
     pluginFetchStatus,
     installedPluginTabKeys,
-    isBotPage
+    isBotPage,
+    // A worker keeps Files selectable. Only the bot's own home leads with Home.
+    leadWithFirstTab: follow.onBotHome
   })
+  useBotChatFollowTab(selectActivityTab)
 
   const { order, botOrder, hidden } = useAppStoreFields(
     ['activityBarOrder', 'activityBarBotOrder', 'activityBarHidden'],
@@ -263,26 +269,9 @@ function RightSidebarInner(): React.JSX.Element {
     />
   ))
 
-  const closeButton = rightSidebarOpen ? (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className="sidebar-toggle mr-1"
-          onClick={toggleRightSidebar}
-          {...keepPaneFocusPressProps}
-          aria-label={t('auto.components.right.sidebar.index.e8e2e4ce74', 'Toggle right sidebar')}
-        >
-          <SidebarToggleIcon side="right" size={16} />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={6}>
-        {t('auto.components.right.sidebar.index.9fffaf17c1', 'Toggle right sidebar ({{value0}})', {
-          value0: rightSidebarShortcut
-        })}
-      </TooltipContent>
-    </Tooltip>
-  ) : null
+  const closeButton = (
+    <RightSidebarCloseButton open={rightSidebarOpen} onToggle={toggleRightSidebar} />
+  )
 
   const topActivityBarProps = {
     hasDesktopWindowChrome,
@@ -422,4 +411,12 @@ function RightSidebarInner(): React.JSX.Element {
   )
 }
 
-export default React.memo(RightSidebarInner)
+const RightSidebarInnerMemo = React.memo(RightSidebarInner)
+
+export default function RightSidebar(): React.JSX.Element {
+  return (
+    <BotChatFollowProvider>
+      <RightSidebarInnerMemo />
+    </BotChatFollowProvider>
+  )
+}
