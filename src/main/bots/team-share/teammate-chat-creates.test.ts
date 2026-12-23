@@ -2,9 +2,11 @@
 // from its creator: a teammate's (or work a teammate's chat started) lands in their own list only, an
 // unattributed one in no list, and the owner sees nothing of either. The owner's own chats and
 // workers, and the bot's answers to outsiders, land in the owner's tabs as they always did.
-import { afterEach, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { afterEach, expect, it, vi } from 'vitest'
 import { OWNER_ACTS_FOR, type BotRequestAsker } from '../../../shared/bots/bot-acts-for'
 import { startBotSession } from '../bot-chat-session'
+import { findReusableEmptyBotChat } from '../bot-start-options'
 import { runtimeBotConversations } from '../bot-conversations'
 import { ConnectorAsker } from '../../../shared/connector-asker-contract'
 import { closeStructuredAgentSessionChild } from '../../runtime/agent-session/lifecycle/structured-agent-session-close'
@@ -51,6 +53,37 @@ it('opens a Slack-linked teammate’s bot chat in their own list, its host row u
   expect(r.mineSaved()).toEqual([sessionId])
   expect(await r.hostChats()).toEqual([O])
   expect(r.host.isSessionTabVisible(sessionId)).toBe(false)
+})
+
+it('leaves the empty chat of a failed alwaysNew start to the next plain start', async () => {
+  const r = await rig()
+  stubUserData()
+  const sessionId = randomUUID()
+  // The chat is saved before its tab is published, so this start fails with the chat left behind.
+  const publish = vi
+    .spyOn(r.runtime, 'publishStructuredAgentSessionTab')
+    .mockRejectedValue(new Error('no tab'))
+  await expect(
+    startBotSession(r.runtime, bot(r), {
+      sessionId,
+      alwaysNew: true,
+      actsFor: { actsFor: [...OWNER_ACTS_FOR] },
+      message: { text: 'hello', clientMessageId: 'm1' },
+      beforeDelivery: () => false
+    })
+  ).rejects.toThrow()
+  publish.mockRestore()
+  expect(r.host.deps.store.getConversation(sessionId)).toBeTruthy()
+  expect(
+    findReusableEmptyBotChat(
+      [{ chatId: sessionId, empty: true }],
+      new Set([sessionId]),
+      { getRecord: () => ({ provider: bot(r).agent }) },
+      bot(r),
+      () => true,
+      { launchOptions: () => ({}), permissionMode: () => undefined }
+    )
+  ).toBe(sessionId)
 })
 
 it('places a teammate’s worker, and the helper it starts, in the teammate’s own list', async () => {
