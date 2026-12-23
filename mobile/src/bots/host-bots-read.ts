@@ -46,6 +46,9 @@ export type HostBotsRead =
   | {
       kind: 'bots'
       bots: PhoneBot[]
+      listedInstallationId?: string | null
+      listedRuntimeId?: string
+      listedEpoch?: string
       hideBotCreated: boolean
       view: BotSidebarView
       folders?: BotFolderMirror
@@ -115,6 +118,9 @@ export const botListEpoch = (
 // Scoped views share a client across relay returns. Detail readers need the listing's generation too.
 export const botRelayFeeds = new WeakMap<RpcClient, RelayHostsFeed>()
 
+export const botRelayFeed = (client: RpcClient) =>
+  botRelayFeeds.get(client) ?? botRelayFeeds.get(readViewBase(client))
+
 const installs = new WeakMap<readonly MobileRelayHost[], Map<string, string | null>>()
 export function relayInstall(feed: RelayHostsFeed | undefined, exec: string) {
   const hosts = feed?.getAllSnapshot()
@@ -166,7 +172,7 @@ export async function readHostBots(
   try {
     const exec = key.slice(key.indexOf('\n') + 1)
     const generation = () => {
-      const feed = botRelayFeeds.get(client) ?? botRelayFeeds.get(readViewBase(client))
+      const feed = botRelayFeed(client)
       const install = relayInstall(feed, exec)
       const returns = feed?.getServerReturns(exec)?.count
       return JSON.stringify([key, hostConnectionEpoch(client), install, returns])
@@ -210,12 +216,16 @@ export async function readHostBots(
       return { kind: 'unreadable' }
     }
     options?.beforeSend?.()
-    const feed = botRelayFeeds.get(client) ?? botRelayFeeds.get(readViewBase(client))
+    const feed = botRelayFeed(client)
+    const status = decodeHostStatusReply(statusReply)?.status
     const verifiedInstall =
-      decodeHostStatusReply(statusReply)?.status?.hostDescriptor?.installationId ??
-      relayInstall(feed, exec) ??
-      null
-    publishHostBots(key, read, source, verifiedInstall, botListEpoch(client, exec, feed))
+      status?.hostDescriptor?.installationId ?? relayInstall(feed, exec) ?? null
+    if (options && status?.runtimeId) {
+      read.listedRuntimeId = status.runtimeId
+    }
+    read.listedInstallationId = verifiedInstall
+    read.listedEpoch = botListEpoch(client, exec, feed)
+    publishHostBots(key, read, source, verifiedInstall, read.listedEpoch)
     noteListedBots(client, key, read.bots)
     return read
   } catch {

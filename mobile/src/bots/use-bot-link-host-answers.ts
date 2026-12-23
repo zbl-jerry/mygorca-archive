@@ -6,6 +6,7 @@ import {
 import { loadHostCatalog } from '../host-catalog/host-store'
 import type { RpcClient } from '../transport/rpc/rpc-client-contract'
 import type { HostProfile } from '../host-catalog/host-profile'
+import { useRpcClientContext } from '../transport/connection/client-context'
 import { useAllHostClients } from '../transport/connection/use-all-host-clients'
 import type { BotLinkHostAnswer } from '../../../src/shared/bots/bot-link-resolution'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../src/shared/execution-host/execution-host'
@@ -13,6 +14,7 @@ import { hostBotsKey } from './host-bots-read'
 import { hostConnectionEpoch } from '../query/host-status-query'
 import {
   readBotLinkComputerAnswers,
+  botLinkComputerIndex,
   withoutRelayedTwins,
   type BotLinkComputerAnswer
 } from './bot-link-host-reads'
@@ -33,20 +35,34 @@ export type BotLinkHostAnswers = {
 
 /** Every paired host's bots, and each server's it relays, once each paired host has answered or the
  *  wait ran out; null until then. An answer's `hostId` is the computer's `hostBotsKey`. */
-export function useBotLinkHostAnswers(): BotLinkHostAnswers {
+export function useBotLinkHostAnswers(botId?: string): BotLinkHostAnswers {
   const [hosts, setHosts] = useState<HostProfile[] | null>(null)
   const [answered, setAnswered] = useState<ReadonlyMap<string, BotLinkComputerAnswer[]>>(new Map())
-  const [waitOver, setWaitOver] = useState(false)
-  const startedRef = useRef(new Set<string>())
-  const discoveries = useRef(new Set<AbortController>())
+  const [settled, setSettled] = useState(false)
+  const ready = hosts !== null && settled
+  const discoveries = useRef(
+    new Map<
+      string,
+      { client: RpcClient; epoch: string; controller: AbortController | null } | null
+    >()
+  )
   const deadlinePassed = useRef(false)
   const catalogLoaded = useRef(false)
   const catalogFailed = useRef(false)
   const hostIds = useMemo(() => (hosts ?? NO_HOSTS).map((host) => host.id), [hosts])
+  const context = useRpcClientContext()
   const clients = useAllHostClients(hostIds)
 
   useEffect(() => {
     let live = true
+    const cancelDiscoveries = () => {
+      for (const [hostId, discovery] of discoveries.current) {
+        if (discovery) {
+          discovery.controller?.abort()
+          discoveries.current.delete(hostId)
+        }
+      }
+    }
     void loadHostCatalog()
       .then((catalog) => sortHostsByLastConnected(selectConnectableHostProfiles(catalog)))
       .catch(() => {
@@ -64,80 +80,148 @@ export function useBotLinkHostAnswers(): BotLinkHostAnswers {
       if (!catalogLoaded.current) {
         catalogFailed.current = true
       }
-      for (const controller of discoveries.current) {
-        controller.abort()
-      }
-      setWaitOver(true)
+      cancelDiscoveries()
+      setSettled(true)
       setHosts((known) => known ?? NO_HOSTS)
     }, BOT_LINK_HOST_WAIT_MS)
     return () => {
       live = false
       clearTimeout(timer)
-      for (const controller of discoveries.current) {
-        controller.abort()
+      cancelDiscoveries()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (ready || deadlinePassed.current) {
+      return
+    }
+    const unreachableHost = (hostId: string) => {
+      // A connection tick can arrive before React commits this answer.
+      discoveries.current.set(hostId, null)
+      setAnswered((previous) => new Map(previous).set(hostId, [unreachable(hostId)]))
+    }
+    for (const [hostId, pending] of discoveries.current) {
+      if (!pending?.controller || context.getExistingClient(hostId)) {
+        continue
       }
-    }
-  }, [])
-
-  // `clients` is rebuilt on every connection tick; reads outlive those renders, so only unmount drops them.
-  const mountedRef = useRef(true)
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
-
-  useEffect(() => {
-    const record = (hostId: string, answers: BotLinkComputerAnswer[]) => {
-      if (mountedRef.current) {
-        setAnswered((previous) => new Map(previous).set(hostId, answers))
+      // A replacement can be between retries with no registered client or open promise.
+      const state = context.getKnownState(hostId)
+      if (state === 'disconnected' || (state === null && !context.hasPendingAcquisition(hostId))) {
+        pending.controller.abort()
+        unreachableHost(hostId)
       }
     }
     for (const entry of clients) {
-      if (deadlinePassed.current || startedRef.current.has(entry.hostId)) {
+      const previous = discoveries.current.get(entry.hostId)
+      if (previous === null) {
         continue
       }
-      if (entry.state === 'auth-failed') {
-        startedRef.current.add(entry.hostId)
-        record(entry.hostId, [unreachable(entry.hostId)])
+      // A single Relay refusal can still recover on LAN. Only a confirmed rejection is terminal.
+      const pending = context.getPendingPath(entry.hostId)
+      if (
+        entry.state !== 'connected' &&
+        (pending === null || pending === 'relay') &&
+        (context.isPairingRejected(entry.hostId) ||
+          (entry.state === 'auth-failed' && entry.path !== 'relay'))
+      ) {
+        previous?.controller?.abort()
+        unreachableHost(entry.hostId)
       } else if (entry.state === 'connected') {
-        startedRef.current.add(entry.hostId)
-        const controller = new AbortController()
-        discoveries.current.add(controller)
+        // A transport handoff can replace the connection while the first list is still in flight.
         const epoch = hostConnectionEpoch(entry.client)
-        void readBotLinkComputerAnswers(entry.client, entry.hostId, { signal: controller.signal })
-          .then((answers) => {
-            if (!controller.signal.aborted && hostConnectionEpoch(entry.client) === epoch) {
-              record(entry.hostId, answers)
-            }
+        if (
+          previous?.client === entry.client &&
+          previous.epoch === epoch &&
+          !previous.controller?.signal.aborted
+        ) {
+          continue
+        }
+        previous?.controller?.abort()
+        // A host can restart after answering while a second host is still loading.
+        if (previous?.controller === null) {
+          setAnswered((answers) => {
+            const next = new Map(answers)
+            next.delete(entry.hostId)
+            return next
           })
-          .finally(() => discoveries.current.delete(controller))
+        }
+        const controller = new AbortController()
+        discoveries.current.set(entry.hostId, { client: entry.client, epoch, controller })
+        void readBotLinkComputerAnswers(entry.client, entry.hostId, {
+          signal: controller.signal
+        }).then((answers) => {
+          if (
+            controller.signal.aborted ||
+            context.getExistingClient(entry.hostId) !== entry.client ||
+            hostConnectionEpoch(entry.client) !== epoch
+          ) {
+            return
+          }
+          // A retained client can recover before the deadline, even before a pending path is known.
+          if (
+            answers.length === 1 &&
+            answers[0]?.answer.kind === 'unreachable' &&
+            entry.client.getState() !== 'connected'
+          ) {
+            controller.abort()
+            return
+          }
+          discoveries.current.set(entry.hostId, { client: entry.client, epoch, controller: null })
+          setAnswered((prior) => new Map(prior).set(entry.hostId, answers))
+        })
       }
     }
-  }, [clients])
+    // A completed host may still be changing transports when the final answer arrives.
+    if (
+      hosts?.every(({ id }) => {
+        const item = discoveries.current.get(id)
+        return (
+          answered.has(id) &&
+          (item === null ||
+            (item?.controller === null &&
+              item.client === context.getExistingClient(id) &&
+              item.client.getState() === 'connected' &&
+              item.epoch === hostConnectionEpoch(item.client)))
+        )
+      })
+    ) {
+      setSettled(true)
+    }
+  }, [clients, context, ready, answered, hosts])
 
   const computers = useMemo(
     () =>
-      new Map(
-        withoutRelayedTwins(
-          (hosts ?? NO_HOSTS).flatMap((host) => answered.get(host.id) ?? [unreachable(host.id)])
-        ).map((entry) => [entry.key, entry])
+      botLinkComputerIndex(
+        (hosts ?? NO_HOSTS).flatMap((host) => {
+          const result = answered.get(host.id)
+          return result &&
+            (!ready || context.getExistingClient(host.id)?.getState() === 'connected')
+            ? result
+            : [unreachable(host.id)]
+        })
       ),
-    [hosts, answered]
+    [hosts, answered, ready, context]
   )
-  const ready = hosts !== null && (waitOver || hosts.every((host) => answered.has(host.id)))
   // Keyed on readiness, not the deadline: a deadline passing after every host answered must not
   // hand the resolver new answers, which would abort its open and start it again.
   const answers = useMemo(
     () =>
-      ready ? [...computers.values()].map(({ key, answer }) => ({ hostId: key, answer })) : null,
-    [ready, computers]
+      ready
+        ? withoutRelayedTwins([...computers.values()], botId).map(({ key, answer }) => ({
+            hostId: key,
+            answer
+          }))
+        : null,
+    [ready, computers, botId]
   )
 
-  const clientFor = (hostId: string) =>
-    clients.find((entry) => entry.hostId === hostId)?.client ?? null
-  return { hosts: hosts ?? NO_HOSTS, answers, computers, clientFor, failed: catalogFailed.current }
+  return {
+    hosts: hosts ?? NO_HOSTS,
+    answers,
+    computers,
+    clientFor: context.getExistingClient,
+    failed: catalogFailed.current
+  }
 }
 
 function unreachable(pairedHostId: string): BotLinkComputerAnswer {

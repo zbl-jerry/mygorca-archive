@@ -4,7 +4,11 @@ import { hostConnectionEpoch, readHostStatusReply } from '../query/host-status-q
 import { readProbedHostStatus } from '../transport/connection/host-status-probe-operations'
 import { BOTS_SESSION_LINKS_RUNTIME_CAPABILITY } from '../../../src/shared/bot-runtime-capabilities'
 import type { RpcClient } from '../transport/rpc/rpc-client-contract'
-import type { BotLinkComputerAnswer } from './bot-link-host-reads'
+import {
+  botLinkRoute,
+  withoutRelayedTwins,
+  type BotLinkComputerAnswer
+} from './bot-link-host-reads'
 import type { BotSessionLinkTarget } from './bot-link-target'
 import type { HostBot } from './host-bots-read'
 import { botHomeLinksRead } from './host-bots-operations'
@@ -40,9 +44,62 @@ export async function locateBotSessionLink(
   target: BotSessionLinkTarget,
   computers: readonly BotLinkComputerAnswer[],
   clientFor: (pairedHostId: string) => RpcClient | null,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  deadline = Infinity
 ): Promise<BotSessionLocation | { kind: 'missing' | 'ambiguous' }> {
-  const answers = await Promise.all(
+  const location = (answer: BotSessionLocation) =>
+    answer.kind === 'open' ? answer.session : answer.home
+  let remaining = computers
+  let next = withoutRelayedTwins(
+    remaining.filter((entry) => clientFor(entry.pairedHostId)?.getState() === 'connected'),
+    target.botId
+  )
+  const matches = new Map<string | BotLinkComputerAnswer, BotSessionLocation>()
+  let recoveryUntil: number | undefined
+  while (next.length && !signal?.aborted) {
+    const timeoutMs = Math.min(15_000, (recoveryUntil ?? deadline) - performance.now())
+    if (timeoutMs <= 0) {
+      break
+    }
+    const answers = await locateOnComputers(next, target, clientFor, signal, timeoutMs)
+    for (const answer of answers) {
+      if (answer && location(answer).current()) {
+        const { computer } = location(answer)
+        matches.set(botLinkRoute(computer) ?? computer, answer)
+      }
+    }
+    for (const [key, answer] of matches) {
+      if (!location(answer).current()) {
+        matches.delete(key)
+      }
+    }
+    if (next.length === remaining.length) {
+      break
+    }
+    // A different route may have dropped while we waited. Only try each route once.
+    const tried = new Set(next)
+    remaining = remaining.filter((entry) => !tried.has(entry))
+    recoveryUntil ??= Math.min(deadline, performance.now() + 15_000)
+    next = withoutRelayedTwins(
+      remaining.filter((entry) => {
+        const previous = matches.get(botLinkRoute(entry) ?? entry)
+        return !previous || previous.kind === 'failed'
+      }),
+      target.botId
+    )
+  }
+  const [match] = matches.values()
+  return matches.size === 1 && match ? match : { kind: matches.size > 1 ? 'ambiguous' : 'missing' }
+}
+
+function locateOnComputers(
+  computers: readonly BotLinkComputerAnswer[],
+  target: BotSessionLinkTarget,
+  clientFor: (pairedHostId: string) => RpcClient | null,
+  signal: AbortSignal | undefined,
+  timeoutMs: number
+) {
+  return Promise.all(
     computers.map(async (computer): Promise<BotSessionLocation | null> => {
       const bot =
         computer.answer.kind === 'bots'
@@ -170,19 +227,11 @@ export async function locateBotSessionLink(
                 }
               : { kind: 'home', home }
           },
-          { signal }
+          { signal, timeoutMs }
         )
       } catch {
         return current() ? { kind: 'failed', home } : null
       }
     })
   )
-  const matches = answers.filter(
-    (answer): answer is BotSessionLocation =>
-      answer !== null && (answer.kind === 'open' ? answer.session : answer.home).current()
-  )
-  const [match] = matches
-  return matches.length === 1 && match
-    ? match
-    : { kind: matches.length > 1 ? 'ambiguous' : 'missing' }
 }

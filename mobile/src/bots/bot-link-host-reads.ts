@@ -1,11 +1,12 @@
 // A bot link's answers from one paired computer: its own bots, and each server it relays.
-import type { BotLinkHostAnswer } from '../../../src/shared/bots/bot-link-resolution'
+import type { BotLinkHostAnswer, BotLinkMatch } from '../../../src/shared/bots/bot-link-resolution'
 import {
   LOCAL_EXECUTION_HOST_ID,
   type ExecutionHostId
 } from '../../../src/shared/execution-host/execution-host'
 import { readHostStatusReply, hostConnectionEpoch } from '../query/host-status-query'
 import { readProbedHostStatus } from '../transport/connection/host-status-probe-operations'
+import type { BotLinkHostAnswers } from './use-bot-link-host-answers'
 import type { RpcClient } from '../transport/rpc/rpc-client-contract'
 import {
   relaysToServers,
@@ -29,6 +30,9 @@ export type BotLinkComputerAnswer<A extends BotLinkAnswer = BotLinkAnswer> = {
   /** A relayed server's name; the paired computer's own name is its profile's. */
   serverLabel?: string
   installationId?: string
+  runtimeId?: string
+  separateRuntime?: true
+  installationEpoch?: string
   answer: A
 }
 
@@ -56,7 +60,26 @@ export async function readBotLinkComputerAnswers(
             }
           }
         }
-        return await readBotComputerAnswers(client, pairedHostId, options)
+        const entries = await readBotComputerAnswers(client, pairedHostId, options)
+        for (const entry of entries) {
+          if (entry.answer.kind !== 'bots') {
+            continue
+          }
+          // A relay's catalog may still name the previous process after a restart.
+          entry.runtimeId = entry.answer.listedRuntimeId
+          if (entry.executionHost === LOCAL_EXECUTION_HOST_ID) {
+            continue
+          }
+          const id = entry.answer.listedInstallationId
+          entry.installationId ??= id ?? undefined
+          if (entry.installationId) {
+            entry.installationEpoch = entry.answer.listedEpoch
+          }
+          if (id && id !== entry.installationId) {
+            entry.answer = { kind: 'unreadable' }
+          }
+        }
+        return entries
       },
       { ...lifetime, timeoutMs: lifetime.timeoutMs ?? 10_000 }
     )
@@ -142,17 +165,48 @@ export async function readBotComputerAnswers(
   return [own, ...answers]
 }
 
-/** A server paired directly and also relayed is one computer: its direct answer stands. A server
- *  two computers relay is one too: the first relay that lists its bots and can make one there stands,
- *  else the first that lists them, else the first. */
-export function withoutRelayedTwins<T extends BotLinkComputerAnswer>(answers: readonly T[]): T[] {
-  const direct = new Set(
-    answers.flatMap((entry) =>
-      entry.executionHost === LOCAL_EXECUTION_HOST_ID && entry.installationId
-        ? [entry.installationId]
-        : []
-    )
-  )
+// A copied store can have the same installation ID on two running computers.
+export function botLinkComputerIndex(entries: BotLinkComputerAnswer[]) {
+  const byInstallation = new Map<string, BotLinkComputerAnswer[]>()
+  for (const entry of entries) {
+    const id = entry.installationId
+    if (id) {
+      const group = byInstallation.get(id)
+      if (group) {
+        group.push(entry)
+      } else {
+        byInstallation.set(id, [entry])
+      }
+    }
+  }
+  const computers = new Map(entries.map((entry) => [entry.key, entry]))
+  for (const group of byInstallation.values()) {
+    if (group.length === 1) {
+      continue
+    }
+    const direct = group.filter((entry) => entry.executionHost === LOCAL_EXECUTION_HOST_ID)
+    const runtimes = new Set(group.map((entry) => entry.runtimeId).filter(Boolean))
+    if (runtimes.size > 1 || (direct.length > 1 && direct.some((entry) => !entry.runtimeId))) {
+      for (const entry of group) {
+        computers.set(entry.key, { ...entry, separateRuntime: true })
+      }
+    }
+  }
+  return computers
+}
+
+export function botLinkRoute(entry: BotLinkComputerAnswer) {
+  if (!entry.separateRuntime) {
+    return entry.installationId && `installation:${entry.installationId}`
+  }
+  return JSON.stringify([entry.installationId, entry.runtimeId, entry.runtimeId ? null : entry.key])
+}
+
+/** Two inventories can disagree during a handoff. Prefer a route listing this bot, then a direct one. */
+export function withoutRelayedTwins<T extends BotLinkComputerAnswer>(
+  answers: readonly T[],
+  botId?: string
+): T[] {
   // A relay passes bots.create on only when its own build takes it.
   const relaysCreate = new Set(
     answers.flatMap((entry) =>
@@ -163,29 +217,75 @@ export function withoutRelayedTwins<T extends BotLinkComputerAnswer>(answers: re
         : []
     )
   )
-  const rank = (entry: T): number =>
-    entry.answer.kind !== 'bots'
-      ? 0
-      : 'takesCreate' in entry.answer &&
-          entry.answer.takesCreate === true &&
-          relaysCreate.has(entry.pairedHostId)
-        ? 2
-        : 1
-  const chosen = new Map<string, T>()
+  const rank = (entry: T): number => {
+    const direct = entry.executionHost === LOCAL_EXECUTION_HOST_ID
+    if (entry.answer.kind !== 'bots') {
+      return direct ? 1 : 0
+    }
+    if (botId && !entry.answer.bots.some((bot) => bot.id === botId)) {
+      return direct ? 3 : 2
+    }
+    if (direct) {
+      return 6
+    }
+    return 'takesCreate' in entry.answer &&
+      entry.answer.takesCreate === true &&
+      relaysCreate.has(entry.pairedHostId)
+      ? 5
+      : 4
+  }
+  const chosen = new Map<string, { entry: T; rank: number }>()
   for (const entry of answers) {
-    const id = entry.installationId
-    if (entry.executionHost === LOCAL_EXECUTION_HOST_ID || !id || direct.has(id)) {
+    const id = botLinkRoute(entry)
+    if (!id) {
       continue
     }
-    const kept = chosen.get(id)
-    if (!kept || rank(entry) > rank(kept)) {
-      chosen.set(id, entry)
+    const priority = rank(entry)
+    if (priority > (chosen.get(id)?.rank ?? -1)) {
+      chosen.set(id, { entry, rank: priority })
     }
   }
-  return answers.filter(
-    (entry) =>
-      entry.executionHost === LOCAL_EXECUTION_HOST_ID ||
-      !entry.installationId ||
-      chosen.get(entry.installationId) === entry
-  )
+  return answers.filter((entry) => {
+    const id = botLinkRoute(entry)
+    return !id || chosen.get(id)?.entry === entry
+  })
+}
+
+export function liveAlternate(
+  computer: BotLinkComputerAnswer,
+  { computers, clientFor }: Pick<BotLinkHostAnswers, 'computers' | 'clientFor'>,
+  botId?: string
+) {
+  if (!computer.installationId) {
+    return
+  }
+  let fallback: BotLinkComputerAnswer | undefined
+  for (const entry of computers.values()) {
+    if (
+      entry !== computer &&
+      botLinkRoute(entry) === botLinkRoute(computer) &&
+      entry.answer.kind === 'bots' &&
+      clientFor(entry.pairedHostId)?.getState() === 'connected'
+    ) {
+      if (!botId || entry.answer.bots.some((bot) => bot.id === botId)) {
+        return entry
+      }
+      fallback ??= entry
+    }
+  }
+  return fallback
+}
+
+export function liveBotMatch(match: BotLinkMatch, routes: BotLinkHostAnswers): BotLinkMatch {
+  const computer = routes.computers.get(match.hostId)
+  if (computer && routes.clientFor(computer.pairedHostId)?.getState() !== 'connected') {
+    const other = liveAlternate(computer, routes, match.bot.id)
+    if (other?.answer.kind === 'bots') {
+      const bot = other.answer.bots.find((candidate) => candidate.id === match.bot.id)
+      if (bot) {
+        return { hostId: other.key, bot }
+      }
+    }
+  }
+  return match
 }
