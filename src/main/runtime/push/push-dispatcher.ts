@@ -7,15 +7,22 @@ import type { MobileNotificationEvent } from './notifications/runtime-mobile-not
 import { isAgentSessionQuestionAttentionKey } from '../../../shared/agent-session/view/agent-session-attention'
 import {
   PushBurstSlots,
+  pushAlertId,
   pushBurstHolder,
   pushBurstSubject,
+  mirrorCoverage,
+  type MirrorCoverage,
   type ExecutionHostPushCoverage
 } from './push-burst-slots'
-import type { PushGatewayClient, PushSendNotification } from './push-gateway-client'
+import type {
+  PushCoverageWindow,
+  PushGatewayClient,
+  PushSendNotification
+} from './push-gateway-client'
 import { PushOutcomeCounters } from './push-outcome-counters'
-import {
-  NOTIFICATION_PUSH_COVERAGE_MAX_DIGESTS,
-  type NotificationPushCoverageRequest
+import type {
+  PushCoverageRequest,
+  PushCoverageResult
 } from '../../../shared/rpc-contract/notifications/notifications-params'
 import {
   buildMobilePushNotificationPayload,
@@ -50,13 +57,14 @@ type PushDispatcherOptions = {
   onRegistrationsDropped?: () => void
 }
 
-export type PushCoverageRequest = NotificationPushCoverageRequest
+export type { PushCoverageRequest }
 
-const NO_COVERAGE: ReadonlySet<string> = new Set()
-const NOTHING_QUEUED: ReadonlySet<string> = new Set()
+const NOTHING_QUEUED: ReadonlyMap<string, PushCoverageWindow> = new Map()
 
 export class PushDispatcher {
   private readonly slots = new PushBurstSlots()
+  // A first renewal keeps the initial version (undefined). A switch suspends it (null) until confirmed.
+  private readonly recipientVersions = new Map<string, symbol | null | undefined>()
   private readonly outcomes = new PushOutcomeCounters()
   private stopped = false
   private readonly client: Pick<PushGatewayClient, 'send'>
@@ -93,49 +101,65 @@ export class PushDispatcher {
     if (this.stopped || this.deliveryMode === 'disabled') {
       return
     }
-    const executionHost = event.type === 'notification' ? event.executionHost : undefined
-    const tokenDigests = executionHost
-      ? livePushTargets(this.registry.listDevices(), Date.now()).flatMap(({ registration }) =>
-          registration.tokenDigest && allowsMobilePushDelivery(registration.filter, event)
-            ? [registration.tokenDigest]
-            : []
-        )
-      : []
-    if (!this.coverage || event.type !== 'notification' || !executionHost || !tokenDigests.length) {
-      this.send(event, NO_COVERAGE)
+    const answer =
+      event.type === 'notification' && this.coverage
+        ? mirrorCoverage(this.registry, event, this.coverage)
+        : undefined
+    if (!answer) {
+      this.send(event)
       return
     }
-    // A mirrored session's own host may already have pushed the phones it has; this copy is for the rest.
-    void this.coverage
-      .ask(executionHost, {
-        // Phones past the cap are not asked about, so they keep this desktop's copy.
-        tokenDigests: tokenDigests.slice(0, NOTIFICATION_PUSH_COVERAGE_MAX_DIGESTS),
-        subject: pushBurstSubject(event)
-      })
-      .catch((error: unknown) => {
-        console.warn('[push] Could not ask the execution host which phones it pushes:', error)
-        return NO_COVERAGE
-      })
-      .then((covered) => {
-        if (!this.stopped) {
-          this.send(event, covered)
-        }
-      })
+    void answer.then((covered) => {
+      if (!this.stopped) {
+        this.send(event, covered)
+      }
+    })
+  }
+
+  // An accepted token switch invalidates older receipts, even if the local save fails.
+  suspendCoverage(registrationId: string): void {
+    this.setRecipientVersion(registrationId, null)
+  }
+
+  beginRegistration(deviceId: string, tokenDigest: string): () => void {
+    return this.slots.beginRegistration(this.registry, deviceId, tokenDigest)
+  }
+
+  confirmCoverage(registrationId: string): void {
+    if (this.recipientVersions.get(registrationId) === null) {
+      this.setRecipientVersion(registrationId, Symbol())
+    } else if (!this.recipientVersions.has(registrationId)) {
+      this.setRecipientVersion(registrationId, undefined)
+    }
+  }
+
+  private setRecipientVersion(registrationId: string, version: symbol | null | undefined): void {
+    const current = new Set(
+      this.registry.listDevices().map((row) => row.pushRegistration?.registrationId)
+    )
+    for (const id of this.recipientVersions.keys()) {
+      if (!current.has(id)) {
+        this.recipientVersions.delete(id)
+      }
+    }
+    this.recipientVersions.set(registrationId, version)
   }
 
   /** Of these phones, the ones a push the gateway took already holds the subject's slot for. */
-  async coveredTokenDigests(request: PushCoverageRequest): Promise<string[]> {
+  async coveredTokenDigests(request: PushCoverageRequest): Promise<PushCoverageResult> {
     return !this.stopped && this.deliveryMode !== 'disabled'
-      ? this.slots.coveredDigests(this.registry.listDevices(), request, Date.now())
-      : []
+      ? this.slots.coveredDigests(this.registry, request, this.recipientVersions)
+      : { coveredTokenDigests: [] }
   }
 
-  private send(event: MobileNotificationEvent, covered: ReadonlySet<string>): void {
+  private send(event: MobileNotificationEvent, covered?: MirrorCoverage): void {
     try {
       const plan = this.planSend(event, covered)
       if (!plan) {
         return
       }
+      const alertId =
+        event.type === 'notification' && !event.executionHost ? pushAlertId(event) : undefined
       for (const sound of [true, false]) {
         const targets = plan.targets.filter(
           (target) => (target.registration.filter.sound !== false) === sound
@@ -148,14 +172,26 @@ export class PushDispatcher {
             0
           )
           for (const { slot, registration } of batch) {
-            if (slot) {
-              this.slots.recordDelivery(
-                slot,
-                queued.then((ids) =>
-                  ids.has(registration.registrationId) ? registration.tokenDigest : undefined
-                )
-              )
+            const { registrationId, tokenDigest } = registration
+            const version = this.recipientVersions.get(registrationId)
+            if (!slot || version === null) {
+              continue
             }
+            const receipt = queued.then((receipts) => {
+              const coverage = receipts.get(registrationId)
+              return (
+                coverage && {
+                  ...coverage,
+                  digest: tokenDigest,
+                  registrationId,
+                  version,
+                  silent: !sound
+                }
+              )
+            })
+            // A restart can leave the previous token on disk after the gateway changed it.
+            const confirmed = this.recipientVersions.has(registrationId)
+            this.slots.recordDelivery(slot, receipt, confirmed ? alertId : undefined)
           }
         }
       }
@@ -166,7 +202,7 @@ export class PushDispatcher {
 
   private planSend(
     event: MobileNotificationEvent,
-    covered: ReadonlySet<string>
+    covered?: MirrorCoverage
   ): { targets: PushTarget[]; notification: PushSendNotification } | null {
     if (event.type === 'dismiss') {
       const target = event.dismissedDelivery ?? event
@@ -201,7 +237,7 @@ export class PushDispatcher {
       const { deviceId, registration } = target
       if (
         !allowsMobilePushDelivery(registration.filter, event) ||
-        (registration.tokenDigest !== undefined && covered.has(registration.tokenDigest))
+        this.slots.isCovered(target, covered, this.recipientVersions)
       ) {
         return []
       }
@@ -230,7 +266,7 @@ export class PushDispatcher {
     targets: readonly PushTarget[],
     notification: PushSendNotification,
     attempt: number
-  ): Promise<ReadonlySet<string>> {
+  ): Promise<ReadonlyMap<string, PushCoverageWindow>> {
     if (this.stopped) {
       return NOTHING_QUEUED
     }
@@ -256,7 +292,13 @@ export class PushDispatcher {
         return NOTHING_QUEUED
       }
       if (result.ok) {
+        const queued = new Map<string, PushCoverageWindow>()
+        // A retry can replay a queued verdict after the worker has abandoned the batch.
+        const coverage = attempt === 0 && result.coverage ? result.coverage : { expiresAt: 0 }
         for (const entry of result.results) {
+          if (entry.status === 'queued') {
+            queued.set(entry.registrationId, coverage)
+          }
           if (entry.status === 'error' || entry.status === 'rate_limited') {
             this.outcomes.record(entry.status)
           }
@@ -264,11 +306,7 @@ export class PushDispatcher {
         if (dropDeadPushRegistrations(this.registry, targets, result.results)) {
           this.onRegistrationsDropped?.()
         }
-        return new Set(
-          result.results.flatMap((entry) =>
-            entry.status === 'queued' ? [entry.registrationId] : []
-          )
-        )
+        return queued
       }
       this.outcomes.record(result.reason)
       // Retry transport misses once; an identical refused payload will be refused again.

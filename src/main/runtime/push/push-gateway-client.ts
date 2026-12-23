@@ -14,7 +14,6 @@ import {
   PUSH_REQUEST_DEADLINE_MS,
   readPushGatewayJson,
   type PushGatewayFailure,
-  type PushGatewayResponse,
   type PushGatewayResult
 } from './push-gateway-response'
 import { PushGatewaySession } from './push-gateway-session'
@@ -37,6 +36,8 @@ const SendResponseSchema = lazyZodSchema(() =>
 )
 
 export type PushSendResult = z.infer<typeof SendResponseSchema>['results'][number]
+
+export type PushCoverageWindow = { expiresAt: number; origin?: number }
 
 export type PushSendNotification = {
   kind?: 'alert' | 'dismiss' | 'badge'
@@ -63,21 +64,24 @@ type PushGatewayClientOptions = {
   now?: () => number
 }
 
-type AuthorizedResponse = { ok: true; response: Response; token: string } | PushGatewayFailure
+type GatewayRequestFailure = PushGatewayFailure & { unknownOutcome?: true }
+type AuthorizedResponse = { ok: true; response: Response; token: string } | GatewayRequestFailure
 
 export class PushGatewayClient {
   private readonly origin: string
   private readonly fetchImpl: typeof globalThis.fetch
   private readonly session: PushGatewaySession
+  private readonly now: () => number
 
   constructor(options: PushGatewayClientOptions) {
     this.origin = new URL(options.gatewayUrl).origin
     this.fetchImpl = options.fetch ?? mainSessionFetch
+    this.now = options.now ?? Date.now
     this.session = new PushGatewaySession({
       origin: this.origin,
       keypair: options.keypair,
       fetchImpl: this.fetchImpl,
-      now: options.now ?? Date.now
+      now: this.now
     })
   }
 
@@ -96,7 +100,7 @@ export class PushGatewayClient {
     platform: MobilePushPlatform
     token: string
     apnsEnvironment?: MobilePushApnsEnvironment
-  }): Promise<PushGatewayResult<{ registrationId: string }>> {
+  }): Promise<{ ok: true; registrationId: string } | GatewayRequestFailure> {
     const response = await this.authorized('/v1/devices', {
       method: 'POST',
       body: {
@@ -107,8 +111,17 @@ export class PushGatewayClient {
         ...(input.apnsEnvironment ? { apnsEnvironment: input.apnsEnvironment } : {})
       }
     })
+    if (!response.ok) {
+      return response
+    }
     const parsed = await readPushGatewayJson(response, RegisterResponseSchema)
-    return parsed.ok ? { ok: true, registrationId: parsed.value.registrationId } : parsed
+    if (parsed.ok) {
+      return { ok: true, registrationId: parsed.value.registrationId }
+    }
+    // A broken success response or upstream error can hide an accepted registration.
+    return response.response.ok || response.response.status >= 500
+      ? { ...parsed, unknownOutcome: true }
+      : parsed
   }
 
   async deleteDevice(registrationId: string): Promise<boolean> {
@@ -126,7 +139,11 @@ export class PushGatewayClient {
   async send(input: {
     registrationIds: readonly string[]
     notification: PushSendNotification
-  }): Promise<PushGatewayResult<{ results: readonly PushSendResult[] }>> {
+  }): Promise<
+    PushGatewayResult<{ results: readonly PushSendResult[]; coverage?: PushCoverageWindow }>
+  > {
+    const startedAt = this.now()
+    const origin = startedAt - performance.now()
     const response = await this.authorized('/v1/send', {
       method: 'POST',
       body: {
@@ -135,14 +152,31 @@ export class PushGatewayClient {
         notification: input.notification
       }
     })
+    if (!response.ok) {
+      return response
+    }
     const parsed = await readPushGatewayJson(response, SendResponseSchema)
-    return parsed.ok ? { ok: true, results: parsed.value.results } : parsed
+    if (!parsed.ok) {
+      return parsed
+    }
+    // HTTP Date rounds down to seconds. Count the remaining gateway lifetime from before the request.
+    const gatewayTime = Date.parse(response.response.headers.get('date') ?? '')
+    const expiresAt = input.notification.expiresAt
+    const coverageExpiresAt =
+      expiresAt && Number.isFinite(gatewayTime)
+        ? expiresAt - Math.max(0, gatewayTime + 1000 - startedAt)
+        : 0
+    return {
+      ok: true,
+      results: parsed.value.results,
+      coverage: { expiresAt: coverageExpiresAt, origin }
+    }
   }
 
   private async authorized(
     path: string,
     init: { method: string; body?: unknown }
-  ): Promise<PushGatewayResponse> {
+  ): Promise<AuthorizedResponse> {
     const first = await this.sendAuthorized(path, init, null)
     if (!first.ok || first.response.status !== 401) {
       return first
@@ -180,7 +214,7 @@ export class PushGatewayClient {
       })
       return { ok: true, response, token: outcome.session.token }
     } catch {
-      return { ok: false, reason: 'unreachable' }
+      return { ok: false, reason: 'unreachable', unknownOutcome: true }
     }
   }
 }
