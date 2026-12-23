@@ -72,7 +72,8 @@ export const localBotHomeFilesystem: BotHomeFilesystem = {
   replaceText: async (path, expected, text) =>
     (
       await writeLocalTextFileWithDiskPrecondition(path, text, {
-        expectedSignature: getDiskBaselineSignature(expected)
+        expectedSignature: getDiskBaselineSignature(expected),
+        expectedSignatureKind: 'decoded-text'
       })
     ).ok,
   reserveDirectory: async (path) => {
