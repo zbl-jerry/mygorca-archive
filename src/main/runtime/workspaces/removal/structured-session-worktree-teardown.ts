@@ -11,6 +11,7 @@ import {
 } from '../../../../shared/execution-host/execution-host'
 import { STILL_LIVE_DETAIL_PREFIX } from '../../../../shared/worktree/removal/removal'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import { afterTabsHidden } from '../../../native-chat/agent-session-wire/host/structured-agent-session-host-tabs'
 import {
   observeStructuredSession,
   structuredSessionCloseSettled
@@ -251,6 +252,7 @@ async function retireCapturedWorkspaceTabs(
   runtime?: StructuredSessionSurfaceRuntime
 ): Promise<void> {
   let admitted: CapturedWorkspaceTab[] = []
+  let hidden: (() => void) | undefined
   try {
     await host.deps.store.hideSessionTabs(() => {
       admitted = surfaces.filter(
@@ -258,7 +260,10 @@ async function retireCapturedWorkspaceTabs(
           getStructuredAgentSessionHost() === host &&
           structuredSessionSurfaceIsCurrent(host, sessionId, surface, runtime)
       )
-      return admitted.map(({ sessionId }) => sessionId)
+      const ids = admitted.map(({ sessionId }) => sessionId)
+      // The same settles as a single hide (setStructuredAgentSessionTabVisibility): before and after the commit.
+      hidden = ids.length ? host.deps.onSessionTabsHiding?.(ids) : undefined
+      return ids
     })
   } catch {
     for (const { sessionId, surface } of admitted) {
@@ -269,6 +274,7 @@ async function retireCapturedWorkspaceTabs(
   if (!admitted.length || getStructuredAgentSessionHost() !== host) {
     return
   }
+  afterTabsHidden(host, admitted[0].sessionId, hidden)
   host.finishHiddenSessionTabs(admitted.map(({ sessionId }) => sessionId))
   for (let i = 0; i < admitted.length; i++) {
     // Each hidden notice can synchronously scan active dispatches.

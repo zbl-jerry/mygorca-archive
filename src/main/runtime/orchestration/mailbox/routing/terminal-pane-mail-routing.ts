@@ -30,8 +30,7 @@ import {
   structuredSessionIdleEdgeMailboxes,
   type StructuredMailboxCustody
 } from './structured-session-mail-target'
-import { closedChatWorkersForSession } from '../../workers/lifecycle/chat-assignee'
-import { OPERATOR_CLOSE_EXIT_CAUSE } from '../../../../../shared/terminal/pty/lifecycle/terminal-exit-cause'
+import { settleClosingChats } from '../../workers/lifecycle/ended-chat'
 import { resolveTerminalIdentityFromProbes } from '../../../terminal/identity/terminal-identity-probe'
 import { observeChatWorkerWorking } from '../../workers/turn-stops/chat-worker-turn-stops'
 import { physicalWorkspaceOf } from '../../../../../shared/workspace/identity/person-workspace-key'
@@ -228,17 +227,17 @@ export abstract class OrcaRuntimeWithGetPtyRecordForPaneKey extends RuntimeSlept
     structuredSessionIdleEdgeMailboxes(sessionId, openDb).forEach(deliver)
   }
 
-  /** A closed chat ends its workers' Dispatches as a closed terminal does; /clear successors retain their work. */
-  onStructuredSessionTabHidden(sessionId: string): void {
+  /** Chats whose tabs are about to close for good hold no more work; /clear predecessors and bot chats
+   *  keep theirs. Settles again once the hide commits, for work admitted while it was being written. */
+  onStructuredSessionTabsHiding(sessionIds: readonly string[]): (() => void) | undefined {
     try {
-      const db = this.getExistingOrchestrationDb()
-      for (const worker of db ? closedChatWorkersForSession(sessionId, db) : []) {
-        this.failActiveDispatchOnExit(worker.handle, worker.paneKey, OPERATOR_CLOSE_EXIT_CAUSE)
-      }
+      const openDb = () => this.getExistingOrchestrationDb()
+      const store = this.store
+      const deps = { ...this.workerTurnStopReportDeps, bots: () => store?.getBots?.() }
+      return settleClosingChats(openDb, this.getRuntimeId(), sessionIds, deps)
     } catch (error) {
-      console.warn('[orchestration] settling a closed chat worker failed', {
-        error: error instanceof Error ? error.message : String(error)
-      })
+      console.warn('[orchestration] settling a closing chat failed', sessionIds[0], error)
+      return undefined
     }
   }
 

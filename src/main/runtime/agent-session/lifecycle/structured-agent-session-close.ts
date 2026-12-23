@@ -264,7 +264,6 @@ export async function retireCapturedStructuredSessionSurface(
   const obsolete = new Error('Chat tab was replaced')
   try {
     await host.setSessionTabVisibility(sessionId, false, undefined, {
-      deferHiddenNotice: true,
       ...(background ? { background } : {}),
       check: () => {
         if (!current()) {
@@ -310,7 +309,6 @@ export function finishCapturedTabRetirement(
       if (presentation) {
         runtime?.removeCapturedStructuredSessionSavedTabs(sessionId, presentation.saved)
       }
-      host.notifySessionTabHidden?.(sessionId)
     }
   } catch (error) {
     const scope = 'tab-close-presentation-cleanup'
