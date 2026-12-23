@@ -4,6 +4,7 @@ import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
 import { Button } from '@/components/ui/button'
 import { ShortcutKeyCombo } from '@/components/ui/ShortcutKeyCombo'
 import { useTranslate } from '@/i18n/use-translate'
+import { useAppStoreEntry } from '@/store/use-app-store-keys'
 import { getShortcutPlatform } from '@/lib/keyboard/shortcut-platform'
 import { isScreenSubmitShortcut } from '@/lib/keyboard/screen-submit-shortcut'
 import type { NativeChatComposerHandle } from '../native-chat/composer/native-chat-composer-types'
@@ -16,6 +17,7 @@ import {
 } from '../../../../shared/agent-launch/picker/agent-launch-picker'
 import { formatKeybinding } from '../../../../shared/keybindings/formatting'
 import { AgentLaunchModelButton } from './AgentLaunchModelButton'
+import { ProjectAccountRow, projectAccountSaveKey } from './ProjectAccountRow'
 import { agentSurfaceName } from './AgentLaunchPickerTriggerLabel'
 import { terminalPendingLabel } from './launch-menu/new-tab-agent-menu-model'
 
@@ -129,7 +131,11 @@ export function AgentLaunchCard({
   )
   // Enter launches the default way; a Launch button names its own before it submits the prompt.
   const surface = useRef(entry.defaultSurface)
-  const blocked = (next: AgentPickerSurface) => next === 'terminal' && Boolean(terminalBlocked)
+  // An account pick still saving holds every launch but keeps the prompt editable.
+  const accountSaving =
+    useAppStoreEntry('projectAccountPinSaves', projectAccountSaveKey(entry)) === 'saving'
+  const blocked = (next: AgentPickerSurface) =>
+    accountSaving || (next === 'terminal' && Boolean(terminalBlocked))
   const launch = (next: AgentPickerSurface): void => {
     if (disabled || blocked(next)) {
       return
@@ -189,12 +195,17 @@ export function AgentLaunchCard({
           />
         </Suspense>
       </div>
+      <ProjectAccountRow {...{ entry, disabled }} />
       <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
         <AgentLaunchModelButton
           {...{ entry, draft, getDraft, disabled, onDraftChange }}
           onClosed={() => composer.current?.focus()}
         />
-        <AgentLaunchSurfaceButtons {...{ entry, disabled, terminalBlocked }} onLaunch={launch} />
+        <AgentLaunchSurfaceButtons
+          {...{ entry, terminalBlocked }}
+          disabled={disabled || accountSaving}
+          onLaunch={launch}
+        />
       </div>
     </div>
   )

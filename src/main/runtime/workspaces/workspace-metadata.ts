@@ -1,4 +1,8 @@
 import type {
+  AgentAccountPinUpdates,
+  RepoAgentAccountField
+} from '../../../shared/agent-accounts/agent-account-pin'
+import type {
   RemoteFetchResult,
   RemoteTrackingBase
 } from '../repositories/runtime-remote-fetch-controller'
@@ -6,10 +10,8 @@ import type { WorktreeBaseStatusEvent } from '../../../shared/worktree/base-refs
 import type { WorktreeMeta } from '../../../shared/worktree/meta-types'
 import type { MobileDiffReviewMutation } from '../../../shared/file-review/diff-comment-types'
 import type { GitPushTarget, WorkspaceBotOwner } from '../../../shared/worktree/types'
-import {
-  persistRuntimeManagedWorktreeSortOrder,
-  updateRuntimeManagedWorktreeMetadata
-} from './metadata/runtime-managed-worktree-metadata'
+import { updateRuntimeManagedWorktreeMetadata } from './metadata/runtime-managed-worktree-metadata'
+import { persistRuntimeManagedWorktreeSortOrder } from './metadata/runtime-managed-worktree-sort-order'
 import { releaseBotHomeOwners } from './metadata/release-bot-home-owners'
 import type { CrossStoreParentRef } from '../../../shared/worktree/lineage-types'
 import { RuntimeWorktreeReviewBase } from './metadata/runtime-worktree-review-base'
@@ -96,18 +98,19 @@ export abstract class RuntimeWorkspaceMetadata extends RuntimeWorktreeReviewBase
   /** A teammate's write leaves the owner's unread mark (rule 6). */
   async updateManagedWorktreeMeta(
     worktreeSelector: string,
-    requested: Omit<Partial<WorktreeMeta>, 'pushTarget'> & {
-      pushTarget?: GitPushTarget | null
-      /** Paired Hand to bot owner stamp; verified against this store's installationId. */
-      handedOverBotOwner?: WorkspaceBotOwner
-      lineage?: {
-        parentWorktree?: string
-        matchFolderWorkspaces?: boolean
-        crossStoreParent?: CrossStoreParentRef
-        crossStoreParentIsBotHome?: true
-        noParent?: boolean
-      }
-    } & MobileDiffReviewMutation,
+    requested: Omit<Partial<WorktreeMeta>, 'pushTarget' | RepoAgentAccountField> &
+      AgentAccountPinUpdates & {
+        pushTarget?: GitPushTarget | null
+        /** Paired Hand to bot owner stamp; verified against this store's installationId. */
+        handedOverBotOwner?: WorkspaceBotOwner
+        lineage?: {
+          parentWorktree?: string
+          matchFolderWorkspaces?: boolean
+          crossStoreParent?: CrossStoreParentRef
+          crossStoreParentIsBotHome?: true
+          noParent?: boolean
+        }
+      } & MobileDiffReviewMutation,
     writer: RpcCallerScope | undefined
   ) {
     if (!this.store) {
