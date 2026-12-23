@@ -22,10 +22,9 @@ import type * as acpProtocol from '../generated/acp-protocol.generated'
 import type { AcpAuthErrorClassifier } from './acp-auth-error-classifier'
 import type { AcpConversationBackend } from './acp-conversation-backend-contract'
 
-type AcpAuthObservedLaunch = Pick<AcpStructuredLaunch, 'antigravityChatAuth'> &
-  Partial<Pick<AcpStructuredLaunch, 'command' | 'env' | 'envToDelete' | 'defaultEnv'>> & {
-    prefixArgs?: readonly string[]
-  }
+type AcpAuthObservedLaunch = Pick<AcpStructuredLaunch, 'antigravityChatAuth'> & {
+  prefixArgs?: readonly string[]
+} & Partial<Pick<AcpStructuredLaunch, 'command' | 'env' | 'envToDelete' | 'defaultEnv'>>
 
 export type AcpSessionCompactionRun = {
   launch: Pick<AcpStructuredLaunch, 'command' | 'prefixArgs' | 'env' | 'envToDelete'>
@@ -214,6 +213,10 @@ export type AcpLaunchSpec = AcpToolFreeStore & {
   /** Installed only on request, then kept at its pin when it `updatesToPin`; takes precedence over
    *  PATH and excludes `minimumVersions`. */
   managedRuntime?: ManagedRuntime
+  /** This agent runs its tools without asking the client for approval. */
+  autonomousTools?: true
+  /** Text-only even before the first handshake. */
+  imagePrompts?: false
   /** Agent-enforced modes; Orca does not answer its permission requests. */
   permissionModeConfig?: {
     /** Oldest CLI version whose ACP session advertises this selector; older supported CLIs
