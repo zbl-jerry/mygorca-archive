@@ -17,8 +17,9 @@ import { withGitCatFileBatchPoolSuspended } from '../../source-control/diffs/git
 import { deleteBranchAfterWorktreeRemoval, localBranchExists } from './worktree-branch-removal'
 import {
   includeCommitsSinceListing,
-  preserveDetachedHeadAfterWorktreeRemoval,
-  readDetachedHeadBeforeRemoval
+  preserveDetachedHead,
+  prepareDetachedHead,
+  type DetachedHead
 } from './detached-worktree-head-preservation'
 import { invalidateWslLinkedWorktreeGitRouting } from '../../command-runner/host-routing/wsl-linked-worktree-git-routing'
 
@@ -113,7 +114,7 @@ async function performRemoveWorktree(
   const branchName = normalizeLocalBranchRef(removedWorktree?.branch ?? '')
   const branchHead = removedWorktree?.head ?? ''
   // Failed-creation rollback (forceBranchDelete) discards its checkout; user deletes keep detached commits.
-  let detachedHead = branchName || options.forceBranchDelete ? '' : branchHead
+  let detached: DetachedHead = { head: branchName || options.forceBranchDelete ? '' : branchHead }
 
   // Enforce locks even for callers that bypass IPC/runtime preflight.
   assertWorktreeUnlockedForRemoval(removedWorktree ?? undefined)
@@ -133,11 +134,10 @@ async function performRemoveWorktree(
     args.push('--force')
   }
   args.push('--', worktreePath)
-  const listedPath =
+  const targetPath =
     removedWorktree && 'path' in removedWorktree && typeof removedWorktree.path === 'string'
       ? removedWorktree.path
-      : undefined
-  const targetPath = listedPath ?? worktreePath
+      : worktreePath
   const combinedSignal = combineRemovalSignals(options.signal, options.checkoutDeleteSignal)
   const cleanupOptions = combinedSignal
     ? { ...options, signal: combinedSignal, force }
@@ -151,14 +151,14 @@ async function performRemoveWorktree(
       await removeMarkerlessWorktreeDirectly(repoPath, targetPath, cleanupOptions)
       return
     }
-    detachedHead = await readDetachedHeadBeforeRemoval(targetPath, detachedHead, options)
+    detached = await prepareDetachedHead(repoPath, targetPath, removedWorktree, options)
     if (usesNativeWindowsRemoval(worktreePath, options)) {
       await removeWindowsCheckout(repoPath, worktreePath, force, {
         ...options,
         knownRemovedWorktree: await includeCommitsSinceListing(
           repoPath,
           removedWorktree,
-          detachedHead,
+          detached.head,
           options
         )
       })
@@ -203,13 +203,13 @@ async function performRemoveWorktree(
   })
 
   if (!branchName) {
-    return detachedHead
+    return detached.head && !detached.preserved
       ? runKeyedSerializedOperation(branchCleanupQueueByRepo, repoPath, () =>
           withSpan('worktree.remove.detached_head_preserve', () =>
-            preserveDetachedHeadAfterWorktreeRemoval(repoPath, worktreePath, detachedHead, options)
+            preserveDetachedHead(repoPath, worktreePath, detached.head, options)
           )
         )
-      : { branchDeleted: false, branchDeleteOutcome: 'detached' }
+      : (detached.preserved ?? { branchDeleted: false, branchDeleteOutcome: 'detached' })
   }
   if (options.deleteBranch === false) {
     return { branchDeleted: false, branchDeleteOutcome: 'skipped' }

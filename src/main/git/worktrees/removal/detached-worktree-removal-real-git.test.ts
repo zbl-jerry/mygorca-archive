@@ -227,6 +227,31 @@ describe('deleting a detached worktree against the real Git binary', () => {
     expect(await git(['rev-parse', `refs/heads/${branchName}`], repoPath)).toBe(sha)
   })
 
+  it('keeps a resolution that the apply backend records as a pick before the next conflict', async () => {
+    await git(['checkout', '-q', '-b', 'feat'], detachedPath)
+    for (const cwd of [detachedPath, repoPath]) {
+      for (const file of ['seed.txt', 'second.txt']) {
+        await writeFile(join(cwd, file), cwd === repoPath ? 'main\n' : 'feature\n')
+        await git(['add', file], cwd)
+        await git(['commit', '-qm', file], cwd)
+      }
+    }
+    await expect(git(['rebase', '--apply', 'main'], detachedPath)).rejects.toThrow()
+    await writeFile(join(detachedPath, 'seed.txt'), 'resolved\n')
+    await git(['add', 'seed.txt'], detachedPath)
+    await expect(
+      git(['-c', 'core.editor=true', 'rebase', '--continue'], detachedPath)
+    ).rejects.toThrow()
+    const sha = await git(['rev-parse', 'HEAD'], detachedPath)
+    expect(await git(['show', 'HEAD:seed.txt'], detachedPath)).toBe('resolved')
+
+    await removeWorktree(repoPath, detachedPath, true)
+
+    expect(
+      await git(['rev-parse', `refs/heads/detached-scratch-${sha.slice(0, 7)}`], repoPath)
+    ).toBe(sha)
+  })
+
   it('creates no branch when rolling back a failed creation', async () => {
     await commitInDetached('work.txt')
     const before = await localBranches()

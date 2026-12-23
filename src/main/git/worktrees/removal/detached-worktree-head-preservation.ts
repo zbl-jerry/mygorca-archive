@@ -1,70 +1,158 @@
+import { join } from 'node:path'
+import { readGitAdminFile } from '../../../../shared/git/metadata/git-common-directory'
 import type { RemoveWorktreeResult } from '../../../../shared/worktree/create-types'
+import {
+  differentCheckoutAtPathError,
+  unconfirmedCheckoutAtPathError
+} from '../../../../shared/worktree/removal/removal'
 import { getRuntimePathBasename } from '../../../../shared/file-access/cross-platform-path'
 import { sanitizeBranchSlug } from '../../../../shared/source-control/ai/naming/branch-name-from-work'
 import { CHECKPOINT_REFS_PREFIX } from '../../../native-chat/checkpoints/git-checkpoint-env'
+import { isFullGitObjectId } from '../../refs/resolution/commit-object-ref'
 import { gitExecFileAsync } from '../../command-runner/git-exec-file'
-import {
-  readRebaseRunFiles,
-  readRebasingBranch
-} from '../../source-control/mutations/rebase-continue'
+import { resolveGitDir } from '../../source-control/resolve-git-dir'
 import { resolveUniqueBranchName } from '../checkout/branch-rename'
-import { type RemoveWorktreeOptions, gitExecOptions } from '../worktree-operation-options'
+import {
+  type RemoveWorktreeOptions,
+  gitExecOptions,
+  normalizeLocalBranchRef
+} from '../worktree-operation-options'
 
-/** Re-read inside the delete slot: teardown after the caller's listing can still commit on the detached HEAD. */
-export async function readDetachedHeadBeforeRemoval(
+async function readCheckoutHead(
   worktreePath: string,
-  listedHead: string,
   options: RemoveWorktreeOptions
-): Promise<string> {
-  if (!listedHead) {
-    return ''
-  }
-  // A branch paused mid-rebase lists as detached, but the branch still holds its commits.
-  if (await holdsOnlyRebaseCopies(worktreePath, options).catch(() => false)) {
-    return ''
-  }
-  try {
-    // Read only this checkout (a full listing scales with every worktree); an empty prefix proves Git did not discover a parent repo.
-    const [prefix, head] = (
-      await gitExecFileAsync(
-        ['rev-parse', '--show-prefix', 'HEAD'],
-        gitExecOptions(worktreePath, options)
-      )
-    ).stdout.split(/\r?\n/)
-    return prefix === '' && head ? head : listedHead
-  } catch {
-    return listedHead
-  }
+): Promise<string | null> {
+  // An empty prefix proves Git did not discover a parent repo.
+  const [prefix, head] = (
+    await gitExecFileAsync(
+      ['rev-parse', '--show-prefix', 'HEAD'],
+      gitExecOptions(worktreePath, options)
+    )
+  ).stdout.split(/\r?\n/)
+  return prefix === '' && head && isFullGitObjectId(head) ? head : null
 }
 
-// HEAD reflog lines like `<oid> rebase (pick): <title>` or `<oid> pull --rebase (pick): <title>`.
-const MADE_BY_REBASE = /^\w+ (?:rebase|pull .*\(\w+\): )/
+export type DetachedHead = { head: string; preserved?: RemoveWorktreeResult }
 
-/** True when a branch is paused mid-rebase and the rebase itself made every commit it added. */
+/** Re-read in the delete slot: teardown can still commit on the detached HEAD. */
+export async function prepareDetachedHead(
+  repoPath: string,
+  worktreePath: string,
+  listed: RemoveWorktreeOptions['knownRemovedWorktree'],
+  options: RemoveWorktreeOptions
+): Promise<DetachedHead> {
+  if (options.forceBranchDelete || !listed) {
+    return { head: '' }
+  }
+  const gitDir = await resolveGitDir(worktreePath, options)
+  const read = async (file: string) =>
+    (await readGitAdminFile(join(gitDir, file), options.signal))?.trim()
+  const head = listed.branch ? '' : await readCheckoutHead(worktreePath, options).catch(() => null)
+  for (const dir of ['rebase-merge', 'rebase-apply']) {
+    const orig = await read(`${dir}/orig-head`)
+    if (orig === undefined) {
+      continue
+    }
+    if (listed.branch) {
+      // A checkout can return to its branch without removing a paused rebase's files.
+      const current = await gitExecFileAsync(
+        ['symbolic-ref', '-q', 'HEAD'],
+        gitExecOptions(worktreePath, options)
+      ).catch(() => null)
+      if (current?.stdout.trim() !== `refs/heads/${normalizeLocalBranchRef(listed.branch)}`) {
+        throw differentCheckoutAtPathError(worktreePath)
+      }
+    }
+    if (!isFullGitObjectId(orig)) {
+      throw unconfirmedCheckoutAtPathError(worktreePath)
+    }
+    const [onto, ref, stash] = await Promise.all(
+      ['onto', 'head-name', 'autostash'].map((name) => read(`${dir}/${name}`))
+    )
+    if (stash !== undefined && !isFullGitObjectId(stash)) {
+      throw unconfirmedCheckoutAtPathError(worktreePath)
+    }
+    const exec = gitExecOptions(repoPath, options)
+    // Like rebase --quit, keep an autostash that would otherwise disappear with the Git directory.
+    if (stash) {
+      await gitExecFileAsync(
+        ['stash', 'store', '-m', 'autostash', stash],
+        gitExecOptions(worktreePath, options)
+      )
+    }
+    const tip = ref?.startsWith('refs/heads/')
+      ? await gitExecFileAsync(['rev-parse', '--verify', ref], exec).catch(() => null)
+      : null
+    const original =
+      tip?.stdout.trim() === orig
+        ? undefined
+        : await preserveDetachedHead(repoPath, worktreePath, orig, options, true)
+    if (listed.branch) {
+      return { head: '' }
+    }
+    // The apply backend also logs a hand-resolved --continue as a pick.
+    const copies =
+      dir === 'rebase-merge' &&
+      head &&
+      onto &&
+      isFullGitObjectId(onto) &&
+      (await holdsOnlyRebaseCopies(worktreePath, options, head, onto).catch(() => false)) &&
+      (await isHeadHeldByDurableRef(onto, exec, true))
+    const latest = await readCheckoutHead(worktreePath, options)
+    if (!latest || (await read(`${dir}/orig-head`)) !== orig) {
+      throw differentCheckoutAtPathError(worktreePath)
+    }
+    if (copies && latest === head) {
+      return { head: '', preserved: original }
+    }
+    const current = await preserveDetachedHead(repoPath, worktreePath, latest, options, true)
+    if ((await readCheckoutHead(worktreePath, options)) !== latest) {
+      throw differentCheckoutAtPathError(worktreePath)
+    }
+    return { head: latest, preserved: current.preservedBranch ? current : (original ?? current) }
+  }
+  return { head: head ?? listed.head }
+}
+
 async function holdsOnlyRebaseCopies(
   worktreePath: string,
-  options: RemoveWorktreeOptions
+  options: RemoveWorktreeOptions,
+  head: string,
+  onto: string
 ): Promise<boolean> {
-  const branch = await readRebasingBranch(worktreePath, options)
-  const onto = branch && (await readRebaseRunFiles(worktreePath, options)).onto
-  if (!onto) {
-    return false
+  // Require a continuous chain back to onto. Keep the tip if history is missing or too long.
+  const { stdout } = await gitExecFileAsync(
+    [
+      'reflog',
+      'show',
+      '--max-count=256',
+      '--no-show-signature',
+      '--format=%H%x09%P%x09%gs',
+      'HEAD',
+      '--'
+    ],
+    gitExecOptions(worktreePath, options)
+  )
+  let expected = head
+  for (const line of stdout.split(/\r?\n/)) {
+    if (expected === onto) {
+      return true
+    }
+    const [commit, parent, action] = line.split('\t', 3)
+    if (
+      commit !== expected ||
+      !parent ||
+      !isFullGitObjectId(parent) ||
+      !action ||
+      !/^(?:rebase(?: \(orca [a-f0-9]{8}\))?|pull --rebase(?: [^:]*)?) \((?:pick|edit)\): /.test(
+        action
+      )
+    ) {
+      return false
+    }
+    expected = parent
   }
-  const execOptions = gitExecOptions(worktreePath, options)
-  const added = await gitExecFileAsync(
-    ['rev-list', 'HEAD', '--not', onto, `refs/heads/${branch}`, '--'],
-    execOptions
-  )
-  const reflog = await gitExecFileAsync(
-    ['reflog', 'show', '--no-show-signature', '--format=%H %gs', 'HEAD', '--'],
-    execOptions
-  )
-  const entries = reflog.stdout.split(/\r?\n/)
-  // Newest first: the last entry of a commit names the command that made it.
-  return added.stdout
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .every((oid) => MADE_BY_REBASE.test(entries.findLast((entry) => entry.startsWith(oid)) ?? ''))
+  return expected === onto
 }
 
 /** Teardown may commit on a detached HEAD: expect that HEAD only while it holds the listed commit. */
@@ -89,15 +177,16 @@ export async function includeCommitsSinceListing<T extends { head: string }>(
   return { ...listed, head }
 }
 
-/** A detached checkout has no branch to keep, so park commits no ref holds on a new one. Run after removal so the checkout's own HEAD no longer counts. */
-export async function preserveDetachedHeadAfterWorktreeRemoval(
+/** A detached checkout has no branch to keep, so park commits no ref holds on a new one. */
+export async function preserveDetachedHead(
   repoPath: string,
   worktreePath: string,
   head: string,
-  options: RemoveWorktreeOptions
+  options: RemoveWorktreeOptions,
+  beforeRemoval = false
 ): Promise<RemoveWorktreeResult> {
   const execOptions = gitExecOptions(repoPath, options)
-  if (await isHeadHeldByDurableRef(head, execOptions)) {
+  if (await isHeadHeldByDurableRef(head, execOptions, beforeRemoval)) {
     return { branchDeleted: false, branchDeleteOutcome: 'detached' }
   }
   const folder = sanitizeBranchSlug(getRuntimePathBasename(worktreePath)).slice(0, 40)
@@ -109,15 +198,21 @@ export async function preserveDetachedHeadAfterWorktreeRemoval(
     ''
   )
   if (!branchName) {
+    if (beforeRemoval) {
+      throw new Error(`Could not reserve a branch for paused rebase ${head}.`)
+    }
     return unsavedDetachedHeadResult(head, `no free branch name starting with "${baseName}"`)
   }
   try {
     // The empty old value makes Git refuse to move a branch created since the name was picked.
     await gitExecFileAsync(['update-ref', `refs/heads/${branchName}`, head, ''], execOptions)
   } catch (error) {
+    if (beforeRemoval) {
+      throw error
+    }
     return unsavedDetachedHeadResult(head, error)
   }
-  console.warn(`[git] Preserved detached HEAD ${head} of a removed worktree on "${branchName}"`)
+  console.warn(`[git] Preserved detached HEAD ${head} on "${branchName}"`)
   return {
     branchDeleted: false,
     branchDeleteOutcome: 'detached',
@@ -138,7 +233,8 @@ function unsavedDetachedHeadResult(head: string, reason: unknown): RemoveWorktre
 
 async function isHeadHeldByDurableRef(
   head: string,
-  execOptions: ReturnType<typeof gitExecOptions>
+  execOptions: ReturnType<typeof gitExecOptions>,
+  beforeRemoval: boolean
 ): Promise<boolean> {
   try {
     // Cheap check first: a walk over every ref costs seconds in repos with ~100k refs.
@@ -166,6 +262,8 @@ async function isHeadHeldByDurableRef(
         head,
         '--not',
         `--exclude=${CHECKPOINT_REFS_PREFIX}/*`,
+        // Neither the paused HEAD nor a temporary autostash will keep the original commits.
+        ...(beforeRemoval ? ['--single-worktree', '--exclude=refs/stash'] : []),
         '--all'
       ],
       execOptions
