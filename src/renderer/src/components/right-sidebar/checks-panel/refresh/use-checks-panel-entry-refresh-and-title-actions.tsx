@@ -112,7 +112,7 @@ export function useChecksPanelEntryRefreshAndTitleActions(
       if (
         isGitLabReviewContext ||
         activeReview?.provider === 'bitbucket' ||
-        linkedBitbucketPR !== null
+        linkedBitbucketPR != null
       ) {
         void fetchHostedReviewForBranch(repo.path, branch, {
           force: true,
