@@ -2,7 +2,7 @@ import type { Store } from '../../persistence/loading-store/store'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
 import type { VoiceSettings } from '../../../shared/speech/speech-types'
 
-export type RuntimeStore = {
+export type RuntimeStore = Partial<Pick<Store, 'listAutomations' | 'listSavedPipelines'>> & {
   getRepos: Store['getRepos']
   getSshTargets?: Store['getSshTargets']
   getSshTarget?: Store['getSshTarget']
@@ -120,7 +120,6 @@ export type RuntimeStore = {
   onUIChanged?: Store['onUIChanged']
   updateUI?: Store['updateUI']
   recordFeatureInteraction?: Store['recordFeatureInteraction']
-  listAutomations?: Store['listAutomations']
   listAutomationsForScope?: Store['listAutomationsForScope']
   assertAutomationOwnerFence?: Store['assertAutomationOwnerFence']
   automationOwnerPrecondition?: Store['automationOwnerPrecondition']

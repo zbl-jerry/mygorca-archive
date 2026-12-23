@@ -8,6 +8,7 @@ import {
   resolveHelpPath,
   validateCommandAndFlags
 } from './arguments/args'
+import { getPresentStringFlag } from './arguments/flags'
 import { specPaths } from './discovery/command-spec'
 import { readOrcaCliVersion } from './cli-version'
 import { dispatch } from './dispatch/dispatch'
@@ -150,7 +151,10 @@ export async function runCliMain(
       )
     }
     const ignoreRemoteSelection =
-      onCallersOrca || ignoresRemoteSelection(parsed.commandPath, parsed.flags)
+      onCallersOrca ||
+      ignoresRemoteSelection(parsed.commandPath, parsed.flags) ||
+      (parsed.commandPath.join(' ') === 'pipeline validate' &&
+        getPresentStringFlag(parsed.flags, 'file') !== undefined)
     const pairingCode = ignoreRemoteSelection ? null : parsed.flags.get('pairing-code')
     const environmentSelector = ignoreRemoteSelection ? null : parsed.flags.get('environment')
     // An explicit local route suppresses ambient ORCA_ENVIRONMENT and pairing codes.
