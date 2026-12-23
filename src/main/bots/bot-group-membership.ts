@@ -301,6 +301,7 @@ async function startMembers(
   const started = await Promise.allSettled(
     bots.map(async (bot) => ({
       botId: bot.id,
+      agent: bot.agent,
       sessionId: await startBotSession(groups.runtime, bot, {
         sessionId: `bot-group-member-${randomUUID()}`,
         background: true
