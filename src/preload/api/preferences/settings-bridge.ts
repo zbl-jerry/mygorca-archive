@@ -2,6 +2,7 @@ import type { AgentCliAutoUpdateState } from '../../../shared/updater/agent-cli-
 import { ipcRenderer } from 'electron'
 import { subscribeToIpc } from '../subscribe-to-ipc'
 import type { PerfNoticeId } from '../../../shared/perf-notices/perf-notice-settings'
+import type { CheckoutGroupDisplayNameUpdate } from '../../../shared/project/grouping/checkout-group-display-names'
 import type {
   TerminalConfigImportPreview,
   TerminalConfigImportSource
@@ -28,6 +29,9 @@ export const settingsApi = {
 
   setPerfNoticeOff: (args: { id: PerfNoticeId; off: boolean }) =>
     ipcRenderer.invoke('settings:set-perf-notice-off', args),
+
+  setCheckoutGroupDisplayName: (args: CheckoutGroupDisplayNameUpdate) =>
+    ipcRenderer.invoke('settings:set-checkout-group-display-name', args),
 
   setAgentHookEnabled: (args: AgentHookEdit): Promise<AgentHookInstallStatus[]> =>
     ipcRenderer.invoke('settings:set-agent-hook-enabled', args),
