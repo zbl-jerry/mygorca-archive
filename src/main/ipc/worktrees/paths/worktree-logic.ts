@@ -13,6 +13,7 @@ import {
 import { splitWorktreeId } from '../../../../shared/worktree/id'
 import { getWslHome, getWslHomeAsync } from '../../../wsl/discovery/distro-catalog'
 import { parseWslPath } from '../../../wsl/filesystem/unc-path-access'
+import { formatWorktreeFolderName } from './worktree-name-sanitization'
 
 type WorktreeBasePathRepo = Pick<Repo, 'path' | 'worktreeBasePath'>
 
@@ -39,28 +40,34 @@ export function computeWorktreePath(
   sanitizedName: string,
   repoPath: string,
   settings: WorktreePathSettings,
-  workspaceRoot?: string
+  workspaceRoot?: string,
+  salt = ''
 ): string {
   return computeWorktreePathFromWorkspaceRoot(
-    sanitizedName,
+    { name: sanitizedName, salt },
     repoPath,
     workspaceRoot ?? computeWorkspaceRoot(repoPath, settings),
-    settings.nestWorkspaces
+    settings
   )
 }
 
 function computeWorktreePathFromWorkspaceRoot(
-  sanitizedName: string,
+  leaf: { name: string; salt: string },
   repoPath: string,
   workspaceRoot: string,
-  nestWorkspaces: boolean
+  settings: Pick<WorktreePathSettings, 'nestWorkspaces' | 'worktreeFolderNamePattern'>
 ): string {
   const pathOps = getRuntimePathOps(repoPath, workspaceRoot)
-  if (nestWorkspaces) {
-    const repoName = pathOps.basename(repoPath).replace(/\.git$/, '')
-    return pathOps.join(workspaceRoot, repoName, sanitizedName)
-  }
-  return pathOps.join(workspaceRoot, sanitizedName)
+  const repoName = pathOps.basename(repoPath).replace(/\.git$/, '')
+  const folder = formatWorktreeFolderName({
+    pattern: settings.worktreeFolderNamePattern,
+    repoName,
+    ...leaf,
+    gitPlatform: pathOps === win32 ? 'win32' : process.platform
+  })
+  return settings.nestWorkspaces
+    ? pathOps.join(workspaceRoot, repoName, folder)
+    : pathOps.join(workspaceRoot, folder)
 }
 
 /** Resolve WSL home asynchronously so a stopped distro cannot block main. */
@@ -71,10 +78,10 @@ export async function computeWorktreePathAsync(
   readHome: (distro: string) => Promise<string | null> = getWslHomeAsync
 ): Promise<string> {
   return computeWorktreePathFromWorkspaceRoot(
-    sanitizedName,
+    { name: sanitizedName, salt: '' },
     repoPath,
     await computeWorkspaceRootAsync(repoPath, settings, readHome),
-    settings.nestWorkspaces
+    settings
   )
 }
 
@@ -191,6 +198,7 @@ export function getWorktreePathSettings(
 ): WorktreePathSettings {
   return {
     nestWorkspaces: settings.nestWorkspaces,
+    worktreeFolderNamePattern: settings.worktreeFolderNamePattern,
     workspaceDir: getEffectiveWorktreeBasePath(repo, settings),
     // Resolve distro once at the store boundary so create, authorization and watch placement agree.
     ...(wslMirrorDistro ? { wslMirrorDistro } : {})

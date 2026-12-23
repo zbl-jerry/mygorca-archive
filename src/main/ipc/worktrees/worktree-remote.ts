@@ -203,6 +203,7 @@ import {
   getBranchNameOverrideCandidate,
   getGeneratedWorktreeCreateCandidate,
   getWorktreeCreateCandidate,
+  getWorktreeFolderNameParts,
   WORKTREE_CREATE_MAX_SUFFIX_ATTEMPTS
 } from '../../workspaces/creation/worktree-create-candidates'
 import { isGeneratedWorktreeCreateName } from '../../../shared/new-workspace/worktree-create-retry-policy'
@@ -1409,8 +1410,13 @@ async function performLocalWorktreeCreate(
     selectedReuseBranchName = branchName
   }
   const pathIsAvailable = (): boolean => {
+    const folder = getWorktreeFolderNameParts(
+      sanitizedName,
+      effectiveSanitizedName,
+      shouldRetireGeneratedName
+    )
     worktreePath = ensurePathWithinWorkspace(
-      computeWorktreePath(effectiveSanitizedName, repo.path, worktreePathSettings, workspaceRoot),
+      computeWorktreePath(folder.name, repo.path, worktreePathSettings, workspaceRoot, folder.salt),
       workspaceRoot
     )
     // Pending removals and archived workspaces still own paths Git may already have deleted.
