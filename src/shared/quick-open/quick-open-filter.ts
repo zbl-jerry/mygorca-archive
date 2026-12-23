@@ -114,18 +114,13 @@ export function shouldExcludeQuickOpenRelPath(
 // Escape literal directory names so feature[1] cannot accidentally exclude feature1.
 const GLOB_META = new Set<string>(['*', '?', '[', ']', '{', '}', '\\'])
 
-function escapeGlob(segment: string): string {
+function escapeGlobPath(segment: string): string {
   let out = ''
   for (let i = 0; i < segment.length; i++) {
     const ch = segment[i]
     out += GLOB_META.has(ch) ? `\\${ch}` : ch
   }
   return out
-}
-
-function escapeGlobPath(relPath: string): string {
-  // Split on '/' so the separators are not themselves escaped.
-  return relPath.split('/').map(escapeGlob).join('/')
 }
 
 function isParentRelativePath(relPath: string): boolean {
@@ -138,7 +133,7 @@ export function buildHiddenDirExcludeGlobs(): string[] {
   const names = [NON_DOTTED_PRUNE, ...HIDDEN_DIR_BLOCKLIST]
   const out: string[] = []
   for (const name of names) {
-    out.push('--glob', `!**/${escapeGlob(name)}`)
+    out.push('--glob', `!**/${escapeGlobPath(name)}`)
   }
   for (const blockedPath of HIDDEN_PATH_BLOCKLIST) {
     out.push('--glob', `!**/${escapeGlobPath(blockedPath)}`)
@@ -173,8 +168,9 @@ export function buildRgArgsForQuickOpen(opts: RgArgsOptions): RgArgs {
   for (const prefix of opts.excludePathPrefixes) {
     // Directory-match form so rg prunes the nested worktree's traversal, not just its listed files.
     // Leading `/` anchors at the cwd root; a bare `wt` would also prune `src/wt` (gitignore rules).
-    excludeGlobs.push('--glob', `!/${escapeGlobPath(prefix)}`)
-    excludeGlobs.push('--glob', `!/${escapeGlobPath(prefix)}/**`)
+    const escaped = escapeGlobPath(prefix)
+    excludeGlobs.push('--glob', `!/${escaped}`)
+    excludeGlobs.push('--glob', `!/${escaped}/**`)
   }
 
   const primary = [
@@ -257,8 +253,9 @@ export function buildGitLsFilesArgsForQuickOpen(
 ): GitLsFilesArgs {
   const excludeSpecs: string[] = []
   for (const prefix of excludePathPrefixes) {
-    excludeSpecs.push(`:(exclude,glob)${escapeGlobPath(prefix)}`)
-    excludeSpecs.push(`:(exclude,glob)${escapeGlobPath(prefix)}/**`)
+    const escaped = escapeGlobPath(prefix)
+    excludeSpecs.push(`:(exclude,glob)${escaped}`)
+    excludeSpecs.push(`:(exclude,glob)${escaped}/**`)
   }
   const trailingPathspecs = excludeSpecs.length > 0 ? ['--', '.', ...excludeSpecs] : []
   // Why: collapse untracked trees so callers expand only allowed dir placeholders via the bounded walker.
