@@ -43,9 +43,9 @@ function LiveCallController(): React.JSX.Element {
       speech.onError((data) => session.sessionFailed(data.sessionId, data.error))
     ]
     return () => {
-      cleanups.forEach((cleanup) => cleanup())
-      session.end()
       setLiveCallControls(null)
+      // Why after: a cloud model posts its text only once the call has stopped, and it must still be kept.
+      void session.end().finally(() => cleanups.forEach((cleanup) => cleanup()))
     }
   }, [session])
 
@@ -55,7 +55,7 @@ function LiveCallController(): React.JSX.Element {
   // Only one of them holds the microphone: a dictation that starts ends the call.
   useEffect(() => {
     if (dictationState === 'starting') {
-      session.end()
+      void session.end()
     }
   }, [session, dictationState])
 

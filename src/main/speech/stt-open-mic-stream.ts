@@ -9,15 +9,19 @@ const INTERIM_MIN_SECONDS = 0.3
 const INTERIM_DECODE_SHARE = 0.5
 
 /** Where the partials of one open-mic stream's current phrase stand. */
+const QUIET_REPORT_SECONDS = 5
+
 export type OpenMicProgress = {
   /** Samples of the open phrase the last partial covered. */
   interimSamples: number
   interimDecodeMs: number
   interimText: string
+  /** Samples fed since the last report while nobody spoke. */
+  quietSamples: number
 }
 
 export function createOpenMicProgress(): OpenMicProgress {
-  return { interimSamples: 0, interimDecodeMs: 0, interimText: '' }
+  return { interimSamples: 0, interimDecodeMs: 0, interimText: '', quietSamples: 0 }
 }
 
 // Whether the phrase being spoken has grown enough to decode again for a partial.
@@ -62,6 +66,13 @@ export async function feedOpenMicStream(
     feed.reportPhrase(text, undecoded)
   }
   feed.notePending(!!stream.segmenter.phraseOpen)
+  // Why: a quiet call posts no phrase, and the host would hold its silence for a replay and take the worker for stalled.
+  progress.quietSamples =
+    phrases.length > 0 || stream.segmenter.phraseOpen ? 0 : progress.quietSamples + samples.length
+  if (progress.quietSamples >= QUIET_REPORT_SECONDS * sampleRate && !feed.canceled()) {
+    progress.quietSamples = 0
+    feed.reportPhrase('', 0)
+  }
   const open = stream.segmenter.openPhrase?.()
   if (!open || feed.canceled() || !interimDue(progress, open.length, sampleRate)) {
     return

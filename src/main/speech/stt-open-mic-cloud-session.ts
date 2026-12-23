@@ -71,6 +71,8 @@ export class OpenMicCloudSession {
     session.feedAudio(phrase, CLOUD_TRANSCRIPTION_SAMPLE_RATE)
     this.uploading.add(session)
     const answer = session.finish()
+    // Why: a later phrase can fail while an earlier one is still awaited; the chain below reports it in order.
+    answer.catch(() => undefined)
     // In spoken order, whichever answers first.
     this.uploads = this.uploads.then(async () => {
       try {

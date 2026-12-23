@@ -25,6 +25,9 @@ export class LiveTurnTaking {
   private nextSegment = 0
   private nextTurn = 0
   private cancelTurnEnd: (() => void) | null = null
+  /** The phrase still being spoken, as last heard and as far as an explicit send already took it. */
+  private heard = ''
+  private sent: string[] = []
 
   constructor(
     private readonly clock: LiveClock,
@@ -42,10 +45,12 @@ export class LiveTurnTaking {
   }
 
   /** The text so far of the segment being spoken. */
-  partial(text: string): void {
+  partial(heard: string): void {
+    const text = this.unsent(heard)
     if (!text.trim()) {
       return
     }
+    this.heard = heard
     this.disarm()
     const now = this.clock.now()
     this.open = this.open
@@ -55,7 +60,9 @@ export class LiveTurnTaking {
   }
 
   /** The pause closed the segment; empty text means the sound held no words. */
-  final(text: string): void {
+  final(heard: string): void {
+    const text = this.unsent(heard)
+    this.sent = []
     const now = this.clock.now()
     const open = this.open
     this.open = null
@@ -107,6 +114,8 @@ export class LiveTurnTaking {
     this.disarm()
     const segments = reason === 'explicit' ? [...this.segments] : this.closed
     if (reason === 'explicit') {
+      // Why: the speech host still posts the whole phrase when it ends, and those words must not be sent twice.
+      this.sent = this.open ? wordsOf(this.heard) : this.sent
       this.open = null
     }
     this.closed = []
@@ -135,6 +144,7 @@ export class LiveTurnTaking {
   /** The mic closed: what was heard still ends its turn, but nothing more is coming. */
   micClosed(): void {
     this.hearing = false
+    this.sent = []
     if (this.open) {
       const open = this.open
       this.open = null
@@ -142,6 +152,13 @@ export class LiveTurnTaking {
       this.emit({ type: 'segment', segment: { ...open, rev: open.rev + 1, text: '', final: true } })
     }
     this.arm()
+  }
+
+  // Only a phrase that still begins with the sent words loses them: a phrase heard differently since is sent whole.
+  private unsent(text: string): string {
+    const words = text.trim().split(/\s+/)
+    const begins = wordsOf(text).slice(0, this.sent.length).join(' ') === this.sent.join(' ')
+    return this.sent.length > 0 && begins ? words.slice(this.sent.length).join(' ') : text
   }
 
   private disarm(): void {
@@ -167,4 +184,10 @@ export class LiveTurnTaking {
       Math.max(0, pause - LIVE_SEGMENT_PAUSE_MS)
     )
   }
+}
+
+// Compared without case or punctuation, which the recognizer changes as a phrase grows.
+function wordsOf(text: string): string[] {
+  const plain = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '')
+  return plain.trim().split(/\s+/).filter(Boolean)
 }

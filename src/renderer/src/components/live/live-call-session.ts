@@ -67,6 +67,8 @@ export class LiveCallSession implements LiveCallControls {
     }
   }
 
+  private closing: Promise<unknown> = Promise.resolve()
+
   constructor(
     private readonly capture: LiveCallCapture,
     private readonly voice: () => VoiceSettings | undefined
@@ -76,9 +78,8 @@ export class LiveCallSession implements LiveCallControls {
     void this.begin(scopeKey)
   }
 
-  end = (): void => {
-    void this.finish()
-  }
+  /** Resolves once the call's last words have arrived. */
+  end = (): Promise<void> => this.finish()
 
   setMuted = (muted: boolean): void => {
     const call = this.call
@@ -210,7 +211,8 @@ export class LiveCallSession implements LiveCallControls {
       dispatchDictationControl('stop')
       await dictationIdle()
     }
-    if (this.call === call) {
+    // A Mute pressed during that wait stays: the microphone opens on Unmute.
+    if (this.call === call && liveCallStore.getState().phase !== 'muted') {
       await this.openMic(call)
     }
   }
@@ -219,7 +221,7 @@ export class LiveCallSession implements LiveCallControls {
     const voice = this.voice()
     const modelId = voice?.sttModel
     if (!modelId) {
-      this.end()
+      void this.end()
       return
     }
     const attempt = ++this.micRun
@@ -270,18 +272,20 @@ export class LiveCallSession implements LiveCallControls {
         // The words already heard stay; the call waits muted for another try.
         liveCallStore.setState({ phase: 'muted' })
       } else {
-        this.end()
+        void this.end()
       }
     }
   }
 
   /** Closes the capture device now. The words already spoken still arrive, through `lastWords`. */
-  private closeMic(call: ActiveCall): Promise<void> {
+  private closeMic(call: ActiveCall): Promise<unknown> {
     this.micRun += 1
     this.capture.stop()
     const sessionId = call.micSession
     call.micSession = null
-    return sessionId ? this.lastWords(sessionId) : Promise.resolve()
+    // Why chained: End right after Mute must also wait for the words of the session Mute is still closing.
+    this.closing = Promise.all([this.closing, sessionId && this.lastWords(sessionId)])
+    return this.closing
   }
 
   private async lastWords(sessionId: string): Promise<void> {
