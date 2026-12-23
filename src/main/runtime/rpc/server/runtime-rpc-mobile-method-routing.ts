@@ -1,3 +1,4 @@
+import { MOBILE_LIVE_ACTIVITY_METHODS } from './runtime-rpc-mobile-live-activity-methods'
 import { MOBILE_AGENT_SESSION_RPC_METHODS } from './runtime-rpc-mobile-agent-session-methods'
 import { PAIRED_DESKTOP_METHODS } from './runtime-rpc-mobile-paired-desktop-methods'
 import { MOBILE_BOT_RPC_METHODS } from './runtime-rpc-mobile-bot-methods'
@@ -41,6 +42,7 @@ const taskFileMethods = [
 export const MOBILE_TASK_FILE_METHODS: ReadonlySet<string> = new Set(taskFileMethods)
 
 export const EXECUTION_HOST_METHODS = [
+  ...MOBILE_LIVE_ACTIVITY_METHODS,
   ...MOBILE_ORCA_ACCOUNT_RPC_METHODS,
   // A relayed phone asks the server itself for its own pairing; the server refuses any other caller.
   'pairing.delegatedMobileDevice.createOffer',
