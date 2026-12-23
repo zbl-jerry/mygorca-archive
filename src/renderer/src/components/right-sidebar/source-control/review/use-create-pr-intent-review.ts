@@ -164,9 +164,7 @@ export function useSourceControlCreatePrIntentReview({
             return false
           }
           fields = resolved.fields
-          if (eligibility.provider === 'bitbucket') {
-            useTemplate = false
-          }
+          useTemplate = useTemplate && eligibility.provider !== 'bitbucket'
         } catch (error) {
           console.warn('[SourceControl] Create PR intent detail generation failed', error)
           setCreatePrIntentNotice(operationStore, {
