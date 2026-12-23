@@ -12,7 +12,7 @@ import { holdsUnownedList, listMarkdown } from './html-list-markdown'
 import { escapeParagraphLines } from './markdown-paragraph-escape'
 
 // A line after a typed blank line opens a paragraph on reload, so its indent is spelled as an entity or it reads as code.
-function paragraphMarkdown(nodes: Iterable<Node>, escapeBlockStarts = true): string {
+export function paragraphMarkdown(nodes: Iterable<Node>, escapeBlockStarts = true): string {
   const indentOffsets: number[] = []
   let shift = 0
   const text = inlineNodesMarkdown(nodes)
