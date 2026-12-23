@@ -56,6 +56,7 @@ export abstract class OrcaRuntimeWithIncrementalWindowGraph extends OrcaRuntimeW
       ReturnType<OrcaRuntimeWithIncrementalWindowGraph['captureSessionTitleAuthority']> | null
     >
   ): void {
+    const focusWasReadable = this.isFocusReadable()
     this.markGraphReady(args.windowId)
     if (
       args.isAuthoritativeGraphPublisher &&
@@ -71,6 +72,12 @@ export abstract class OrcaRuntimeWithIncrementalWindowGraph extends OrcaRuntimeW
       args.windowId,
       args.isAuthoritativeGraphPublisher,
       args.rendererGeneration
+    )
+    this.commitRendererFocus(
+      args.windowId,
+      args.rendererGeneration,
+      args.rendererGraph,
+      focusWasReadable
     )
     if (typeof statusEpoch === 'string') {
       this.reconcileRendererStatusMembership(

@@ -6,7 +6,7 @@ import type {
   RendererStatusPublication,
   RendererStatusAck
 } from '../../../shared/agent-status/renderer-status-publication'
-import { OrcaRuntimeWithAttachWindow } from './session-graph-promotion'
+import { OrcaRuntimeWithDesktopSessionFocus } from './desktop-session-focus-runtime'
 import type {
   RuntimeMobileSessionTabsSnapshot,
   RuntimeRendererSyncWindowGraph,
@@ -18,7 +18,7 @@ import { startedMainTerminalSurfaces } from '../terminal/surface/main-terminal-s
 import { MainRowStatusMembersCollector } from './main-row-status-members'
 import { warmBundledMobileWebBundle } from '../rpc/methods/mobile-delivery/bundled-mobile-web-bundle'
 
-export abstract class OrcaRuntimeWithAdmitWindowPublisher extends OrcaRuntimeWithAttachWindow {
+export abstract class OrcaRuntimeWithAdmitWindowPublisher extends OrcaRuntimeWithDesktopSessionFocus {
   protected abstract hasTerminalStatusListeners(): boolean
   private readHasPairedRemoteClients: (() => boolean | Promise<boolean>) | null = null
 

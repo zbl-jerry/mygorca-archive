@@ -47,6 +47,7 @@ export abstract class OrcaRuntimeWithHasTerminalsForWorktree extends OrcaRuntime
 
   private dropSecondaryOrPromote(windowId: number, remaining: AttachedWindowPublisher): void {
     const isPromotion = windowId === this.authoritativeWindowId
+    this.desktopSessionFocus.notify()
     const affectedViews = this.windowPublishers.evictClosedWindow(
       windowId,
       remaining.windowId,
@@ -90,7 +91,7 @@ export abstract class OrcaRuntimeWithHasTerminalsForWorktree extends OrcaRuntime
       return null
     }
     if (publisher && this.windowPublishers.hasOtherReadyDesktop(windowId)) {
-      return this.windowPublishers.beginSecondaryReload(publisher)
+      return this.afterFocusChange(this.windowPublishers.beginSecondaryReload(publisher))
     }
     if (windowId !== this.authoritativeWindowId) {
       return null
@@ -129,13 +130,14 @@ export abstract class OrcaRuntimeWithHasTerminalsForWorktree extends OrcaRuntime
     // Preserve CLI handles and incarnation waiters across reload; graph adoption may rejoin the same PTY.
     this.refreshWritableFlags()
     this.republishSessionTitleAuthorityChanges(titleAuthority)
+    this.desktopSessionFocus.notify()
     return revision
   }
 
   markRendererReloadCancelled(windowId: number, fence: RuntimeRendererReloadFence): boolean {
     const publisher = this.windowPublishers.get(windowId)
     if (publisher && publisher.status === 'reloading' && this.graphStatus === 'ready') {
-      return this.windowPublishers.cancelSecondaryReload(publisher, fence)
+      return this.afterFocusChange(this.windowPublishers.cancelSecondaryReload(publisher, fence))
     }
     if (
       windowId !== this.authoritativeWindowId ||
@@ -164,6 +166,7 @@ export abstract class OrcaRuntimeWithHasTerminalsForWorktree extends OrcaRuntime
         this.markSessionTabsInventoryPublished()
       }
       this.republishSessionTitleAuthorityChanges(titleAuthority)
+      this.desktopSessionFocus.notify()
       return true
     }
     this.graphReloadLifecycle.begin(windowId)
@@ -260,6 +263,7 @@ export abstract class OrcaRuntimeWithHasTerminalsForWorktree extends OrcaRuntime
       this.pendingHeadlessPromotionWindowId = null
       this.restoreHeadlessGraphAuthority()
       this.republishSessionTitleAuthorityChanges(titleAuthority, this.republishBrowserSessionTabs())
+      this.desktopSessionFocus.notify()
       return
     }
     // Without an authoritative graph, live-terminal operations must fail closed.
@@ -288,6 +292,7 @@ export abstract class OrcaRuntimeWithHasTerminalsForWorktree extends OrcaRuntime
     windowStatusReplicaPool(this).dropWindow(windowId)
     this.republishSessionTitleAuthorityChanges(titleAuthority, this.republishBrowserSessionTabs())
     this.releaseAgentSenderHistoryIfUnobserved()
+    this.desktopSessionFocus.notify()
   }
 
   protected restoreHeadlessGraphIfDetached(): void {

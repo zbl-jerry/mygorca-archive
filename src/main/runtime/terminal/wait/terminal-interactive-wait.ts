@@ -162,8 +162,10 @@ export abstract class OrcaRuntimeWithGetTerminalInteractiveWait extends OrcaRunt
     for (const scope of activeWorkspaceSelectorScopes(hostId)) {
       try {
         const resolved = await this.resolveWorkspaceSelector(`id:${worktreeId}`, scope)
+        const rowHostId = resolved.identity?.executionHostId ?? resolved.hostId
         return {
           worktreeId: resolved.id,
+          ...(rowHostId ? { executionHostId: rowHostId } : {}),
           ...(resolved.identity ? { identityKey: resolved.identity.key } : {}),
           path: resolved.git.path,
           branch: resolved.git.branch,
@@ -173,12 +175,14 @@ export abstract class OrcaRuntimeWithGetTerminalInteractiveWait extends OrcaRunt
         // A remote worktree is not in the local catalog; project what the stored row knows.
       }
     }
-    return resolveRemoteWorkspaceContext(
+    const remote = await resolveRemoteWorkspaceContext(
       this.store,
       this.pairedWorkspaceContexts,
       worktreeId,
       hostId
     )
+    // The session's stamp can be stale, so it only speaks when no row was resolved.
+    return remote && hostId ? { executionHostId: hostId, ...remote } : remote
   }
 
   getExactWorkerProviderSession(
