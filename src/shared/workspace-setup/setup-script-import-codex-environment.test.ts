@@ -1,5 +1,7 @@
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { inspectSetupScriptImportCandidates } from './setup-script-imports'
+
+afterEach(() => vi.unstubAllGlobals())
 
 it('offers the decoded Codex script even when a later example contains another setup table', async () => {
   const text = String.raw`[setup]
@@ -54,4 +56,29 @@ it.each([
     path === '.codex/environments/environment.toml' ? `[setup]\nscript = '''${script}'''` : null
   )
   expect(candidate.setup).toBe(script)
+})
+
+it.each([
+  ['darwin', { setup: 'brew bundle', archive: 'make clean-mac', unsupportedFields: [] }],
+  ['linux', { setup: 'make deps', archive: 'make clean', unsupportedFields: [] }],
+  ['win32', { setup: 'make deps', archive: 'make clean', unsupportedFields: ['[setup.win32]'] }]
+])('imports the script that Codex runs on %s', async (platform, expected) => {
+  vi.stubGlobal('process', { ...process, platform })
+  const text = `[setup]
+script = "make deps"
+[setup.darwin]
+script = "brew bundle"
+[setup.linux]
+script = ""
+[setup.win32]
+script = "winget import tools.json"
+[cleanup]
+script = "make clean"
+[cleanup.darwin]
+script = "make clean-mac"`
+
+  const [candidate] = await inspectSetupScriptImportCandidates(async (path) =>
+    path === '.codex/environments/environment.toml' ? text : null
+  )
+  expect(candidate).toMatchObject(expected)
 })
