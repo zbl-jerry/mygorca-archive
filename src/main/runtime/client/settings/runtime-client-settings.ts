@@ -16,6 +16,7 @@ import { getHostDisplayLabelOverrides } from '../../../../shared/execution-host/
 import { getSettingsFocusedExecutionHostId } from '../../../../shared/execution-host/execution-host'
 import { normalizeDefaultWorktreeHostId } from '../../../../shared/execution-host/default-worktree-host'
 import { getDefaultWorkspaceCleanupRules } from '../../../../shared/workspace-cleanup/workspace-cleanup-policy'
+import { HistoryCleanupSave, type FlushStore } from './runtime-client-history-cleanup-save'
 import { projectChatPreferences } from '../../agent-session/launch/runtime-native-chat-preference-events'
 import { normalizeDesktopTerminalScrollbackRows } from '../../../../shared/terminal/replay/terminal-scrollback-policy'
 import { TERMINAL_DEFAULT_WORD_SEPARATOR } from '../../../../shared/terminal/input/terminal-word-separator'
@@ -38,7 +39,8 @@ import {
   runtimeClientSettingsUpdateMovesWorktreeRoots,
   type RuntimeClientSettings,
   type RuntimeClientSettingsUpdate,
-  type RuntimeHostDisplayLabelOverrides
+  type RuntimeHostDisplayLabelOverrides,
+  type RuntimeSharingServicePresence
 } from './runtime-client-settings-shape'
 import { normalizeNewTabMenuLayout } from '../../../../shared/new-tab-menu/new-tab-menu-layout'
 import { projectSourceControlLaunchRecipes } from './runtime-client-source-control-ai-projection'
@@ -46,18 +48,13 @@ import * as hookReconcile from './runtime-client-settings-hook-reconcile'
 import { projectHostOwnedSettings } from '../../../../shared/settings/host-owned-settings'
 import { trackAutomaticAccountSwitchingSettingUpdate } from '../../../telemetry/automatic-account-switch-limit-telemetry'
 
-/** Which Orca cloud services this host registered; hosts that predate them register none. */
-export type RuntimeSharingServicePresence = {
-  artifacts(): boolean
-  skills(): boolean
-}
-
 export class RuntimeClientSettingsController {
   private reconciliationGeneration = 0
   private reconciliationTail: Promise<void> = Promise.resolve()
+  private readonly historyCleanup = new HistoryCleanupSave()
 
   constructor(
-    private readonly store: hookReconcile.SettingsStore | null,
+    private readonly store: (hookReconcile.SettingsStore & FlushStore) | null,
     private readonly notifyReposChanged: (() => void) | undefined = undefined,
     private readonly sharingServices: RuntimeSharingServicePresence | undefined = undefined,
     private readonly isHeadless: () => boolean = () => false
@@ -154,7 +151,8 @@ export class RuntimeClientSettingsController {
         [
           ...getHostDisplayLabelOverrides({ hostSettingOverrides: settings.hostSettingOverrides })
         ].map(([hostId, displayLabel]) => [hostId, { displayLabel }])
-      ) as RuntimeHostDisplayLabelOverrides
+      ) as RuntimeHostDisplayLabelOverrides,
+      ...(this.historyCleanup.unsaved ? { historyCleanupUnsaved: true } : {})
     }
   }
 
@@ -180,6 +178,7 @@ export class RuntimeClientSettingsController {
     const pending = hookReconcile.loadAgentHookEdit(this.store, updates, heldProof)
     const hooks = pending ? await pending : null
     let beforeSettings = this.store.getSettings()
+    // Legacy clients can select an agent or a shell, but cannot select None.
     const patch = buildRuntimeClientSettingsPatch(beforeSettings, updates, process.platform)
     if (hooks) {
       const saved = await hooks.saveAgentHookEdit(this.store, patch)
@@ -188,7 +187,7 @@ export class RuntimeClientSettingsController {
         await saved.hookResult
       }
     } else {
-      this.store.updateSettings(patch, { notifyListeners: true })
+      this.historyCleanup.apply(this.store, updates, patch)
     }
     const settings = this.store.getSettings()
     trackAutomaticAccountSwitchingSettingUpdate(beforeSettings, settings, updates)
@@ -201,6 +200,7 @@ export class RuntimeClientSettingsController {
     if (reconcile) {
       await this.reconcileManagedAgentHooks({ hermesOnly: reconcile === 'hermes', heldProof })
     }
+    await this.historyCleanup.save(this.store, updates)
     return projectRuntimeClientSettingsUpdateReply(this.get(), updates)
   }
 
@@ -270,8 +270,7 @@ export class RuntimeClientSettingsController {
     if (!this.store?.getSettings || !this.store.updateSettings) {
       throw new Error('runtime_unavailable')
     }
-    const current = this.getTerminalQuickCommands()
-    const next = applyTerminalQuickCommandMutation(current, mutation)
+    const next = applyTerminalQuickCommandMutation(this.getTerminalQuickCommands(), mutation)
     this.store.updateSettings({ terminalQuickCommands: next }, { notifyListeners: true })
     return this.getTerminalQuickCommands()
   }
