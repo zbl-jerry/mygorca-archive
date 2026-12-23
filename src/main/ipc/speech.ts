@@ -1,7 +1,6 @@
 import {
   ipcMain,
   BrowserWindow,
-  systemPreferences,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   type MessagePortMain
@@ -33,6 +32,7 @@ import type {
   OpenAiCompatibleSpeechProvider
 } from '../../shared/speech/speech-types'
 import type { Store } from '../persistence/loading-store/store'
+import { ensureMicrophoneAccess } from './speech-microphone-access'
 import type { DictationCleanupResult } from '../../shared/speech/dictation/dictation-cleanup'
 import { cancelDictationCleanup, cleanUpDictatedText } from '../speech/dictation-cleanup-service'
 import type { CommitMessageAgentEnvironmentResolvers } from '../text-generation/execution/commit-message-agent-environment'
@@ -171,7 +171,13 @@ export function registerSpeechHandlers(
 
   ipc.handle(
     'speech:startDictation',
-    async (event, modelId: string, context?: DictationContext, sessionId = 'desktop') => {
+    async (
+      event,
+      modelId: string,
+      context?: DictationContext,
+      sessionId = 'desktop',
+      options?: { openMic?: boolean }
+    ) => {
       const senderId = event.sender.id
       const owner = getDesktopOwner(senderId, sessionId)
       const audioPort = pendingAudioPorts.get(owner)
@@ -208,20 +214,7 @@ export function registerSpeechHandlers(
       rendererLifetime.signal.addEventListener('abort', cleanupOnRendererGone, { once: true })
 
       try {
-        // macOS can return silent microphone streams without TCC permission; request it before capture.
-        if (process.platform === 'darwin') {
-          const micStatus = systemPreferences.getMediaAccessStatus('microphone')
-          if (micStatus !== 'granted') {
-            await systemPreferences.askForMediaAccess('microphone')
-            const newStatus = systemPreferences.getMediaAccessStatus('microphone')
-            if (newStatus !== 'granted') {
-              throw new Error(
-                'Microphone access not granted. In System Settings > Privacy & Security > Microphone, ' +
-                  'click "+" and add the Electron app, then restart Orca.'
-              )
-            }
-          }
-        }
+        await ensureMicrophoneAccess()
 
         if (rendererRetired || window.isDestroyed()) {
           cleanupSessionListener()
@@ -268,7 +261,8 @@ export function registerSpeechHandlers(
             displayName: context?.repoName
           }),
           owner,
-          dictationTextSettingsFor(store.getSettings())
+          dictationTextSettingsFor(store.getSettings()),
+          { openMic: options?.openMic === true }
         )
         // Coalesced starts install no sink; only an accepted start supersedes the close hook.
         if (sessionReady) {

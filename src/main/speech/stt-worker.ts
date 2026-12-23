@@ -139,7 +139,7 @@ function handleMessage(
     case 'init':
       return handleInit(msg)
     case 'open':
-      return recognizer?.open(msg.streamId, msg.vocabulary)
+      return recognizer?.open(msg.streamId, msg.vocabulary, msg.openMic)
     case 'feed':
       return handleFeed(msg)
     case 'stop':
