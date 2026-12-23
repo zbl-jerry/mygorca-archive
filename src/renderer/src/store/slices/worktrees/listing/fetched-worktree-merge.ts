@@ -1,5 +1,6 @@
 import { captureWorkspaceTerminalNoticeRemoval } from '../../../terminals/retirement/terminal-notice-removal'
 import type { StateCreator } from 'zustand'
+import { noteAppliedWorktreeScan } from './worktree-refresh-result'
 import { appliedWorktreeCatalogVersionPatch } from './worktree-catalog-version-state'
 import {
   appliedWorktreeCatalogAuthorityPatch,
@@ -207,6 +208,7 @@ export function mergeFetchedWorktrees(
     }
   })
   if (decision.outcome === 'applied') {
+    noteAppliedWorktreeScan(args.repoId, args.refresh)
     retireNotices?.(get())
     // Why: applied outside the updater so a repeated updater call cannot double-apply the removal memory.
     forgetAuthoritativelyRemovedWorktrees(args.hostId, authoritativelySeenIds)

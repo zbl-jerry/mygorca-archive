@@ -2634,6 +2634,7 @@
     "worktree.nestedRemoval.description",
     "worktree.nestedRemoval.detached",
     "worktree.nestedRemoval.loading",
+    "worktree.nestedRemoval.pairedRefreshFailed",
     "worktree.nestedRemoval.refreshFailed",
     "worktree.nestedRemoval.retry",
     "worktree.setupTrust.alwaysTrust",
