@@ -213,7 +213,9 @@ it.skipIf(process.platform === 'darwin')(
     await pause.entered
     const removed = router.removeAccount('saved')
     pause.resume()
-    await Promise.all([removed, launch])
+    // The folder this launch would run on is about to go, so it is refused.
+    await expect(launch).rejects.toMatchObject({ reason: 'claudeAccountFolderMissing' })
+    await removed
     expect(existsSync(dirname(f.profile.home))).toBe(false)
   }
 )
