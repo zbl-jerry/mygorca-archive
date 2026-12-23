@@ -12,6 +12,7 @@ import {
   assertMacOSProviderCapability,
   macOSActionCapabilityKey,
   REQUIRED_MACOS_PROVIDER_PROTOCOL_VERSION,
+  reportNativeReplyTiming,
   type NativeActionMethod,
   type NativeMethod,
   type NativeResponse,
@@ -32,14 +33,15 @@ import { RuntimeClientError } from '../runtime-client-error'
 const REQUEST_TIMEOUT_MS = 60_000
 
 export class MacOSNativeProviderClient {
-  private socket: net.Socket | null = null
+  protected socket: net.Socket | null = null
   private readonly providerProcess = new MacOSProviderProcessOwner()
   private socketStartPromise: Promise<net.Socket> | null = null
-  private socketPath: string | null = null
+  protected socketPath: string | null = null
   private socketDirectory: string | null = null
-  private socketToken: string | null = null
+  protected socketToken: string | null = null
   private nextId = 1
   private pending = new Map<number, PendingNativeRequest>()
+  protected onNativeEvent: ((event: unknown) => void) | null = null
   private readonly socketBuffer = new NativeProviderLineBuffer()
   private providerCapabilities: ComputerProviderCapabilities | null = null
   private socketListenerCleanup: (() => void) | null = null
@@ -99,7 +101,7 @@ export class MacOSNativeProviderClient {
     }
     return await this.send(method, params)
   }
-  private async send(method: NativeMethod, params: unknown): Promise<unknown> {
+  protected async send(method: NativeMethod, params: unknown): Promise<unknown> {
     const id = this.nextId++
     const helperExecutablePath = resolveMacOSComputerUseExecutablePath()
     if (!helperExecutablePath) {
@@ -139,7 +141,7 @@ export class MacOSNativeProviderClient {
     }
     return await result
   }
-  private async ensureCompatible(): Promise<void> {
+  protected async ensureCompatible(): Promise<void> {
     if (this.providerCapabilities) {
       return
     }
@@ -233,9 +235,14 @@ export class MacOSNativeProviderClient {
     } catch {
       return
     }
+    reportNativeReplyTiming(response)
     const pending = this.pending.get(response.id)
     if (!pending) {
       return
+    }
+    // A batch reports its steps on the same id before its reply.
+    if ('event' in response) {
+      return this.onNativeEvent?.(response.event)
     }
     clearTimeout(pending.timer)
     this.pending.delete(response.id)

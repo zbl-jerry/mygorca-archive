@@ -58,6 +58,16 @@ enum JSONValue: Decodable {
         if case let .bool(value) = self { return value }
         return nil
     }
+
+    var object: [String: JSONValue]? {
+        if case let .object(value) = self { return value }
+        return nil
+    }
+
+    var array: [JSONValue]? {
+        if case let .array(value) = self { return value }
+        return nil
+    }
 }
 
 enum ProviderError: Error {
@@ -280,6 +290,8 @@ private struct ScrollDirectionCacheKey: Hashable {
 }
 
 final class Provider {
+    /// Set per request: where runSteps reports each step before it runs, so the overlay can show it.
+    var batchEventSink: (([String: Any]) -> Void)?
     private var snapshots: [String: Snapshot] = [:]
     private var snapshotEntries: [CachedSnapshotEntry] = []
     /// Per app, window elements already read (valid while the window lives) for when a window moves to another Space,
@@ -334,8 +346,321 @@ final class Provider {
             return try actionResult(params: params) { try scroll(params: $0) }
         case "drag":
             return try actionResult(params: params) { try drag(params: $0) }
+        case "runSteps":
+            return try runSteps(params: params)
         default:
             throw ProviderError.coded("invalid_argument", "unknown method '\(method)'")
+        }
+    }
+
+    // MARK: runSteps
+
+    private static let batchMaxSteps = 16
+    private static let batchWaitDefaultMilliseconds = 5_000
+    private static let batchWaitMaxMilliseconds = 15_000
+
+    private func batchAction(_ method: String, _ params: [String: JSONValue]) throws -> [String: Any]? {
+        switch method {
+        case "click": return try click(params: params)
+        case "performSecondaryAction": return try performSecondaryAction(params: params)
+        case "setValue": return try setValue(params: params)
+        case "typeText": return try typeText(params: params)
+        case "pressKey": return try pressKey(params: params)
+        case "hotkey": return try hotkey(params: params)
+        case "pasteText": return try pasteText(params: params)
+        case "scroll": return try scroll(params: params)
+        case "drag": return try drag(params: params)
+        default: return nil
+        }
+    }
+
+    /// Runs steps in order without returning to the caller between them, stops at the first failure or stop request,
+    /// then waits for the window to settle and reads it once.
+    private func runSteps(params: [String: JSONValue]) throws -> [String: Any] {
+        guard let rawSteps = params["steps"]?.array, !rawSteps.isEmpty, rawSteps.count <= Self.batchMaxSteps else {
+            throw ProviderError.coded("invalid_argument", "runSteps takes 1 to \(Self.batchMaxSteps) steps")
+        }
+        var steps: [(method: String, params: [String: JSONValue])] = []
+        for raw in rawSteps {
+            guard let step = raw.object, let method = step["method"]?.string, let stepParams = step["params"]?.object else {
+                throw ProviderError.coded("invalid_argument", "each step needs a method and params")
+            }
+            // Why: a batch must never take the user's foreground; that needs the user watching, which comes with the overlay.
+            if isForegroundRequest(stepParams) {
+                throw ProviderError.coded("invalid_argument", "runSteps delivers input in the background only; restoreWindow is not accepted")
+            }
+            steps.append((method, stepParams))
+        }
+        // Why: the user approves apps one by one, so a batch touching an unapproved app runs nothing at all.
+        let approved = params["approvedApps"]?.array.map { Set($0.compactMap(\.string)) }
+        var approvalIdentities: [String: (key: String, name: String)?] = [:]
+        /// `fresh` resolves the app again: right before a step acts, the name must still mean the app that was checked.
+        func unapproved(_ step: (method: String, params: [String: JSONValue]), fresh: Bool) -> [String: Any]? {
+            guard let approved, let query = step.params["app"]?.string else { return nil }
+            let identity: (key: String, name: String)?
+            if !fresh, let known = approvalIdentities[query] {
+                identity = known
+            } else {
+                identity = approvalIdentity(query, launching: step.method == "launchApp")
+                approvalIdentities[query] = identity
+            }
+            guard let identity, !approved.contains(identity.key) else { return nil }
+            return ["name": identity.name, "bundleId": identity.key]
+        }
+        if let needed = steps.lazy.compactMap({ unapproved($0, fresh: false) }).first {
+            return [
+                "results": [], "stoppedAt": 0, "needsApproval": needed,
+                "timings": ["stepMs": [], "settleMs": 0, "observeMs": 0, "totalMs": 0, "settled": true],
+            ]
+        }
+        let emit = batchEventSink
+        var needsApproval: [String: Any]?
+        let cancellation = BatchRunCancellation.shared
+        cancellation.begin(runId: params["runId"]?.string)
+        defer { cancellation.end() }
+
+        let started = monotonicMilliseconds()
+        var results: [[String: Any]] = []
+        var stepMs: [Double] = []
+        var stoppedAt: Int?
+        var interrupted: String?
+        var ranAction = false
+        var lastTarget: [String: JSONValue]?
+        /// The read of an observe step, kept only while no later step ran, so a read-only batch reads the tree once.
+        var observed: Snapshot?
+        for (index, step) in steps.enumerated() {
+            if cancellation.isCancelled {
+                stoppedAt = index
+                interrupted = "user_stop"
+                break
+            }
+            let stepStarted = monotonicMilliseconds()
+            observed = nil
+            var result: [String: Any] = ["ok": true]
+            var failure: ProviderError?
+            if let emit {
+                var event: [String: Any] = ["type": "step", "index": index, "count": steps.count, "method": step.method]
+                if let app = step.params["app"]?.string { event["app"] = app }
+                let geometry = pointerGeometry(step.method, step.params)
+                emit(event.merging(geometry) { known, _ in known })
+                // Why: the overlay's cursor needs a head start, or the click lands before the user sees where.
+                if geometry["point"] != nil, let lead = params["pointerLeadMs"]?.number, lead > 0,
+                   !cancellation.sleep(milliseconds: min(Int(lead), Self.batchMaxPointerLeadMilliseconds)) {
+                    stoppedAt = index
+                    interrupted = "user_stop"
+                    break
+                }
+            }
+            do {
+                // Checked per step, since the screen can lock while a batch runs.
+                if SessionLockProbe.isLocked() {
+                    throw ProviderError.screenLocked
+                }
+                // Checked again here: an earlier step can launch the app a later one names.
+                if let needed = unapproved(step, fresh: true) {
+                    needsApproval = needed
+                    throw ProviderError.coded("app_not_approved", "the user has not approved \(needed["name"] ?? "this app") for step batches; the steps before this one ran")
+                }
+                switch step.method {
+                case "getAppState":
+                    // Why first: a step that fails must still be the one the final read looks at.
+                    lastTarget = step.params
+                    observed = try observe(params: step.params.merging(["noScreenshot": .bool(true)]) { _, replacement in replacement })
+                    stepMs.append(monotonicMilliseconds() - stepStarted)
+                    results.append(result)
+                    continue
+                case "launchApp":
+                    lastTarget = ["app": step.params["app"] ?? .null]
+                    result["launch"] = try launchApp(params: step.params)
+                    approvalIdentities.removeAll()
+                case "wait":
+                    lastTarget = step.params
+                    if try !waitStep(params: step.params, cancellation: cancellation) {
+                        interrupted = "user_stop"
+                    }
+                default:
+                    unfocusedTargetClick = nil
+                    pressedToggle = nil
+                    unconfirmedActionError = nil
+                    lastTarget = step.params
+                    guard let action = try batchAction(step.method, step.params) else {
+                        throw ProviderError.coded("invalid_argument", "unknown step method '\(step.method)'")
+                    }
+                    ranAction = true
+                    if let unconfirmed = unconfirmedActionError {
+                        throw ProviderError.coded("accessibility_error", "AXUIElementPerformAction(\(unconfirmed.action)) answered with AXError \(unconfirmed.error.rawValue); it may still have taken effect, so the batch stopped here. Check the returned state before retrying.")
+                    }
+                    // Why: a read-back showing another value proves the write failed, so later steps must not build on it.
+                    if let verification = action["verification"] as? [String: Any], verification["reason"] as? String == "value_mismatch" {
+                        throw ProviderError.coded("verification_failed", "the value did not take effect: the element reads a different value after the write")
+                    }
+                    result["action"] = action
+                }
+            } catch let error as ProviderError {
+                // Why: the request loop restarts the helper on an untrusted denial, so it must see this error itself.
+                if error.isAccessibilityUntrusted {
+                    throw error
+                }
+                failure = error
+            }
+            let elapsed = monotonicMilliseconds() - stepStarted
+            stepMs.append(elapsed)
+            if let failure {
+                if failure.code == "cancelled" { interrupted = "user_stop" }
+                results.append(["ok": false, "code": failure.code, "message": failure.message])
+                stoppedAt = index
+                break
+            }
+            if interrupted != nil {
+                results.append(["ok": false, "code": "cancelled", "message": "stopped while waiting"])
+                stoppedAt = index
+                break
+            }
+            results.append(result)
+        }
+
+        var response: [String: Any] = ["results": results]
+        if let stoppedAt { response["stoppedAt"] = stoppedAt }
+        if let interrupted { response["interrupted"] = interrupted }
+        if let needsApproval { response["needsApproval"] = needsApproval }
+        var settleMs = 0.0
+        var observeMs = 0.0
+        var settled = true
+        // Why: a stop must return at once, so it skips the settle wait and the final read.
+        if interrupted == nil, params["after"]?.bool != false {
+            var target = (params["after"]?.object ?? [:]).merging(lastTarget ?? [:]) { requested, _ in requested }
+            for key in Array(target.keys) where !Self.batchObserveKeys.contains(key) {
+                target.removeValue(forKey: key)
+            }
+            // Why: pixels cost capture time and model tokens, so a batch returns them only when asked.
+            if target["noScreenshot"]?.bool == nil {
+                target["noScreenshot"] = .bool(true)
+            }
+            if target["app"]?.string != nil {
+                let quiet = target.merging(["noScreenshot": .bool(true)]) { _, replacement in replacement }
+                do {
+                    // Why: a read taken right after an action has not settled, so it is reused only in a read-only batch.
+                    var final: Snapshot? = ranAction ? nil : observed
+                    if ranAction {
+                        let settleStarted = monotonicMilliseconds()
+                        let outcome = try BatchSettle.run(
+                            quietMilliseconds: BatchSettle.clampedQuiet(params["settleQuietMs"]?.number),
+                            maxMilliseconds: BatchSettle.clampedMax(params["settleMaxMs"]?.number),
+                            nowMilliseconds: monotonicMilliseconds,
+                            read: { try observe(params: quiet) },
+                            same: { $0.showsSameState(as: $1) },
+                            pause: { cancellation.sleep(milliseconds: $0) }
+                        )
+                        settleMs = monotonicMilliseconds() - settleStarted
+                        if let outcome {
+                            final = outcome.state
+                            settled = outcome.settled
+                        } else {
+                            response["interrupted"] = "user_stop"
+                        }
+                    }
+                    if response["interrupted"] == nil {
+                        let observeStarted = monotonicMilliseconds()
+                        // Why: the settle reads skip pixels; a requested image needs one more read.
+                        if final == nil || target["noScreenshot"]?.bool != true {
+                            final = try observe(params: target)
+                        }
+                        if let final {
+                            response["state"] = renderSnapshot(final)
+                        }
+                        observeMs = monotonicMilliseconds() - observeStarted
+                    }
+                } catch let error as ProviderError {
+                    if error.isAccessibilityUntrusted {
+                        throw error
+                    }
+                    response["stateError"] = ["code": error.code, "message": error.message]
+                }
+            }
+        }
+        response["timings"] = [
+            "stepMs": stepMs.map(roundedMilliseconds),
+            "settleMs": roundedMilliseconds(settleMs),
+            "observeMs": roundedMilliseconds(observeMs),
+            "totalMs": roundedMilliseconds(monotonicMilliseconds() - started),
+            "settled": settled,
+        ]
+        return response
+    }
+
+    /// The identity an approval is stored under: the bundle id, or the name for an app without one.
+    private func approvalIdentity(_ query: String, launching: Bool) -> (key: String, name: String)? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let app = try? resolveApp(trimmed) {
+            return (app.bundleId ?? "name:\(app.name)", app.name)
+        }
+        // A step on an app that is not running fails by itself; only a launch can still reach one.
+        guard launching, let url = installedApplicationURL(trimmed) else { return nil }
+        let name = url.deletingPathExtension().lastPathComponent
+        return (Bundle(url: url)?.bundleIdentifier ?? "name:\(name)", name)
+    }
+
+    private static let batchMaxPointerLeadMilliseconds = 300
+    private static let pointerMethods: Set<String> = ["click", "scroll", "drag", "performSecondaryAction", "setValue", "typeText"]
+
+    /// Where a step will land, in screen points, from the last read of the window. Only for display:
+    /// the action itself re-reads the window before it acts.
+    private func pointerGeometry(_ method: String, _ params: [String: JSONValue]) -> [String: Any] {
+        guard Self.pointerMethods.contains(method), let cached = try? cachedSnapshot(params: params) else { return [:] }
+        let bounds = cached.windowBounds
+        func rect(_ rect: CGRect) -> [String: Any] {
+            ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
+        }
+        func place(index indexKey: String, x xKey: String, y yKey: String) -> (point: CGPoint, frame: CGRect?)? {
+            if let index = params[indexKey]?.number, let local = cached.elements[Int(index)]?.localFrame {
+                let frame = local.offsetBy(dx: bounds.minX, dy: bounds.minY)
+                return (CGPoint(x: frame.midX, y: frame.midY), frame)
+            }
+            if let x = params[xKey]?.number, let y = params[yKey]?.number {
+                return (CGPoint(x: bounds.minX + x, y: bounds.minY + y), nil)
+            }
+            return nil
+        }
+        var geometry: [String: Any] = ["window": rect(bounds)]
+        let isDrag = method == "drag"
+        if let from = isDrag ? place(index: "fromElementIndex", x: "fromX", y: "fromY") : place(index: "elementIndex", x: "x", y: "y") {
+            geometry["point"] = ["x": from.point.x, "y": from.point.y]
+            if let frame = from.frame { geometry["frame"] = rect(frame) }
+        }
+        if isDrag, let to = place(index: "toElementIndex", x: "toX", y: "toY") {
+            geometry["toPoint"] = ["x": to.point.x, "y": to.point.y]
+        }
+        return geometry
+    }
+
+    private static let batchObserveKeys: Set<String> = [
+        "app", "session", "worktree", "windowId", "windowIndex", "noScreenshot",
+        "screenshotFormat", "screenshotScale", "screenshotMaxEdge",
+    ]
+
+    /// Polls the tree until the condition holds. Returns false when stopped; throws `wait_timeout` when time runs out.
+    private func waitStep(params: [String: JSONValue], cancellation: BatchRunCancellation) throws -> Bool {
+        let text = params["text"]?.string
+        let windowTitle = params["windowTitle"]?.string
+        guard text != nil || windowTitle != nil else {
+            throw ProviderError.coded("invalid_argument", "wait needs text or windowTitle")
+        }
+        let gone = params["gone"]?.bool == true
+        let requested = params["timeoutMs"]?.number.flatMap { $0.isFinite && $0 > 0 ? Int($0) : nil }
+        let timeout = min(requested ?? Self.batchWaitDefaultMilliseconds, Self.batchWaitMaxMilliseconds)
+        let quiet = params.merging(["noScreenshot": .bool(true)]) { _, replacement in replacement }
+        let deadline = monotonicMilliseconds() + Double(timeout)
+        while true {
+            let snapshot = try observe(params: quiet)
+            let textFound = text.map { snapshot.treeText.localizedCaseInsensitiveContains($0) } ?? true
+            let titleFound = windowTitle.map { snapshot.windowTitle.localizedCaseInsensitiveContains($0) } ?? true
+            if (textFound && titleFound) != gone {
+                return true
+            }
+            if monotonicMilliseconds() >= deadline {
+                throw ProviderError.coded("wait_timeout", "the condition did not hold within \(timeout) ms")
+            }
+            guard cancellation.sleep(milliseconds: 100) else { return false }
         }
     }
 
@@ -882,6 +1207,13 @@ final class Provider {
                 ],
                 "input": [
                     "background": BackgroundInputTransport.isAvailable,
+                ],
+                "batch": [
+                    "runSteps": true,
+                    "events": true,
+                    "approval": true,
+                    "cancel": true,
+                    "maxSteps": Self.batchMaxSteps,
                 ],
             ],
         ]
@@ -1685,7 +2017,7 @@ final class Provider {
             }
             try requireNoForegroundEffect(ForegroundEffect.ofPress(BackgroundInputTransport.pressTarget(startElement)))
             try withTransportErrors {
-                try BackgroundInputTransport.drag(backgroundTarget(snapshot), from: start, to: end)
+                try BackgroundInputTransport.drag(backgroundTarget(snapshot), from: start, to: end, shouldStop: { BatchRunCancellation.shared.isCancelled })
             }
         }
         return actionMetadata(path: "synthetic")
@@ -2395,6 +2727,8 @@ private func withTransportErrors<T>(_ body: () throws -> T) throws -> T {
             throw ProviderError.coded("background_unavailable", "this app is in front and the target window is not its key window, so input to it would move the user's typing there; nothing was sent; use an element action (click --element-index, set-value) or wait until the user leaves the app. Ask the user before retrying with --restore-window.")
         case let .focusRecordFailed(status):
             throw ProviderError.coded("window_not_focused", "background key-window focus record failed (status \(status)); input may already have been delivered, so inspect current state before retrying")
+        case .stopped:
+            throw ProviderError.coded("cancelled", "stopped part-way through this step; no key or button is left held")
         }
     }
 }
@@ -2501,7 +2835,7 @@ private func deliverKeys(_ events: [CGEvent], snapshot: Snapshot, params: [Strin
     }
     try requireBackgroundInputReachable(snapshot, input: "key input", isKeyInput: true)
     try withTransportErrors {
-        try BackgroundInputTransport.sendKeys(events, to: backgroundTarget(snapshot))
+        try BackgroundInputTransport.sendKeys(events, to: backgroundTarget(snapshot), shouldStop: { BatchRunCancellation.shared.isCancelled })
     }
 }
 
@@ -5544,7 +5878,8 @@ private final class SocketListener: @unchecked Sendable {
                 lock: providerLock,
                 request: request,
                 expectedToken: token,
-                authorizedPeer: authorizedPeer
+                authorizedPeer: authorizedPeer,
+                emit: { writeJSON(["id": request.id, "event": $0], to: fd) }
             )
             writeJSON(result.response, to: fd)
             return !result.closeSession
@@ -5849,7 +6184,8 @@ private func handleRequest(
     lock: NSLock,
     request: Request,
     expectedToken: String?,
-    authorizedPeer: Bool
+    authorizedPeer: Bool,
+    emit: (([String: Any]) -> Void)? = nil
 ) -> RequestHandlingResult {
     if let expectedToken, request.token != expectedToken {
         return RequestHandlingResult(
@@ -5873,16 +6209,35 @@ private func handleRequest(
         )
     }
 
+    // Why: answered without the provider lock, which the batch being stopped holds.
+    if request.method == "cancelRun" {
+        let cancelled = BatchRunCancellation.shared.cancel(runId: request.params?["runId"]?.string)
+        return RequestHandlingResult(
+            response: ["id": request.id, "ok": true, "result": ["cancelled": cancelled]],
+            closeSession: false
+        )
+    }
+
+    let received = monotonicMilliseconds()
+    var lockedAt = received
+    // Time spent in the helper, so callers can tell it from transport and process time.
+    func timing() -> [String: Any] {
+        ["queueMs": roundedMilliseconds(lockedAt - received), "ms": roundedMilliseconds(monotonicMilliseconds() - lockedAt)]
+    }
     do {
         lock.lock()
         defer { lock.unlock() }
+        lockedAt = monotonicMilliseconds()
         // Checked after waiting for the lock, since the screen can lock while another request runs.
         if request.method != "handshake" && request.method != "listApps" && SessionLockProbe.isLocked() {
             throw ProviderError.screenLocked
         }
+        // Why: only a caller that asked for events can tell them from the reply.
+        provider.batchEventSink = request.method == "runSteps" && request.params?["events"]?.bool == true ? emit : nil
+        defer { provider.batchEventSink = nil }
         let result = try provider.handle(method: request.method, params: request.params ?? [:])
         return RequestHandlingResult(
-            response: ["id": request.id, "ok": true, "result": result],
+            response: ["id": request.id, "ok": true, "result": result, "timing": timing()],
             closeSession: false
         )
     } catch let error as ProviderError {
@@ -5891,15 +6246,23 @@ private func handleRequest(
             && (canStillDisclaimResponsibility()
                 || (getenv(selfResponsibleMarker) != nil && !CommandLine.arguments.contains("--self-responsible")))
         return RequestHandlingResult(
-            response: ["id": request.id, "ok": false, "error": ["code": error.code, "message": error.message]],
+            response: ["id": request.id, "ok": false, "error": ["code": error.code, "message": error.message], "timing": timing()],
             closeSession: closeSession
         )
     } catch {
         return RequestHandlingResult(
-            response: ["id": request.id, "ok": false, "error": ["code": "accessibility_error", "message": String(describing: error)]],
+            response: ["id": request.id, "ok": false, "error": ["code": "accessibility_error", "message": String(describing: error)], "timing": timing()],
             closeSession: false
         )
     }
+}
+
+private func monotonicMilliseconds() -> Double {
+    ProcessInfo.processInfo.systemUptime * 1_000
+}
+
+private func roundedMilliseconds(_ value: Double) -> Double {
+    (value * 10).rounded() / 10
 }
 
 private func readLine(from fd: Int32) -> String? {
