@@ -17,7 +17,10 @@ import { toast } from 'sonner'
 import { readRuntimeHostStatusEntry } from '@/store/slices/runtime-status/views/runtime-status-owner'
 import { completeWebHostAgentLaunch } from '@/lib/agent-session/launch/new-tab/web-host-agent-launch-completion'
 import { deliverCreatedWebRuntimeAgentSessionPrompt } from '@/runtime/hosted-terminals/creation/web-runtime-created-agent-prompt-delivery'
-import type { CreateWebRuntimeSessionTerminalOnHostArgs } from '@/runtime/hosted-terminals/creation/terminal-create-contracts'
+import type {
+  HandoffReceipt,
+  CreateWebRuntimeSessionTerminalOnHostArgs
+} from '@/runtime/hosted-terminals/creation/terminal-create-contracts'
 import {
   planLaunchAgentStartupPrompt,
   planHostedAgentPrompt,
@@ -57,6 +60,7 @@ export async function launchAgentInWebHostTab(args: {
   onPromptDeliveryUnconfirmed?: () => void
   selectWorktree?: boolean
   isCancelled?: () => boolean
+  handoffReceipt?: HandoffReceipt
 }): Promise<{ delivered: boolean; failureNotified: boolean } & AgentTerminalLaunchCompletion> {
   const {
     agent,
@@ -77,9 +81,13 @@ export async function launchAgentInWebHostTab(args: {
   )
   const hasPrompt = prompt.length > 0
   const pairingRevision = environmentId ? getRuntimeEnvironmentRevision(environmentId) : undefined
-  const runtimeId = environmentId
-    ? lastVerifiedRuntimeStatus(readRuntimeHostStatusEntry(environmentId))?.runtimeId
-    : undefined
+  const readStatus = () =>
+    environmentId ? lastVerifiedRuntimeStatus(readRuntimeHostStatusEntry(environmentId)) : undefined
+  const runtimeId = readStatus()?.runtimeId
+  const sameHost = () =>
+    !environmentId ||
+    (getRuntimeEnvironmentRevision(environmentId) === pairingRevision &&
+      (!runtimeId || readStatus()?.runtimeId === runtimeId))
   let legacyPreparationCancelled = false
   let startup: LaunchAgentStartupPromptPlan
   let launch: CreateWebRuntimeSessionTerminalOnHostArgs
@@ -103,9 +111,7 @@ export async function launchAgentInWebHostTab(args: {
       throw new DOMException('Agent launch cancelled', 'AbortError')
     }
     // Why: prompt delivery is client-owned; the host supplies launch settings.
-    const hostStatus = environmentId
-      ? lastVerifiedRuntimeStatus(readRuntimeHostStatusEntry(environmentId))
-      : undefined
+    const hostStatus = readStatus()
     const platform = args.launchPlatform ?? hostStatus?.hostPlatform
     startup = planHostedAgentPrompt(agent, prompt, promptDelivery, {
       ...hostedAgentPromptHostFacts(platform, hostStatus?.terminalWindowsShell),
@@ -115,6 +121,8 @@ export async function launchAgentInWebHostTab(args: {
     launch = {
       worktreeId,
       environmentId,
+      handoffReceipt: args.handoffReceipt,
+      isCancelled: args.isCancelled,
       ...(args.trustWorktreeId ? { trustWorktreeId: args.trustWorktreeId } : {}),
       targetGroupId: groupId,
       activate: args.activate !== false,
@@ -149,19 +157,10 @@ export async function launchAgentInWebHostTab(args: {
                 return null
               })
             : null
-          const status = environmentId
-            ? lastVerifiedRuntimeStatus(readRuntimeHostStatusEntry(environmentId))
-            : undefined
-          if (args.isCancelled?.()) {
+          if (args.isCancelled?.() || !sameHost()) {
             throw new DOMException('Agent launch cancelled', 'AbortError')
           }
-          if (
-            environmentId &&
-            (getRuntimeEnvironmentRevision(environmentId) !== pairingRevision ||
-              (runtimeId && status?.runtimeId !== runtimeId))
-          ) {
-            throw new DOMException('Agent launch cancelled', 'AbortError')
-          }
+          const status = readStatus()
           if (hostSettings) {
             const platform = args.launchPlatform ?? status?.hostPlatform ?? 'linux'
             const shell =
@@ -242,20 +241,52 @@ export async function launchAgentInWebHostTab(args: {
     return { delivered: false, failureNotified: false, outcome: { status: 'failed', message: '' } }
   }
   const created = await createWebRuntimeSessionTerminalResult(launch)
-  if (args.isCancelled?.()) {
+  const receipt = args.handoffReceipt
+  if (created.outcome.status === 'failed' && receipt?.createUnconfirmed) {
     return { delivered: false, failureNotified: false, outcome: created.outcome }
   }
-  const promptDelivered =
+  const pasteReceipt = receipt ? { pasted: false, submitted: false } : undefined
+  let blindPaste = false
+  const canDeliver = (): boolean => !args.isCancelled?.() && (!receipt || sameHost())
+  const deliveryResult =
     hasPrompt &&
-    !args.isCancelled?.() &&
+    canDeliver() &&
     (await deliverCreatedWebRuntimeAgentSessionPrompt(created, {
       agent,
-      beforePaste: () => !args.isCancelled?.(),
-      onUnconfirmedDelivery: args.onPromptDeliveryUnconfirmed,
+      beforePaste: canDeliver,
+      handoffReceipt: receipt,
+      pasteReceipt,
+      onUnconfirmedDelivery: () => {
+        blindPaste = true
+        args.onPromptDeliveryUnconfirmed?.()
+      },
       ...hostedAgentPromptDelivery(startup, prompt, promptDelivery)
     }))
-  if (args.isCancelled?.()) {
+  const promptDelivered = deliveryResult || pasteReceipt?.submitted === true
+  if (
+    receipt &&
+    pasteReceipt?.pasted &&
+    !pasteReceipt.submitted &&
+    (startup.submitPastedPrompt || !promptDelivered)
+  ) {
+    receipt.draftPending = true
     return { delivered: false, failureNotified: false, outcome: created.outcome }
+  }
+  if (receipt?.contextNotSent || !canDeliver()) {
+    if (receipt && promptDelivered && blindPaste) {
+      onPromptDelivered?.()
+    }
+    // A hook can lose permission to press Enter after the draft was already pasted.
+    if (
+      receipt &&
+      !pasteReceipt?.pasted &&
+      !promptDelivered &&
+      created.outcome.status === 'created' &&
+      startup.pasteDraftAfterLaunch !== null
+    ) {
+      receipt.contextNotSent = true
+    }
+    return { delivered: promptDelivered, failureNotified: false, outcome: created.outcome }
   }
   return completeWebHostAgentLaunch({
     ...args,

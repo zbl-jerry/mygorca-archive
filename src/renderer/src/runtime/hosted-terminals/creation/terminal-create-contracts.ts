@@ -58,8 +58,20 @@ export type CreateWebRuntimeSessionTerminalArgs = {
   selectWorktree?: boolean
 }
 
+export type HandoffReceipt = {
+  launchPtyId?: string
+  findAfterReconnect?: (
+    stillEligible: () => boolean
+  ) => Promise<boolean | 'navigation-cancelled' | 'not-revealed'>
+  createUnconfirmed: boolean
+  contextNotSent: boolean
+  draftPending: boolean
+}
+
 export type CreateWebRuntimeSessionTerminalOnHostArgs = CreateWebRuntimeSessionTerminalArgs & {
   environmentId: string | null
+  isCancelled?: () => boolean
+  handoffReceipt?: HandoffReceipt
 }
 
 export type CreatedWebRuntimeSessionTerminal = {
@@ -71,4 +83,5 @@ export type CreatedWebRuntimeSessionTerminal = {
 
 export type CreatedAgentTerminalIdentity = Pick<RuntimeTerminalCreate, 'tabId' | 'paneKey'> & {
   leafId?: string
+  launchHandle?: string
 }
