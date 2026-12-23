@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { testOrcaSessionId } from '../../../../../shared/agent-session/identity/orca-session-address-test-fixture'
 import { OrchestrationDb } from '../orchestration-db'
 import { createRootDispatch } from '../root-dispatch-test-fixture'
@@ -53,6 +53,7 @@ describe('the creator of a worker a paired server runs', () => {
     }).run_id
   })
   afterEach(() => {
+    vi.useRealTimers()
     home.close()
     server.close()
   })
@@ -107,6 +108,44 @@ describe('the creator of a worker a paired server runs', () => {
     const row = getRemoteDispatch(home, dispatchId)
     return { creator: row?.creator_orca_session_id, worktree: row?.worktree_id }
   }
+
+  function pendingWorker(): string {
+    server.createTask({ id: TASK, spec: 'work', runId: peerRunId })
+    return server.createStartingWorkerDispatch({
+      taskId: TASK,
+      creator: { kind: 'system' },
+      maxDepth: Number.MAX_SAFE_INTEGER,
+      startOptions: {}
+    }).dispatch.id
+  }
+
+  it('preserves the confirmed dispatch time across a delayed queue import', () => {
+    const id = pendingWorker()
+    expect(server.getDispatchContextById(id)?.dispatched_at).toBeNull()
+    importQueue()
+    expect(getRemoteDispatch(home, id)?.dispatched_at).toBeNull()
+
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    server.markWorkerDispatchReady(id)
+    server.db
+      .prepare("UPDATE dispatch_contexts SET status = 'completed', completed_at = ? WHERE id = ?")
+      .run('2026-01-01T10:05:00Z', id)
+    importQueue()
+    expect(getRemoteDispatch(home, id)).toMatchObject({
+      dispatched_at: '2026-01-01T10:00:00.000Z',
+      completed_at: '2026-01-01T10:05:00Z'
+    })
+  })
+
+  it('does not export a legacy pending timestamp when a worker fails to start', () => {
+    const id = pendingWorker()
+    server.db
+      .prepare('UPDATE dispatch_contexts SET dispatched_at = created_at WHERE id = ?')
+      .run(id)
+    server.failWorkerStart(id, 'launch', 'failed to launch')
+    importQueue()
+    expect(getRemoteDispatch(home, id)).toMatchObject({ status: 'failed', dispatched_at: null })
+  })
 
   it('a start this Orca never heard answered (restart) keeps its workspace from the queue', () => {
     const first = startOnServer(TASK, 'repo::/first')
