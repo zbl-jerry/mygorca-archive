@@ -1,5 +1,7 @@
 // Which program an ACP chat runs: its Command setting, Orca's managed release, PATH, or a host backend.
 
+import { geminiAppCommand } from '../../gemini-app/gemini-app-launch'
+import { acpCommandContext, type AcpCommandOptions } from './acp-command-context'
 import { delimiter, isAbsolute } from 'node:path'
 import { resolveCliCommandAsync } from '../../../shared/shell/command-resolution/node-cli-command-async-resolution'
 import { homedir } from 'node:os'
@@ -9,8 +11,7 @@ import { hasExplicitTuiLaunchCommand } from '../../../shared/agent-launch/startu
 import {
   resolveStructuredAgentCommand,
   resolveStructuredAgentCommandAsync,
-  type StructuredAgentCommand,
-  type StructuredAgentCommandSettings
+  type StructuredAgentCommand
 } from '../../native-chat/agent-launch/structured-agent-command-resolution'
 import { isAgentSessionPreSpawnError } from '../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
 import {
@@ -43,38 +44,16 @@ const withCommandSettingArgs = (spec: AcpLaunchSpec, resolved: StructuredAgentCo
     ? { ...resolved, prefixArgs: spec.commandSettingArgs(resolved.prefixArgs) }
     : resolved
 
-const acpSearchPath = (
-  spec: AcpLaunchSpec,
-  env: Readonly<Record<string, string>>,
-  homePath: string
-): string =>
-  [
-    readWindowsDiscoveryPath(env) ?? env.PATH ?? env.Path,
-    ...spec.installDirectories({ env, homePath })
-  ]
-    .filter((entry): entry is string => Boolean(entry))
-    .join(delimiter)
-
-type AcpCommandOptions<R> = {
-  commandSettings?: StructuredAgentCommandSettings
-  resolveCommand?: R
-  homePath?: string
-  dataDirectory: string | null
-}
-
 /** Prefer explicit commands, then managed releases, then complete pinned copies on PATH. */
 export function resolveAcpLaunchCommand(
   spec: AcpLaunchSpec,
   env: Readonly<Record<string, string>>,
   options: AcpCommandOptions<typeof resolveCliCommand>
 ): StructuredAgentCommand & { version?: string } {
-  const homePath = env.HOME ?? env.USERPROFILE ?? options.homePath ?? homedir()
-  const pathEnv = acpSearchPath(spec, env, homePath)
-  const settings = spec.ignoreAgentCommandSetting ? {} : (options.commandSettings ?? {})
-  const stock = {
-    command: spec.command,
-    ...(options.resolveCommand ? { resolve: options.resolveCommand } : {})
+  if (spec.agent === 'gemini-app') {
+    return { command: geminiAppCommand(), prefixArgs: [] }
   }
+  const { homePath, pathEnv, settings, stock } = acpCommandContext(spec, env, options)
   const resolve = (searchPath: string) =>
     withCommandSettingArgs(
       spec,
@@ -101,13 +80,10 @@ export async function resolveAcpLaunchCommandAsync(
   env: Readonly<Record<string, string>>,
   options: AcpCommandOptions<typeof resolveCliCommandAsync>
 ): Promise<StructuredAgentCommand & { version?: string }> {
-  const homePath = env.HOME ?? env.USERPROFILE ?? options.homePath ?? homedir()
-  const pathEnv = acpSearchPath(spec, env, homePath)
-  const settings = spec.ignoreAgentCommandSetting ? {} : (options.commandSettings ?? {})
-  const stock = {
-    command: spec.command,
-    ...(options.resolveCommand ? { resolve: options.resolveCommand } : {})
+  if (spec.agent === 'gemini-app') {
+    return { command: geminiAppCommand(), prefixArgs: [] }
   }
+  const { homePath, pathEnv, settings, stock } = acpCommandContext(spec, env, options)
   const resolve = async (searchPath: string) =>
     withCommandSettingArgs(
       spec,
