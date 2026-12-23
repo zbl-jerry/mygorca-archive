@@ -43,6 +43,10 @@ const { okReading, unavailable } = vi.hoisted(() => ({
     })
 }))
 
+// The optional plan-label lookup has its own test; these count usage and grant requests.
+vi.mock('../providers/claude/claude-oauth-profile-plan', () => ({
+  readClaudeProfilePlanType: () => undefined
+}))
 vi.mock('../providers/claude/claude-oauth-credentials', async (importOriginal) => ({
   ...(await importOriginal<typeof ClaudeOAuthCredentials>()),
   readClaudeOAuthCredentials: vi.fn()

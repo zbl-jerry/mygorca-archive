@@ -1,0 +1,140 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { setMainHttpClient } from '../../../network/http-client'
+import { PROXY_ENVIRONMENT_KEYS } from '../../../../shared/network/network-proxy'
+import { fetchInactiveClaudeAccountUsage } from './claude-managed-account-usage'
+import {
+  claudeProfilePlanLookupsForTest,
+  clearClaudeProfilePlanCacheForTest
+} from './claude-oauth-profile-plan'
+import { clearClaudeUsageAdmissionForTests } from './claude-usage-admission'
+import { setClaudeUsageAdmissionRandomForTests } from './claude-usage-holds'
+
+const state = vi.hoisted(() => ({ dir: '', token: '', refreshTokenHash: '' }))
+// Only the login and the network are faked: readLogin, the active fetch and the profile lookup are real.
+vi.mock('./claude-oauth-credentials', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readClaudeOAuthCredentials: async () => ({
+    token: state.token,
+    hasRefreshableCredentials: true,
+    source: 'credentials-file',
+    ...(state.refreshTokenHash ? { refreshTokenHash: state.refreshTokenHash } : {})
+  }),
+  resolveClaudeOAuthCredentialReadOptions: (auth?: { configDir: string }) =>
+    auth && { credentialsFileConfigDir: auth.configDir }
+}))
+vi.mock('../../../claude-accounts/profiles/routing/claude-profile-installed-router', () => ({
+  getClaudeProfileRouter: () => ({
+    accountUsagePreparation: () => ({
+      configDir: state.dir,
+      envPatch: { CLAUDE_CONFIG_DIR: state.dir },
+      provenance: 'profile:acct-1'
+    })
+  }),
+  getClaudeWslProfileRouter: () => null
+}))
+vi.mock('../../../claude/configuration/claude-managed-settings-file', () => ({
+  claudeManagedSettingsFile: () => join(state.dir, 'managed-settings.json')
+}))
+vi.mock('../../../codex-cli/command', () => ({ resolveClaudeCommandAsync: async () => '/bin/cl' }))
+vi.mock('../../../claude/cli-capabilities/claude-hook-event-versions', () => ({
+  probeRecentClaudeCliVersion: async () => '2.1.500'
+}))
+
+const profileSends: string[] = []
+let usageSends = 0
+
+beforeEach(() => {
+  for (const key of PROXY_ENVIRONMENT_KEYS) {
+    vi.stubEnv(key, '')
+  }
+  state.dir = mkdtempSync(join(tmpdir(), 'orca-claude-profile-skip-'))
+  state.token = 'tok-profile-skip'
+  state.refreshTokenHash = ''
+  clearClaudeUsageAdmissionForTests()
+  clearClaudeProfilePlanCacheForTest()
+  setClaudeUsageAdmissionRandomForTests(() => 0)
+  setMainHttpClient({
+    fetch: async (url, init) => {
+      init?.beforeSend?.()
+      if (String(url).includes('/api/oauth/profile')) {
+        profileSends.push(String(url))
+        return Response.json({
+          organization: { organization_type: 'claude_pro', rate_limit_tier: 'default_claude_ai' }
+        })
+      }
+      usageSends += 1
+      return Response.json({ five_hour: { utilization: 12 } })
+    },
+    proxySession: () => null
+  })
+})
+
+afterEach(() => {
+  profileSends.length = 0
+  usageSends = 0
+  clearClaudeUsageAdmissionForTests()
+  clearClaudeProfilePlanCacheForTest()
+  setMainHttpClient(null)
+  vi.unstubAllEnvs()
+  rmSync(state.dir, { recursive: true, force: true })
+})
+
+it('hands the background stop check from readLogin to the profile lookup', async () => {
+  let skipBackground = true
+  const read = () =>
+    fetchInactiveClaudeAccountUsage(
+      { id: 'acct-1' },
+      {
+        shouldCancelBeforeSend: () => false,
+        shouldSkipBackgroundSend: () => skipBackground
+      }
+    )
+  expect((await read()).status).toBe('ok')
+  await claudeProfilePlanLookupsForTest()
+  // The send check would let it through; only the background check held it back.
+  expect(profileSends).toHaveLength(0)
+  skipBackground = false
+  clearClaudeUsageAdmissionForTests()
+  expect((await read()).status).toBe('ok')
+  await claudeProfilePlanLookupsForTest()
+  expect(profileSends).toHaveLength(1)
+  clearClaudeUsageAdmissionForTests()
+  expect((await read()).planType).toBe('pro')
+})
+
+it('sends the profile lookup by the background check alone, not the send check', async () => {
+  const read = await fetchInactiveClaudeAccountUsage(
+    { id: 'acct-1' },
+    {
+      // The usage read has gone out, so the send check would now cancel a send.
+      shouldCancelBeforeSend: () => usageSends > 0,
+      shouldSkipBackgroundSend: () => false
+    }
+  )
+  expect(read.status).toBe('ok')
+  await claudeProfilePlanLookupsForTest()
+  expect(profileSends).toHaveLength(1)
+})
+
+it('carries the confirmed plan to a refreshed access token of the same login', async () => {
+  let skipBackground = false
+  state.refreshTokenHash = 'refresh-hash-1'
+  const read = () =>
+    fetchInactiveClaudeAccountUsage(
+      { id: 'acct-1' },
+      { shouldCancelBeforeSend: () => false, shouldSkipBackgroundSend: () => skipBackground }
+    )
+  expect((await read()).status).toBe('ok')
+  await claudeProfilePlanLookupsForTest()
+  expect(profileSends).toHaveLength(1)
+  // The access token was refreshed; its own lookup is held back, so only the login can tell.
+  state.token = 'tok-profile-skip-refreshed'
+  skipBackground = true
+  clearClaudeUsageAdmissionForTests()
+  expect((await read()).planType).toBe('pro')
+  await claudeProfilePlanLookupsForTest()
+  expect(profileSends).toHaveLength(1)
+})

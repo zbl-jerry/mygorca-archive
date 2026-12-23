@@ -23,6 +23,10 @@ const testState = vi.hoisted(() => ({
   expiresAt: Date.parse('2026-11-28T11:00:00Z')
 }))
 
+// The optional plan-label lookup has its own test; these count usage and grant requests.
+vi.mock('../providers/claude/claude-oauth-profile-plan', () => ({
+  readClaudeProfilePlanType: () => undefined
+}))
 vi.mock('../providers/claude/claude-oauth-credentials', () => ({
   readClaudeOAuthCredentials: async (opts?: { configDir?: string }) => ({
     token: (opts?.configDir ? testState.tokensByDir.get(opts.configDir) : null) ?? testState.token,

@@ -14,6 +14,10 @@ const cred: { token: string; reads: number; fn: null | (() => Promise<unknown>) 
   () => ({ token: 'tok-a', reads: 0, fn: null })
 )
 const cliSpy = vi.hoisted(() => vi.fn(async () => '2.1.500'))
+// The optional plan-label lookup has its own test; these count usage and grant requests.
+vi.mock('./claude-oauth-profile-plan', () => ({
+  readClaudeProfilePlanType: () => undefined
+}))
 vi.mock('./claude-oauth-credentials', () => ({
   readClaudeOAuthCredentials: async () => (
     (cred.reads += 1),
