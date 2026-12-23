@@ -363,6 +363,17 @@ describe('runAgentCliUpdate', () => {
     expect(await runAgentCliUpdate('opencode', {})).toEqual({ ok: true })
   })
 
+  it('does not report an unchanged Antigravity install as updated when its manifest is unavailable', async () => {
+    found = '/bin/agy'
+    onDisk = new Map([[found, '1.5.32']])
+    update = () => {}
+    latestAgentCliRelease.mockResolvedValue(null)
+
+    const result = await runAgentCliUpdate('antigravity', {})
+    expect(result).toMatchObject({ ok: false })
+    expect(result.ok ? '' : result.output).toContain('The installed version did not change.')
+  })
+
   it('names the CLI Orca reads when the update landed in a copy shadowed by it', async () => {
     onDisk = new Map([
       ['/npm/bin/claude', '1.0.0'],
