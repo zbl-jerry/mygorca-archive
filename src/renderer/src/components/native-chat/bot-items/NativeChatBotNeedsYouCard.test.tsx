@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { openBotItem } from '@/components/bots/items/bot-item-open'
@@ -7,7 +7,11 @@ import { emitBotsChangedWindowEvent } from '@/lib/bots-changed-window-event'
 import type { BotItem, BotItemStatus } from '../../../../../shared/bots/bot-items'
 import type { botItemsNoticeParts } from '../../../../../shared/bots/bot-items-notice-parts'
 import type { NativeChatMessage } from '../../../../../shared/native-chat/native-chat-types'
-import { useResolvedAskMessageIds } from './bot-item-live-read'
+import {
+  botItemNowStatus,
+  useBotItemNowStatus,
+  useResolvedAskMessageIds
+} from './bot-item-live-read'
 import { NativeChatBotNeedsYouCards } from './NativeChatBotNeedsYouCard'
 
 const BOT = { hostId: 'local' as const, id: 'bot-1' }
@@ -655,4 +659,96 @@ it('reads only shown legacy items on an unscoped notice, marks unshown ones stal
   await settle()
   expect(host.reads).toEqual([{ uid: scopedUid, page: { after: 'e10' } }])
   expect(resolvedIds?.has('legacy-burst-4') ?? false).toBe(false)
+})
+
+it('botItemNowStatus only names a moved-on status from a fresh read', () => {
+  expect(botItemNowStatus('waiting', { status: 'done' }, true)).toBe('done')
+  expect(botItemNowStatus('waiting', { status: 'done' }, false)).toBeNull()
+  expect(botItemNowStatus('waiting', { status: 'waiting' }, true)).toBeNull()
+  expect(botItemNowStatus('waiting', null, true)).toBeNull()
+  expect(botItemNowStatus('waiting', undefined, true)).toBeNull()
+})
+
+it('shows Now from a fresh read, hides it when a refresh fails, and updates it on the next successful notice', async () => {
+  const uid = newItemUid()
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    host.byUid[uid] = { status: 'done', waitingAsk: undefined, lastEventId: 'e10' }
+    const { result } = renderHook(() => useBotItemNowStatus(BOT, uid, 'waiting'))
+    await settle()
+    expect(result.current).toBe('done')
+
+    // The item reopened elsewhere, but the notice refresh fails: the retained Done read is
+    // last-known only, so it must not keep being named current.
+    host.byUid[uid] = { status: 'working', waitingAsk: undefined, lastEventId: 'e11', fail: true }
+    itemsNotice([uid])
+    await settle()
+    expect(result.current).toBeNull()
+
+    host.byUid[uid] = { status: 'working', waitingAsk: undefined, lastEventId: 'e12' }
+    itemsNotice([uid])
+    await settle()
+    expect(result.current).toBe('working')
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+it('does not resurrect a stale Now on remount before revalidation lands', async () => {
+  const uid = newItemUid()
+  host.byUid[uid] = { status: 'done', waitingAsk: undefined, lastEventId: 'e10' }
+  const first = renderHook(() => useBotItemNowStatus(BOT, uid, 'waiting'))
+  await settle()
+  expect(first.result.current).toBe('done')
+  first.unmount()
+
+  // Changed while unshown; the remount's re-read is held, so the retained Done read must
+  // not be presented as current until that read lands.
+  host.held = []
+  host.byUid[uid] = { status: 'working', waitingAsk: undefined, lastEventId: 'e11' }
+  const second = renderHook(() => useBotItemNowStatus(BOT, uid, 'waiting'))
+  expect(second.result.current).toBeNull()
+  await settle()
+  expect(second.result.current).toBeNull()
+
+  await landHeldRead()
+  expect(second.result.current).toBe('working')
+})
+
+it('does not resurrect Now when a read started before hide lands after the hide, until remount revalidates', async () => {
+  const uid = newItemUid()
+  host.byUid[uid] = { status: 'done', waitingAsk: undefined, lastEventId: 'e10' }
+  const first = renderHook(() => useBotItemNowStatus(BOT, uid, 'waiting'))
+  await settle()
+  expect(first.result.current).toBe('done')
+
+  // A notice refresh starts and is held in flight; the last watcher hides before it lands.
+  // Landing updates the retained last-known value, but must not make it fresh again.
+  host.held = []
+  host.byUid[uid] = { status: 'working', waitingAsk: undefined, lastEventId: 'e11' }
+  itemsNotice([uid])
+  first.unmount()
+  await landHeldRead()
+
+  // Remount after an unseen reopen: the retained value shows as Now only once the remount's
+  // own held re-read lands, never from the pre-hide read.
+  host.held = []
+  host.byUid[uid] = { status: 'done', waitingAsk: undefined, lastEventId: 'e12' }
+  // Capture every rendered value: the bug is the first render, before subscription effects
+  // start revalidation and clear freshness again.
+  const seen: (BotItemStatus | null)[] = []
+  const second = renderHook(() => {
+    const now = useBotItemNowStatus(BOT, uid, 'waiting')
+    seen.push(now)
+    return now
+  })
+  expect(seen).not.toContain('working')
+  expect(second.result.current).toBeNull()
+  await settle()
+  expect(second.result.current).toBeNull()
+  expect(seen).not.toContain('working')
+
+  await landHeldRead()
+  expect(second.result.current).toBe('done')
+  expect(seen).not.toContain('working')
 })
