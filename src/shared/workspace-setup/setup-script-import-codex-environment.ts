@@ -23,7 +23,7 @@ export async function inspectCodexEnvironmentConfig(
   }
   const setupTable = asRecord(config.setup)
   const cleanupTable = asRecord(config.cleanup)
-  const setup = normalizeCodexScript(setupTable?.script)
+  const setup = normalizeCodexScript(scriptForThisPlatform(setupTable))
   if (!setup) {
     return null
   }
@@ -33,11 +33,26 @@ export async function inspectCodexEnvironmentConfig(
     label: 'Codex environment',
     files: [CODEX_ENVIRONMENT_PATH],
     setup,
-    archive: normalizeCodexScript(cleanupTable?.script) || undefined,
-    unsupportedFields: unsupportedActions(
-      config.actions ?? setupTable?.actions ?? cleanupTable?.actions
-    )
+    archive: normalizeCodexScript(scriptForThisPlatform(cleanupTable)) || undefined,
+    unsupportedFields: [
+      ...skippedPowerShellScript('setup', setupTable),
+      ...skippedPowerShellScript('cleanup', cleanupTable),
+      ...unsupportedActions(config.actions ?? setupTable?.actions ?? cleanupTable?.actions)
+    ]
   }
+}
+
+/** Codex runs a platform's own script, such as [setup.darwin], in place of the shared one. */
+function scriptForThisPlatform(table: Record<string, unknown> | null): unknown {
+  const { platform } = process
+  const override =
+    platform === 'darwin' || platform === 'linux' ? asRecord(table?.[platform])?.script : undefined
+  return override || table?.script
+}
+
+/** Codex runs win32 scripts in PowerShell but Orca runs setup in cmd.exe, so report them as skipped. */
+function skippedPowerShellScript(name: string, table: Record<string, unknown> | null): string[] {
+  return process.platform === 'win32' && asRecord(table?.win32)?.script ? [`[${name}.win32]`] : []
 }
 
 function unsupportedActions(actions: unknown): string[] {
