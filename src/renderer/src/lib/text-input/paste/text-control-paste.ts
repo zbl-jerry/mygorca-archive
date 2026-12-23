@@ -1,4 +1,5 @@
 import { yieldToEventLoop } from '../../../../../shared/concurrency/event-loop-yield'
+import { sliceAtCodeUnitLimit } from '../../../../../shared/text/surrogate-safe-text-slice'
 import { getUtf8ChunkEndIndex } from '../../../../../shared/text/utf8-byte-limits'
 import {
   createTextControlCancelledResult,
@@ -137,6 +138,24 @@ function getSelectionRange(target: HTMLInputElement | HTMLTextAreaElement): {
   }
 }
 
+// Programmatic setRangeText bypasses the native maxLength check, so clamp what we insert.
+function clampToMaxLength(
+  target: HTMLInputElement | HTMLTextAreaElement,
+  text: string,
+  selectionLength: number
+): string {
+  if (target.maxLength < 0) {
+    return text
+  }
+  const available = Math.max(0, target.maxLength - (target.value.length - selectionLength))
+  // Match value sanitizing before counting: a textarea turns CR/CRLF into LF, an input drops line breaks.
+  const bounded =
+    target.type === 'textarea'
+      ? text.slice(0, available * 2).replace(/\r\n?/g, '\n')
+      : text.replace(/[\r\n]/g, '')
+  return sliceAtCodeUnitLimit(bounded, available)
+}
+
 function defaultNow(): number {
   return globalThis.performance?.now?.() ?? Date.now()
 }
@@ -195,7 +214,25 @@ export async function pasteTextIntoTextControl(
   try {
     target.focus()
 
-    if (byteLength <= directMaxBytes) {
+    const { start, end } = getSelectionRange(target)
+    // Dictation keeps its clipboard fallback only on a full write; email edits natively via execCommand.
+    const insertText =
+      source === 'programmatic' || isEmailInput ? text : clampToMaxLength(target, text, end - start)
+    const mode = byteLength <= directMaxBytes ? 'direct' : 'chunked'
+    if (insertText.length === 0) {
+      // Native paste into a full field is a silent no-op, not a rejection.
+      return createTextControlPastedResult({
+        byteLength,
+        chunksWritten: 0,
+        hasControlSequences: pastePayloadMeasurement.hasControlSequences,
+        lineCount: pastePayloadMeasurement.lineCount,
+        mode,
+        source,
+        durationMs: getDurationMs()
+      })
+    }
+
+    if (mode === 'direct') {
       if (isEmailInput) {
         // Email inputs lack setRangeText support, but Chromium can edit their native selection.
         const { ownerDocument } = target
@@ -211,9 +248,8 @@ export async function pasteTextIntoTextControl(
           )
         }
       } else {
-        const { start, end } = getSelectionRange(target)
-        target.setRangeText(text, start, end, 'end')
-        dispatchTextControlInputEvent(target, text, inputType)
+        target.setRangeText(insertText, start, end, 'end')
+        dispatchTextControlInputEvent(target, insertText, inputType)
       }
       return createTextControlPastedResult({
         byteLength,
@@ -226,7 +262,6 @@ export async function pasteTextIntoTextControl(
       })
     }
 
-    const { start, end } = getSelectionRange(target)
     if (start !== end) {
       target.setRangeText('', start, end, 'end')
     }
@@ -234,7 +269,7 @@ export async function pasteTextIntoTextControl(
     let chunksWritten = 0
     let textIndex = 0
     // Preserve literal text; chunking only yields between DOM mutations for responsiveness.
-    while (textIndex < text.length) {
+    while (textIndex < insertText.length) {
       if (!isTextControlPasteTargetAvailable(target, continuePaste)) {
         if (chunksWritten > 0 && target.isConnected) {
           dispatchTextControlInputEvent(target, null, inputType)
@@ -249,14 +284,16 @@ export async function pasteTextIntoTextControl(
         })
       }
 
-      const nextIndex = getUtf8ChunkEndIndex(text, textIndex, chunkMaxBytes)
-      const chunk = text.slice(textIndex, nextIndex)
+      const nextIndex = getUtf8ChunkEndIndex(insertText, textIndex, chunkMaxBytes)
+      const rawChunk = insertText.slice(textIndex, nextIndex)
+      // Typing during a yield uses up room, so re-check before each chunk.
+      const chunk = source === 'programmatic' ? rawChunk : clampToMaxLength(target, rawChunk, 0)
       const caret = target.selectionStart ?? target.value.length
       target.setRangeText(chunk, caret, caret, 'end')
-      textIndex = nextIndex
+      textIndex = chunk.length < rawChunk.length ? insertText.length : nextIndex
       chunksWritten += 1
 
-      if (textIndex < text.length) {
+      if (textIndex < insertText.length) {
         await (options.yieldToEventLoop ?? yieldToEventLoop)()
       }
     }
