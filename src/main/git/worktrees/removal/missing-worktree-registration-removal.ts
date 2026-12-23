@@ -23,7 +23,7 @@ import { listWorktreesStrict } from '../catalog/worktree-listing'
 import { areWorktreePathsEqual } from '../catalog/worktree-path-comparison'
 import type { RemoveWorktreeResult } from '../../../../shared/worktree/create-types'
 import { isFullGitObjectId } from '../../refs/resolution/commit-object-ref'
-import { preserveDetachedHeadAfterWorktreeRemoval } from './detached-worktree-head-preservation'
+import { preserveDetachedHead } from './detached-worktree-head-preservation'
 import { bumpWorktreeScanGeneration } from '../catalog/worktree-scan-cache'
 import { invalidateSparseCheckoutState } from '../sparse-checkout/worktree-sparse-checkout-cache'
 import type { GitWorktreeExecOptions } from '../worktree-operation-options'
@@ -204,12 +204,7 @@ export async function preserveStagedWorktreeDetachedHead(
   if (!head || !isFullGitObjectId(head) || /^0+$/.test(head)) {
     return undefined
   }
-  const preserved = await preserveDetachedHeadAfterWorktreeRemoval(
-    repoPath,
-    worktreePath,
-    head,
-    options
-  )
+  const preserved = await preserveDetachedHead(repoPath, worktreePath, head, options)
   if (preserved.unsavedDetachedHead) {
     throw new Error(
       preserved.warning ?? `Failed to preserve detached HEAD ${head} before unregistering.`
