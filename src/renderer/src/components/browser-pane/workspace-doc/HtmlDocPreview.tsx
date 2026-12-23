@@ -173,6 +173,10 @@ export function HtmlDocPreview({
       loadFailed = true
       setState('unavailable')
     }
+    const onRenderProcessGone = (): void => {
+      loadFailed = true
+      setState('unavailable')
+    }
 
     setState('loading')
     setFailureReason(null)
@@ -237,6 +241,7 @@ export function HtmlDocPreview({
           onLoadStarted,
           onLoadStopped,
           onLoadFailed,
+          onRenderProcessGone,
           onNavigated: syncHistory,
           onViewportMessage: handleAnnotationViewportMessage,
           onTitleUpdated: (event) => {
