@@ -106,6 +106,7 @@ export function EditorDiffFileSurface({
         file={activeFile}
         currentContent={modifiedDiffContent}
         reloadContent={reloadContent}
+        readOnly={!isEditable}
       />
     ) : null
 

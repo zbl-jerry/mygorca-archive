@@ -286,7 +286,7 @@ export async function readWorkingTreeFile(
       const linkTarget = await readlink(filePath)
       return { content: linkTarget, isBinary: false, exists: true, isSymlink: true }
     } catch {
-      return { content: '', isBinary: false, exists: true, failed: true }
+      return { content: '', isBinary: false, exists: true, failed: true, isSymlink: true }
     }
   }
   if (!fileStat.isFile()) {

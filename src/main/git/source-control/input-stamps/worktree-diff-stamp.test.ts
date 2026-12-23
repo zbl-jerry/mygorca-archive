@@ -1,3 +1,4 @@
+import * as path from 'node:path'
 import type * as fs from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readHostFilesStamp, readWorktreePathsDiffStamp } from './worktree-diff-stamp'
@@ -68,12 +69,13 @@ it.each([
   const after = await readWorktreePathsDiffStamp(worktree, [gitPath])
 
   expect(before).not.toBeNull()
+  expect(after).not.toBeNull()
   expect(after?.value).not.toBe(before?.value)
 })
 
 it('invalidates a working-tree diff stamp when a symlink target changes', async () => {
   const worktree = '/tmp/repo'
-  const linkFile = '/tmp/repo/current.json'
+  const linkFile = path.join(worktree, 'current.json')
   const notFound = () => Object.assign(new Error('missing'), { code: 'ENOENT' })
   let target = 'missing-a.json'
 
@@ -104,5 +106,6 @@ it('invalidates a working-tree diff stamp when a symlink target changes', async 
   const after = await readWorktreePathsDiffStamp(worktree, ['current.json'])
 
   expect(before).not.toBeNull()
+  expect(after).not.toBeNull()
   expect(after?.value).not.toBe(before?.value)
 })
