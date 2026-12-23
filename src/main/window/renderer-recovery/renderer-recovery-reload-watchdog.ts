@@ -6,6 +6,7 @@ import type {
   CreateMainWindowOptions,
   MainWindowLoadObserver
 } from '../main-window/main-window-contracts'
+import { quitAttemptCoordinator } from '../quit-attempt-coordinator'
 import { mainWindowLoadErrorCode } from './main-window-load-error-code'
 
 // Field recoveries took up to 30.4s; allow 45s before retrying a load with no document.
@@ -14,6 +15,8 @@ export const RENDERER_RECOVERY_LOAD_TIMEOUT_MS = 45_000
 export const RENDERER_RECOVERY_DEV_LOAD_TIMEOUT_MS = 180_000
 // Retry once before handing recovery back to the user.
 const RENDERER_RECOVERY_LOAD_ATTEMPTS = 2
+// Electron can reject the load during teardown before posting render-process-gone.
+const PROCESS_GONE_GRACE_MS = 250
 // Milestones may extend the budget, but cannot postpone the prompt indefinitely.
 const RENDERER_RECOVERY_LOAD_CAP_FACTOR = 2
 
@@ -99,8 +102,10 @@ export function createRendererRecoveryReloadWatchdog(args: {
   let prompt: RecoveryPromptSubject | null = null
   let documentLanded = false
   let timer: ReturnType<typeof setTimeout> | null = null
-
+  let unregisterQuit: (() => void) | undefined
   const clearTimer = (): void => {
+    unregisterQuit?.()
+    unregisterQuit = undefined
     if (timer) {
       clearTimeout(timer)
       timer = null
@@ -164,10 +169,8 @@ export function createRendererRecoveryReloadWatchdog(args: {
     }
     latest = null
     documentLanded = true
-    if (reload === inFlight) {
-      inFlight = null
-      clearTimer()
-    }
+    inFlight = null
+    clearTimer()
     opts?.onRecoveryReloadOutcome?.({
       status: 'loaded',
       attempt: reload.attempt,
@@ -228,18 +231,28 @@ export function createRendererRecoveryReloadWatchdog(args: {
     })
   }
 
+  const stopping = (): boolean =>
+    isWindowClosing() ||
+    !!opts?.getIsQuitting?.() ||
+    mainWindow.isDestroyed() ||
+    isSystemSessionEnding()
+
+  const recoverFailedLoad = (reload: RecoveryReload): void => {
+    // Restart only loads with no document; preserve progress until the user chooses Reload.
+    if (reload.attempt < RENDERER_RECOVERY_LOAD_ATTEMPTS && reload.milestone === 'none') {
+      start({ ...reload, attempt: reload.attempt + 1 }, 'automatic')
+      return
+    }
+    escalate(reload, 'reload-stalled')
+  }
+
   const fail = (reload: RecoveryReload, errorCode?: string): void => {
     // Only the live attempt owns a failure verdict.
     if (inFlight !== reload) {
       return
     }
     // Suppress shutdown verdicts; resume may re-arm the retained attempt.
-    if (
-      isWindowClosing() ||
-      opts?.getIsQuitting?.() ||
-      mainWindow.isDestroyed() ||
-      isSystemSessionEnding()
-    ) {
+    if (stopping()) {
       return
     }
     inFlight = null
@@ -256,12 +269,29 @@ export function createRendererRecoveryReloadWatchdog(args: {
     if (prompt || isRecoveryPending()) {
       return
     }
-    // Restart only loads with no document; preserve progress until the user chooses Reload.
-    if (reload.attempt < RENDERER_RECOVERY_LOAD_ATTEMPTS && reload.milestone === 'none') {
-      start({ ...reload, attempt: reload.attempt + 1 }, 'automatic')
+    if (errorCode === 'ERR_FAILED' && reload.milestone === 'none') {
+      const decide = (): void => {
+        if (latest !== reload) {
+          return
+        }
+        clearTimer()
+        if (prompt || mainWindow.isDestroyed() || isSystemSessionEnding()) {
+          return
+        }
+        if (quitAttemptCoordinator.hasActiveAttempt()) {
+          // Let all windows finish clearing their quit flags before resuming this decision.
+          unregisterQuit = quitAttemptCoordinator.registerParticipant({
+            onQuitAttemptAborted: () => queueMicrotask(decide)
+          })
+        } else if (!isRecoveryPending() && !stopping()) {
+          recoverFailedLoad(reload)
+        }
+      }
+      timer = setTimeout(decide, PROCESS_GONE_GRACE_MS)
+      timer.unref?.()
       return
     }
-    escalate(reload, 'reload-stalled')
+    recoverFailedLoad(reload)
   }
 
   // Commit and DOM-ready distinguish a blank load from a document still loading.
