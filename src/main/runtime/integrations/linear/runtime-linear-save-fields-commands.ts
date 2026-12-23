@@ -1,6 +1,9 @@
 import type { getIssueByUuidForAgent as getLinearIssueByUuidForAgent } from '../../../linear/issues/linear-issue-lookups'
 import type { LinearIssueUpdate } from '../../../../shared/work-items/issue-mutation-types'
-import type { LinearCreateFieldIntent } from './linear-create-field-intent'
+import {
+  linearCreateTemplateApplied,
+  type LinearCreateFieldIntent
+} from './linear-create-field-intent'
 import { sameStringSet } from './linear-label-id-equality'
 import { linearError } from '../../../linear/issues/context/linear-access-errors'
 import { RuntimeLinearTaskFieldCommands } from './runtime-linear-task-fields-commands'
@@ -62,18 +65,22 @@ export class RuntimeLinearSaveFieldCommands extends RuntimeLinearTaskFieldComman
   public async resolveLinearCreateFields(
     params: {
       state?: string
-      assignee?: string
+      assignee?: string | null
       priority?: number
-      estimate?: number
-      dueDate?: string
+      estimate?: number | null
+      dueDate?: string | null
       labels?: string[]
-      projectInput?: string
+      projectInput?: string | null
+      templateId?: string
+      useDefaultTemplate?: boolean
     },
     team: { id: string; workspaceId: string },
     signal?: AbortSignal
   ): Promise<LinearCreateFieldIntent> {
     signal?.throwIfAborted()
-    const fields: LinearCreateFieldIntent = {}
+    const fields: LinearCreateFieldIntent = {
+      templateApplied: linearCreateTemplateApplied(params)
+    }
     if (params.state) {
       const states = await this.getLinearTeamStatesForWrite(team.id, team.workspaceId, signal)
       const state = this.resolveLinearAgentState(params.state, states)
@@ -86,7 +93,9 @@ export class RuntimeLinearSaveFieldCommands extends RuntimeLinearTaskFieldComman
       }
       fields.stateId = state.id
     }
-    if (params.assignee) {
+    if (params.assignee === null) {
+      fields.assigneeId = null
+    } else if (params.assignee) {
       fields.assigneeId = await this.resolveLinearAssignee(
         params.assignee,
         team.id,
@@ -103,16 +112,22 @@ export class RuntimeLinearSaveFieldCommands extends RuntimeLinearTaskFieldComman
     if (params.dueDate !== undefined) {
       fields.dueDate = params.dueDate
     }
-    if (params.labels && params.labels.length > 0) {
-      const labels = await this.resolveLinearLabelsForTeam(
-        team.id,
-        params.labels,
-        team.workspaceId,
-        signal
-      )
-      fields.labelIds = labels.map((label) => label.id)
+    if (params.labels !== undefined) {
+      fields.labelIds =
+        params.labels.length > 0
+          ? (
+              await this.resolveLinearLabelsForTeam(
+                team.id,
+                params.labels,
+                team.workspaceId,
+                signal
+              )
+            ).map((label) => label.id)
+          : []
     }
-    if (params.projectInput) {
+    if (params.projectInput === null) {
+      fields.projectId = null
+    } else if (params.projectInput) {
       const project = await this.resolveLinearCreateProject(params.projectInput, team, signal)
       fields.projectId = project.id
     }

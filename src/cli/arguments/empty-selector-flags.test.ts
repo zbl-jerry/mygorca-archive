@@ -38,6 +38,12 @@ describe('empty selector flags', () => {
 
   it.each([
     ['linear create', 'parent', ['linear', 'create'], [['title', 'Follow-up']]],
+    ['linear create', 'project', ['linear', 'create'], [['title', 'Follow-up']]],
+    ['linear create', 'project', ['linear', 'create'], [['title', 'Follow-up']], '   '],
+    ['linear create', 'assignee', ['linear', 'create'], [['title', 'Follow-up']]],
+    ['linear create', 'assignee', ['linear', 'create'], [['title', 'Follow-up']], '   '],
+    ['linear create', 'template', ['linear', 'create'], [['title', 'Follow-up']]],
+    ['linear create', 'template', ['linear', 'create'], [['title', 'Follow-up']], '   '],
     ['linear create', 'workspace', ['linear', 'create'], [['title', 'Follow-up']]],
     [
       'linear status set',
@@ -495,6 +501,7 @@ describe('empty selector flags', () => {
       [['title', 'Follow-up']],
       MIXED_LABELS
     ],
+    ['linear create (blank label)', 'label', ['linear', 'create'], [['title', 'Follow-up']]],
     ['slack read', 'before', ['slack', 'read'], [['ref', 'slack:T1:C1:1.0']]],
     ['slack read', 'download', ['slack', 'read'], [['ref', 'slack:T1:C1:1.0']]],
     [

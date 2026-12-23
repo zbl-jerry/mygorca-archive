@@ -5,6 +5,7 @@ import { LinearWriteFailure } from '../../../linear/issues/linear-issue-write-su
 import { linearError } from '../../../linear/issues/context/linear-access-errors'
 import type { LinearCurrentIssueContextHints } from '../../../../shared/linear/agent-access'
 import type { LinearCreateResult } from '../../../../shared/linear/agent-result-types'
+import { linearCreateTemplateApplied } from './linear-create-field-intent'
 import { RuntimeLinearSaveFieldCommands } from './runtime-linear-save-fields-commands'
 
 export class RuntimeLinearCreateCommands extends RuntimeLinearSaveFieldCommands {
@@ -15,21 +16,28 @@ export class RuntimeLinearCreateCommands extends RuntimeLinearSaveFieldCommands 
       teamInput?: string
       teamKey?: string
       state?: string
-      assignee?: string
+      assignee?: string | null
       priority?: number
-      estimate?: number
-      dueDate?: string
+      estimate?: number | null
+      dueDate?: string | null
       labels?: string[]
-      projectInput?: string
+      projectInput?: string | null
       parentInput?: string
       parentCurrent?: boolean
+      templateId?: string
+      useDefaultTemplate?: boolean
       workspaceId?: string
       writeId?: string
       context?: LinearCurrentIssueContextHints
     },
     cancellation?: AbortSignal
   ): Promise<LinearCreateResult> {
-    if ((params.body?.length ?? 0) > LINEAR_WRITE_BODY_CAP) {
+    // Whitespace-only is omitted (as on desktop); '' alone is an explicit clear. Covers save-issue, which bypasses the create schema.
+    const body =
+      params.body !== undefined && params.body !== '' && params.body.trim() === ''
+        ? undefined
+        : params.body
+    if ((body?.length ?? 0) > LINEAR_WRITE_BODY_CAP) {
       throw linearError('linear_body_too_large', 'Linear issue body is too large.')
     }
     const writeId = params.writeId ?? randomUUID()
@@ -62,7 +70,10 @@ export class RuntimeLinearCreateCommands extends RuntimeLinearSaveFieldCommands 
           parent,
           signal
         )
-        const createFields = await this.resolveLinearCreateFields(params, team, signal)
+        const createFields = {
+          ...(await this.resolveLinearCreateFields(params, team, signal)),
+          templateApplied: linearCreateTemplateApplied(params)
+        }
         const parentId = parent?.issue.id ?? null
         const existing =
           params.writeId !== undefined
@@ -87,11 +98,13 @@ export class RuntimeLinearCreateCommands extends RuntimeLinearSaveFieldCommands 
           const issue = await createLinearIssueForAgent(
             team.id,
             params.title,
-            params.body,
+            body,
             team.workspaceId,
             {
               id: writeId,
               parentId,
+              templateId: params.templateId,
+              useDefaultTemplate: params.useDefaultTemplate,
               ...createFields,
               ...options
             }
@@ -116,8 +129,11 @@ export class RuntimeLinearCreateCommands extends RuntimeLinearSaveFieldCommands 
                   team,
                   parent,
                   title: params.title,
-                  bodyRequired: params.body !== undefined,
-                  createFields
+                  bodyRequired: body !== undefined,
+                  bodyEmpty: body === '',
+                  createFields,
+                  templateId: params.templateId,
+                  useDefaultTemplate: params.useDefaultTemplate
                 }),
               options.signal
             )
@@ -131,8 +147,11 @@ export class RuntimeLinearCreateCommands extends RuntimeLinearSaveFieldCommands 
           team,
           parent,
           title: params.title,
-          bodyRequired: params.body !== undefined,
+          bodyRequired: body !== undefined,
+          bodyEmpty: body === '',
           createFields,
+          templateId: params.templateId,
+          useDefaultTemplate: params.useDefaultTemplate,
           cause
         }),
       cancellation
