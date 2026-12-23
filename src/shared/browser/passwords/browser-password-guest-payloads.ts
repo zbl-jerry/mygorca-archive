@@ -1,3 +1,4 @@
+import { MAX_BROWSER_PASSWORD_CAPTURE_LENGTH as MAX_SECRET_TEXT } from './browser-passwords-types'
 import type {
   BrowserPasswordFillResult,
   BrowserPasswordFormKind,
@@ -6,7 +7,7 @@ import type {
   BrowserPasswordGuestFieldFocused,
   BrowserPasswordGuestRect,
   BrowserPasswordGuestSubmitted
-} from '../../shared/browser/passwords/browser-passwords-types'
+} from './browser-passwords-types'
 
 // Why every guest payload is re-checked here: the preload runs in a page process that page code
 // may have compromised, so main treats its messages as untrusted input.
@@ -18,7 +19,6 @@ const FORM_KINDS: readonly string[] = [
   'username-only'
 ] satisfies BrowserPasswordFormKind[]
 const MAX_SHORT_TEXT = 2048
-const MAX_SECRET_TEXT = 1000
 const MAX_FORMS = 50
 
 type Payload = Record<string, unknown>
@@ -144,6 +144,15 @@ export function readBrowserPasswordToken(value: unknown, key: string): string | 
   }
   const token = value[key]
   return isText(token, MAX_SHORT_TEXT) ? token : null
+}
+
+export function readBrowserPasswordPickedUsername(
+  value: unknown
+): { username: string | null } | null {
+  if (value !== null && typeof value !== 'string') {
+    return null
+  }
+  return { username: isText(value, MAX_SECRET_TEXT) ? value : null }
 }
 
 export function readBrowserPasswordFillResult(value: unknown): BrowserPasswordFillResult | null {
