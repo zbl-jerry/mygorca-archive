@@ -265,6 +265,7 @@ export function botChatRecordRow(
   return {
     id,
     title: record.conversationName ?? null,
+    ...(record.forkedFrom ? { forkOf: rootOf(record.forkedFrom.sessionId) } : {}),
     lastActivityAt: turn?.at ?? record.updatedAt,
     lastAsked: turn?.prompt ?? null,
     lastSaid: turn?.reply ?? null,
