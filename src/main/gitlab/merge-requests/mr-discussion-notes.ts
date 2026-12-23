@@ -23,6 +23,10 @@ type GitLabRawNote = {
     new_path?: string | null
     old_line?: number | null
     new_line?: number | null
+    line_range?: {
+      start?: { type?: string; new_line?: number }
+      end?: { type?: string; new_line?: number }
+    }
   } | null
 }
 
@@ -51,6 +55,19 @@ function flattenDiscussions(
       const line = note.position?.new_line ?? note.position?.old_line
       const onRemovedLine =
         typeof note.position?.old_line === 'number' && note.position.new_line == null
+      const range = note.position?.line_range
+      const startLine = range?.start?.new_line
+      const endLine = range?.end?.new_line
+      const hasNewRange =
+        !onRemovedLine &&
+        range?.start?.type !== 'old' &&
+        range?.end?.type !== 'old' &&
+        typeof startLine === 'number' &&
+        typeof endLine === 'number' &&
+        Number.isSafeInteger(startLine) &&
+        Number.isSafeInteger(endLine) &&
+        startLine > 0 &&
+        endLine >= startLine
       // GitLab moves a note's position to each new head until its code changes, then leaves it behind.
       const positionHeadSha = note.position?.head_sha
       const isOutdated = Boolean(mrHeadSha && positionHeadSha && positionHeadSha !== mrHeadSha)
@@ -68,7 +85,7 @@ function flattenDiscussions(
         ...(path ? { path } : {}),
         ...(isOutdated ? { isOutdated } : {}),
         ...(onRemovedLine ? { side: 'LEFT' as const } : {}),
-        ...(typeof line === 'number' ? { line } : {})
+        ...(hasNewRange ? { line: endLine, startLine } : typeof line === 'number' ? { line } : {})
       })
     }
   }
