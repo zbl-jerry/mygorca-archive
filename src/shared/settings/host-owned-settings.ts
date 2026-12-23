@@ -271,7 +271,8 @@ const HOST_SETTINGS_WRITABLE_WHEN_REPORTED: ReadonlySet<string> = new Set<HostOw
   'antigravityGoogleSignIn',
   'antigravityServerAutoUpdateEnabled',
   'providerAccountOrder',
-  'nativeChatAutoName'
+  'nativeChatAutoName',
+  'antigravityChatNaming'
 ])
 
 /** `host` for every setting declared above. Host settings still on their own transports (agent launch,
