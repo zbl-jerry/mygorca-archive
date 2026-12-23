@@ -9,6 +9,7 @@ import {
   readAntigravityChatSignInStatus,
   startAntigravityChatSignIn
 } from './antigravity-chat-sign-in'
+import { waitAntigravityChatSignIn } from './antigravity-chat-sign-in-wait'
 
 const agy = vi.hoisted((): { spawned: unknown; queue: unknown[]; args: string[][] } => ({
   spawned: undefined,
@@ -208,4 +209,169 @@ it('delivers the Google verification URL only to the client that started the sig
     verificationRequired: true
   })
   expect(otherClient?.verificationUrl).toBeUndefined()
+})
+
+it('lets only the starting client wait, and answers signedIn once the added account is saved', async () => {
+  await vi.waitFor(() => expect(antigravitySignInHoldsNativeLogin()).toBe(false))
+  const owner = 'cli-owner'
+  const saved = Promise.withResolvers<void>()
+  const signedIn = vi.fn(() => saved.promise)
+  const proc = fakeAgy()
+  agy.queue = [proc]
+  agy.args = []
+  const { flowId } = startAntigravityChatSignIn(
+    { agy: async () => ({ command: 'agy', env: {} }), signedIn },
+    owner,
+    'changeAccount'
+  )
+  await expect(waitAntigravityChatSignIn('other-client', flowId, 0)).rejects.toThrow(
+    'no longer active'
+  )
+
+  const linked = waitAntigravityChatSignIn(
+    owner,
+    flowId,
+    readAntigravityChatSignInStatus(owner).revision
+  )
+  await vi.waitFor(() => expect(agy.args).toHaveLength(1))
+  proc.stdout.write(`Open this link in a browser to log in with Google:\n${LINK}\n`)
+  expect((await linked).flow).toMatchObject({ flowId, phase: 'waiting', url: LINK })
+
+  await completeAntigravityChatSignIn(owner, flowId, '4/0AeanS0secretCode12345')
+  const order: string[] = []
+  const finished = waitAntigravityChatSignIn(
+    owner,
+    flowId,
+    readAntigravityChatSignInStatus(owner).revision
+  )
+  void finished.then(() => order.push('answered'))
+  proc.emit('close', 0, null)
+  await vi.waitFor(() => expect(signedIn).toHaveBeenCalled())
+  order.push('saved')
+  saved.resolve()
+  expect((await finished).flow?.phase).toBe('signedIn')
+  expect(order).toEqual(['saved', 'answered'])
+})
+
+it('ends failed, not signedIn, when the account it signed in is not saved', async () => {
+  await vi.waitFor(() => expect(antigravitySignInHoldsNativeLogin()).toBe(false))
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const owner = 'cli-owner'
+  const proc = fakeAgy()
+  agy.queue = [proc]
+  agy.args = []
+  const signedIn = vi.fn(async () => {
+    throw new Error('The account vault could not be written.')
+  })
+  const { flowId } = startAntigravityChatSignIn(
+    { agy: async () => ({ command: 'agy', env: {} }), signedIn },
+    owner,
+    'changeAccount'
+  )
+  await vi.waitFor(() => expect(agy.args).toHaveLength(1))
+  proc.stdout.write(`Open this link in a browser to log in with Google:\n${LINK}\n`)
+  await vi.waitFor(() => expect(readAntigravityChatSignInStatus(owner).flow?.phase).toBe('waiting'))
+  await completeAntigravityChatSignIn(owner, flowId, '4/0AeanS0secretCode12345')
+  const finished = waitAntigravityChatSignIn(
+    owner,
+    flowId,
+    readAntigravityChatSignInStatus(owner).revision
+  )
+  proc.emit('close', 0, null)
+
+  expect((await finished).flow).toMatchObject({
+    phase: 'failed',
+    error: expect.stringContaining('The account vault could not be written.')
+  })
+})
+
+it('answers a sign-in still saving its account as verifying, however long the save takes', async () => {
+  await vi.waitFor(() => expect(antigravitySignInHoldsNativeLogin()).toBe(false))
+  vi.useFakeTimers()
+  try {
+    const owner = 'cli-owner'
+    const saved = Promise.withResolvers<void>()
+    const proc = fakeAgy()
+    agy.queue = [proc]
+    agy.args = []
+    const { flowId } = startAntigravityChatSignIn(
+      { agy: async () => ({ command: 'agy', env: {} }), signedIn: () => saved.promise },
+      owner,
+      'changeAccount'
+    )
+    await vi.waitFor(() => expect(agy.args).toHaveLength(1))
+    proc.stdout.write(`Open this link in a browser to log in with Google:\n${LINK}\n`)
+    await vi.waitFor(() =>
+      expect(readAntigravityChatSignInStatus(owner).flow?.phase).toBe('waiting')
+    )
+    await completeAntigravityChatSignIn(owner, flowId, '4/0AeanS0secretCode12345')
+    const saving = waitAntigravityChatSignIn(
+      owner,
+      flowId,
+      readAntigravityChatSignInStatus(owner).revision
+    )
+    proc.emit('close', 0, null)
+    // The CLI gives each wait 60 s.
+    await vi.advanceTimersByTimeAsync(60_000)
+    const answer = await saving
+    expect(answer.flow?.phase).toBe('verifying')
+
+    saved.resolve()
+    const done = await waitAntigravityChatSignIn(owner, flowId, answer.revision)
+    expect(done.flow?.phase).toBe('signedIn')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('answers a wait whose client already left at once, without holding it open', async () => {
+  await vi.waitFor(() => expect(antigravitySignInHoldsNativeLogin()).toBe(false))
+  const owner = 'cli-owner'
+  const proc = fakeAgy()
+  agy.queue = [proc]
+  agy.args = []
+  const { flowId } = startAntigravityChatSignIn(
+    { agy: async () => ({ command: 'agy', env: {} }), signedIn: vi.fn() },
+    owner,
+    'changeAccount'
+  )
+  await vi.waitFor(() => expect(agy.args).toHaveLength(1))
+  const answered = vi.fn()
+  void waitAntigravityChatSignIn(
+    owner,
+    flowId,
+    readAntigravityChatSignInStatus(owner).revision,
+    AbortSignal.abort()
+  ).then(answered)
+  await new Promise((resolve) => setImmediate(resolve))
+  expect(answered).toHaveBeenCalledOnce()
+
+  const stopping = cancelAntigravityChatSignIn(owner, flowId)
+  proc.emit('close', null, 'SIGTERM')
+  await stopping
+})
+
+it('tells the starting client when the flow expires, the same when it rejoins later', async () => {
+  await vi.waitFor(() => expect(antigravitySignInHoldsNativeLogin()).toBe(false))
+  vi.useFakeTimers()
+  try {
+    const owner = 'cli-owner'
+    const proc = fakeAgy()
+    agy.queue = [proc]
+    const host = { agy: async () => ({ command: 'agy', env: {} }), signedIn: vi.fn() }
+    const started = startAntigravityChatSignIn(host, owner, 'changeAccount')
+    const expiresAt = started.status?.flow?.expiresAt ?? 0
+    expect(expiresAt).toBeGreaterThan(Date.now())
+    await vi.advanceTimersByTimeAsync(120_000)
+    const rejoined = startAntigravityChatSignIn(host, owner, 'changeAccount')
+    expect(rejoined.status?.flow?.expiresAt).toBe(expiresAt)
+
+    await vi.advanceTimersByTimeAsync(expiresAt - Date.now() - 1)
+    expect(readAntigravityChatSignInStatus(owner).flow?.phase).toBe('starting')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(readAntigravityChatSignInStatus(owner).flow?.phase).toBe('expired')
+    proc.emit('close', null, 'SIGTERM')
+  } finally {
+    vi.useRealTimers()
+  }
 })

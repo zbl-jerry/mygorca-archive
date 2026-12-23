@@ -38,6 +38,7 @@ type Flow = {
   intent: accountTypes.AntigravityChatSignInIntent
   ended: AbortController
   done: Promise<void>
+  expiresAt: number
   link?: string
   hostOpenedBrowser?: boolean
   agy?: ChildProcessWithoutNullStreams
@@ -61,7 +62,7 @@ export const antigravitySignInHoldsNativeLogin = (): boolean => active !== null
 /** Settles once the running sign-in lets go of agy's login, after its `signedIn` work. */
 export const antigravitySignInReleased = (): Promise<void> | null => active?.done ?? null
 
-const settled = (phase: Phase): boolean =>
+export const settled = (phase: Phase): boolean =>
   phase !== 'starting' && phase !== 'waiting' && phase !== 'verifying'
 const running = (current: Flow | null): current is Flow => {
   const shown = antigravityChatSignIn.get().value.flow
@@ -85,7 +86,8 @@ function publish(
     }
     return
   }
-  const flow = { ...next, flowId: current.id, owner: current.owner, intent: current.intent }
+  const { id: flowId, owner, intent, expiresAt } = current
+  const flow = { ...next, flowId, owner, intent, expiresAt }
   antigravityChatSignIn.set({ ...value, auth: auth ?? value.auth, flow })
   if (settled(next.phase)) {
     current.ended.abort()
@@ -119,13 +121,14 @@ export function startAntigravityChatSignIn(
     owner,
     intent,
     ended: new AbortController(),
-    done: Promise.resolve()
+    done: Promise.resolve(),
+    expiresAt: Date.now() + FLOW_DEADLINE_MS
   }
   active = current
   const { value } = antigravityChatSignIn.get()
   antigravityChatSignIn.set({
     ...value,
-    flow: { flowId: current.id, owner, intent, phase: 'starting' }
+    flow: { flowId: current.id, owner, intent, phase: 'starting', expiresAt: current.expiresAt }
   })
   current.done = runFlow(current, host)
   return { flowId: current.id, status: readAntigravityChatSignInStatus(owner) }
@@ -148,7 +151,17 @@ async function runFlow(current: Flow, host: AntigravityChatSignInHost): Promise<
       publish(current, { phase: 'failed', ...failure })
     }
   } catch (error) {
-    if (!current.ended.signal.aborted) {
+    const { value } = antigravityChatSignIn.get()
+    if (signedIn && value.flow?.flowId === current.id) {
+      // The account agy signed in to wasn't saved, so the flow ends failed rather than signedIn.
+      const reason = error instanceof Error ? error.message : String(error)
+      console.warn('[antigravity] agy signed in, but the account was not saved:', reason)
+      const failed = `Antigravity signed in, but Orca couldn't save the account: ${reason}`
+      antigravityChatSignIn.set({
+        ...value,
+        flow: { ...value.flow, phase: 'failed', error: failed }
+      })
+    } else if (!current.ended.signal.aborted) {
       const message =
         (!host.profile && error instanceof Error && error.message) || signInFailure.SIGN_IN_FAILED
       console.warn('[antigravity] agy sign-in failed:', message)
