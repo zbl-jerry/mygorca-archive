@@ -233,11 +233,7 @@ export function useSourceControlHostedReviewCreation({
           const { number, url } = result.createdReview
           if (number) {
             await handlePullRequestCreated(
-              {
-                provider: hostedReviewCreateProvider,
-                number,
-                url
-              },
+              { provider: hostedReviewCreateProvider, number, url },
               createdContext()
             )
           }
