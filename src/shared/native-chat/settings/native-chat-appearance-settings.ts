@@ -45,6 +45,8 @@ export type NativeChatGlobalSettings = {
   nativeChatPromptSuggestions?: boolean
   /** The computer, folder, branch and sign-in row under the composer; off for new profiles, on for older ones. */
   nativeChatComposerDetails?: boolean
+  /** A bot chat's open item questions stay above the composer until answered. Absent means off. */
+  nativeChatPinBotQuestions?: boolean
   /** The chat header's Continue in terminal button; off for new profiles, on for older ones. */
   nativeChatContinueInTerminalButton?: boolean
 }
@@ -78,6 +80,13 @@ export function nativeChatShowsCiResultLines(
   settings: { readonly nativeChatCiResultLines?: unknown } | null | undefined
 ): boolean {
   return settings?.nativeChatCiResultLines !== false
+}
+
+/** Only explicit ON docks a bot's open questions: the dock takes room from the transcript. */
+export function nativeChatPinsBotQuestions(
+  settings: { readonly nativeChatPinBotQuestions?: unknown } | null | undefined
+): boolean {
+  return settings?.nativeChatPinBotQuestions === true
 }
 
 export const MIN_NATIVE_CHAT_FONT_SIZE = 12
