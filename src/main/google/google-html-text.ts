@@ -1,4 +1,5 @@
 import { decodeHtmlEntities } from '../../shared/text/html-entities'
+import { htmlTagAttributes } from '../network/page-metadata/html-head-tags'
 
 // Attribute text up to the tag's closing bracket. A quote opens a value only right after `=`, and
 // only when its closing quote follows, so `it's` in an unquoted value is plain text and a quoted
@@ -41,8 +42,42 @@ function tagToText(tagName: string, isEndTag: boolean): string {
   return tagName === 'li' ? '- ' : ''
 }
 
+// A plain space, not U+00A0, so the line-end trim in htmlToText strips it.
+const decodeText = (text: string): string => decodeHtmlEntities(text.replace(/&nbsp;/gi, ' '))
+
+// Where an `<a>` tag leads outside the message, written as a browser would request it.
+function linkAddress(tag: string): string | undefined {
+  const [attributes] = htmlTagAttributes(tag, 'a')
+  const href = decodeHtmlEntities(attributes?.get('href') ?? '').trim()
+  return /^(?:https?:\/\/|mailto:)\S/i.test(href)
+    ? href.replace(/[\t\n\r]/g, '').replaceAll(' ', '%20')
+    : undefined
+}
+
+const bareAddress = (address: string): string =>
+  address.replace(/^(?:https?:\/\/|mailto:)|\/$/gi, '')
+
+// `label (address)`; a label that shows no words, such as a logo, or is the address stays alone.
+function linkText(label: string, address: string): string {
+  const text = decodeText(label)
+  const words = text.replace(/(?<![\s\0])[\s\0]+$/, '')
+  if (!words || bareAddress(words.replaceAll('\0', '').trim()) === bareAddress(address)) {
+    return label
+  }
+  // Escaped again, because htmlToText decodes the whole message.
+  return `${words} (${address})${text.slice(words.length)}`.replaceAll('&', '&amp;')
+}
+
 function markupToText(html: string): string {
   const markup = new RegExp(MARKUP)
+  // While a link is open, `text` holds only its label.
+  let link: { address: string; before: string } | undefined
+  const endLink = (): void => {
+    if (link) {
+      text = link.before + linkText(text, link.address)
+      link = undefined
+    }
+  }
   // A hidden element with no end tag left keeps its text, and later ones skip the search.
   const unclosed = new Set<string>()
   let text = ''
@@ -55,6 +90,14 @@ function markupToText(html: string): string {
       continue
     }
     const tagName = name.toLowerCase()
+    if (tagName === 'a') {
+      endLink()
+      const address = slash ? undefined : linkAddress(match[0])
+      if (address) {
+        link = { address, before: text }
+        text = ''
+      }
+    }
     if (!slash && HIDDEN.has(tagName) && !unclosed.has(tagName)) {
       const endTag = new RegExp(`<\\/${tagName}\\s*>`, 'gi')
       endTag.lastIndex = last
@@ -67,17 +110,15 @@ function markupToText(html: string): string {
     }
     text += tagToText(tagName, Boolean(slash))
   }
-  return text + html.slice(last)
+  text += html.slice(last)
+  endLink()
+  return text
 }
 
 // An HTML email or file as plain text: block ends become line breaks, tags go, entities are decoded.
 export function htmlToText(html: string): string {
   return (
-    decodeHtmlEntities(
-      markupToText(html)
-        // A plain space, not U+00A0, so the line-end trim below strips it.
-        .replace(/&nbsp;/gi, ' ')
-    )
+    decodeText(markupToText(html))
       // One space between cells' visible text; empty spacer cells and cells that end a line add none.
       .replace(/(?<=[^\s\0])\0+(?=[^\s\0])/g, ' ')
       .replaceAll('\0', '')
