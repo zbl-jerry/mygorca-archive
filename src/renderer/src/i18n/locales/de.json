@@ -82,7 +82,8 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "Höhe der Abschnitte für Bots und Projekte ändern"
+      "resize": "Höhe der Abschnitte für Bots und Projekte ändern",
+      "resizeThreads": "Höhe der Abschnitte für Bots und Threads ändern"
     },
     "projectsSection": {
       "collapse": "{{title}} zuklappen",

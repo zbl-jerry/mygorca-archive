@@ -31,7 +31,8 @@ export function useThreadHistory(
   live: AgentPaneThread[],
   store: ActivityThreadSnapshot['storeData'],
   isBot: (worktree: Worktree) => boolean,
-  allThreads: AgentPaneThread[]
+  allThreads: AgentPaneThread[],
+  untitledTitle: string
 ) {
   const now = useNow(60000)
   const { profile, persistent, history, setHistory, ready, writer } = useProfileHistory()
@@ -49,6 +50,8 @@ export function useThreadHistory(
     const records = new Map<string, SavedThread>()
     const threads: SidebarThread[] = []
     const doneThreads: SidebarThread[] = []
+    const merge = (row: SavedThread, old?: SavedThread, prior?: SavedThread, named = false) =>
+      mergeThread(row, old, prior, now, named, untitledTitle)
     for (const { thread, row } of snapshots) {
       if (!row) {
         threads.push(thread)
@@ -101,7 +104,7 @@ export function useThreadHistory(
         // Let the pending completion commit or roll back before retiring its key.
         if (saving.has(provisional)) {
           const incoming = { ...row, key: provisional }
-          const pending = mergeThread(incoming, prior, undefined, now, !!thread.tab.customTitle)
+          const pending = merge(incoming, prior, undefined, !!thread.tab.customTitle)
           if (pending !== prior) {
             updates.set(provisional, pending)
           }
@@ -112,7 +115,7 @@ export function useThreadHistory(
         }
         removed.push(provisional)
       }
-      let record = mergeThread(row, old, prior, now, !!thread.tab.customTitle)
+      let record = merge(row, old, prior, !!thread.tab.customTitle)
       const launch = pendingLaunchForPane(row, thread.tab, lookup)
       if (launch && !record.pendingClose) {
         visible.add(launch.key)
@@ -124,14 +127,15 @@ export function useThreadHistory(
       }
       records.set(row.pane, record)
       const list = record.done ? doneThreads : threads
+      // Only a saved title of its own renames the live row; a saved non-title leaves it as it is.
+      const savedTitle = Boolean(record.title) && record.title !== thread.paneTitle
       list.push(
-        record.at === thread.latestTimestamp && record.title === thread.paneTitle
+        record.at === thread.latestTimestamp && !savedTitle
           ? thread
           : {
               ...thread,
               latestTimestamp: record.at,
-              paneTitle: record.title,
-              ...(record.title !== thread.paneTitle && { untitledChat: false })
+              ...(savedTitle && { paneTitle: record.title, untitledChat: false })
             }
       )
     }
@@ -143,12 +147,20 @@ export function useThreadHistory(
       threads,
       doneThreads
     }
-  }, [migrated, snapshots, recent, store.structuredTabs, now, saving])
+  }, [migrated, snapshots, recent, store.structuredTabs, now, saving, untitledTitle])
   useLayoutEffect(
     () => registerThreadChats({ profile, records: opened.records }),
     [profile, opened.records]
   )
-  const closed = useClosedThreads(archivedRows, opened.visible, excluded, store, isBot, now)
+  const closed = useClosedThreads(
+    archivedRows,
+    opened.visible,
+    excluded,
+    store,
+    isBot,
+    now,
+    untitledTitle
+  )
   const records = {
     get: (key: string) => opened.records.get(key) ?? closed.records.get(key),
     // Merges preserve the pending object even when both the pane and history key change.

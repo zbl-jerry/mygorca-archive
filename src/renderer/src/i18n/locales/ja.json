@@ -26731,7 +26731,8 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "ボットとプロジェクトの表示領域の高さを調整"
+      "resize": "ボットとプロジェクトの表示領域の高さを調整",
+      "resizeThreads": "ボットとスレッドの表示領域の高さを調整"
     },
     "projectsSection": {
       "collapse": "{{title}} を折りたたむ",

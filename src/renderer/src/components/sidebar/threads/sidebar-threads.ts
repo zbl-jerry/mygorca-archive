@@ -59,7 +59,10 @@ export function sidebarThreads(
       ? findIndexedRepoOwnerForHost(storeData.repos, worktree.repoId, owner)
       : (storeData.repoMap.get(worktree.repoId) ?? null)
     keys.add(paneKey)
-    const title = tab.customTitle || (storeData.generatedTitlesEnabled && tab.generatedTitle)
+    const chat = !!chatPaneKeySessionId(paneKey)
+    const title = chat
+      ? tab.customTitle || (storeData.generatedTitlesEnabled && tab.generatedTitle)
+      : terminalThreadTitle(tab, agentType, storeData.generatedTitlesEnabled)
     threads.push({
       tab,
       paneKey,
@@ -69,8 +72,8 @@ export function sidebarThreads(
       paneEntry,
       paneTitle: paneEntry
         ? paneTitleForEntry(paneEntry, tab, storeData.generatedTitlesEnabled)
-        : title || newTitle,
-      untitledChat: !paneEntry && !title && !!chatPaneKeySessionId(paneKey),
+        : title || (chat ? newTitle : ''),
+      untitledChat: !paneEntry && !title && chat,
       currentAgentState: null,
       currentAgentEntry: null,
       latestTimestamp: paneEntry?.stateStartedAt ?? tab.createdAt,
@@ -156,6 +159,47 @@ export function sidebarThreads(
         !thread.events.some((event) => event.entry.orchestration)
     )
     .sort((a, b) => b.latestTimestamp - a.latestTimestamp)
+}
+
+export function terminalThreadTitle(
+  tab: TerminalTab,
+  agentType: string,
+  generatedTitlesEnabled: boolean
+): string {
+  const customTitle = tab.customTitle?.trim()
+  if (customTitle) {
+    return customTitle
+  }
+  const sessionTitle = tab.aiVaultTitle
+  if (
+    sessionTitle?.kind === 'named' &&
+    sessionTitle.agent === agentType &&
+    sessionTitle.title.trim()
+  ) {
+    return sessionTitle.title.trim()
+  }
+  const generatedTitle = generatedTitlesEnabled ? tab.generatedTitle?.trim() : ''
+  if (generatedTitle) {
+    return generatedTitle
+  }
+  const title = tab.title?.trim()
+  // Rows without a status entry carry only a tab-level title; an unchanged default is no title.
+  return title && title !== tab.defaultTitle?.trim() ? title : ''
+}
+
+/** What a row is called: its own title, else where it runs, else the placeholder. */
+export function threadRowTitle(
+  thread: Pick<AgentPaneThread, 'paneTitle' | 'repo' | 'worktree'>,
+  names: { home?: string; untitled: string }
+): string {
+  return (
+    thread.paneTitle.trim() ||
+    names.home ||
+    thread.worktree.displayName?.trim() ||
+    thread.worktree.branch?.trim() ||
+    thread.repo?.displayName?.trim() ||
+    names.untitled
+  )
 }
 
 export function placeUntitledChat(

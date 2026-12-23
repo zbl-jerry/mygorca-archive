@@ -6,7 +6,7 @@ import type { VirtualizedScrollAnchor } from '@/lib/list-interaction/virtualized
 import { PROJECTS_SECTION_GROUP_KEY } from '../../../../../shared/sidebar-list/sections/group-keys'
 import SidebarHeader from './SidebarHeader'
 import { WorktreeListGate } from '../worktree-list/listing/WorktreeListGate'
-import { SidebarProjectsListSlot } from '../SidebarBotsSplit'
+import { SidebarProjectsListSlot } from '../sidebar-projects-list-slot'
 
 /** Scoped sidebar body for popped-out project, workspace, and tab windows. */
 export function ScopedWindowSidebarList({

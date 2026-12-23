@@ -330,7 +330,8 @@
       "unreadTab": "Okunmamış sekme"
     },
     "botsSplit": {
-      "resize": "Botlar ve projeler bölümlerini yeniden boyutlandır"
+      "resize": "Botlar ve projeler bölümlerini yeniden boyutlandır",
+      "resizeThreads": "Botlar ve ileti dizileri bölümlerini yeniden boyutlandır"
     },
     "projectsSection": {
       "collapse": "{{title}} bölümünü daralt",

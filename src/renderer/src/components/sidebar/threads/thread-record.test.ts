@@ -193,6 +193,36 @@ it('transfers an unresolved launch stop only to its original pane and tab lifeti
   expect(pendingLaunchForPane(session, { ...tab, createdAt: 300 }, lookup)).toBeUndefined()
 })
 
+it('lets a meaningful live title replace a newer saved untitled placeholder', () => {
+  const placeholder = { ...session, title: 'New thread', at: 300 }
+  const live = { ...session, title: 'Rust 敏感词检测服务', at: 200 }
+  expect(mergeThread(live, placeholder, undefined, 400, false, 'New thread').title).toBe(
+    'Rust 敏感词检测服务'
+  )
+  const custom = { ...live, title: 'Renamed', at: 300 }
+  expect(mergeThread(live, custom, undefined, 400, false, 'New thread').title).toBe('Renamed')
+})
+
+it('stores a placeholder title as no title, so the row stays untitled in every language', () => {
+  const placeholder = { ...session, title: 'New thread', at: 300 }
+  expect(mergeThread(placeholder, undefined, undefined, 400, false, 'New thread').title).toBe('')
+  const legacy = { ...placeholder, done: true, completionAt: 300 }
+  expect(mergeThread(placeholder, legacy, undefined, 400, false, 'New thread')).toMatchObject({
+    title: '',
+    done: true
+  })
+  expect(
+    mergeThread(
+      { ...placeholder, title: 'New Threads' },
+      undefined,
+      undefined,
+      400,
+      false,
+      'New thread'
+    ).title
+  ).toBe('New Threads')
+})
+
 it('rolls back a failed close reservation after a title and provider update', () => {
   const before = { ...session, key: 'provisional', provider: null }
   const stop = { kind: 'terminal' as const, handle: 'first', ptyId: 'pty1', pane: 'pane' }
