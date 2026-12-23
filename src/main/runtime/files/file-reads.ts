@@ -38,6 +38,7 @@ import {
 import { detectImageFileSignature } from '../../../shared/file-content/image-file-signature'
 import { resolveRuntimeAuthorizedPath } from './chat-scratch-file-root'
 import { resolveRuntimeReadAuthorizedPath } from './runtime-read-authorized-path'
+import { resolveTaskFolderLinkedRoots } from './task-folder-linked-roots'
 import {
   NodeFileReadTooLargeError,
   readNodeFileWithinLimit
@@ -189,6 +190,7 @@ export class RuntimeFileReads {
     return {
       target: {
         boundaryPath: boundary.path,
+        ...resolveTaskFolderLinkedRoots(boundary, this.host.requireStore()),
         entryPath: entry.path,
         implicitRootPath: implicitRoot?.path ?? null,
         authorizedRootPaths: authorizedRoots.map((root) => root.path),

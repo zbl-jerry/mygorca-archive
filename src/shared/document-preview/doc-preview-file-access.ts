@@ -3,6 +3,11 @@ import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { isBinaryBuffer } from '../file-preview/binary-buffer'
 import { isPathInsideOrEqual } from '../file-access/cross-platform-path'
+import {
+  isDocPreviewHtmlPath,
+  resolveLinkedDocPreviewTarget,
+  type DocPreviewFileTarget
+} from './doc-preview-linked-document'
 import { IMAGE_FILE_MIME_TYPES } from '../file-preview/image-mime-types'
 import { FONT_FILE_MIME_TYPES } from '../file-preview/font-file-extensions'
 import { MEDIA_FILE_MIME_TYPES } from '../file-preview/media-mime-types'
@@ -16,13 +21,8 @@ export const DOC_PREVIEW_PATH_AUTHORIZATION_ERROR = 'doc_preview_path_unauthoriz
 export const DOC_PREVIEW_FILE_CHANGED_MESSAGE =
   'This document changed while it was loading. Reload the preview to see the latest version.'
 
-export type DocPreviewFileTarget = {
-  boundaryPath: string
-  entryPath: string
-  implicitRootPath: string | null
-  authorizedRootPaths: string[]
-  targetPath: string
-}
+export type { DocPreviewFileTarget }
+export { isDocPreviewHtmlPath }
 
 export type DocPreviewFileAccessRequest = DocPreviewFileTarget & {
   maxTextBytes: number
@@ -82,14 +82,9 @@ export function docPreviewBinaryMimeType(filePath: string): string | undefined {
   return DOC_PREVIEW_BINARY_MIME_TYPES[extname(filePath).toLowerCase()]
 }
 
-export function isDocPreviewHtmlPath(filePath: string): boolean {
-  const extension = extname(filePath).toLowerCase()
-  return extension === '.html' || extension === '.htm'
-}
-
-export async function openAuthorizedDocPreviewTarget(
+async function resolveBoundedDocPreviewTarget(
   request: DocPreviewFileTarget
-): Promise<{ handle: FileHandle; canonicalTarget: string; stats: Stats }> {
+): Promise<string | null> {
   const [canonicalBoundary, canonicalEntry, canonicalTarget, canonicalImplicitRoot] =
     await Promise.all([
       realpath(request.boundaryPath),
@@ -112,10 +107,19 @@ export async function openAuthorizedDocPreviewTarget(
     (root) =>
       isPathInsideOrEqual(canonicalBoundary, root) && isPathInsideOrEqual(root, canonicalTarget)
   )
-  if (
-    !isPathInsideOrEqual(canonicalBoundary, canonicalTarget) ||
-    (!entryAuthorized && !implicitRootAuthorized && !explicitRootAuthorized)
-  ) {
+  return isPathInsideOrEqual(canonicalBoundary, canonicalTarget) &&
+    (entryAuthorized || implicitRootAuthorized || explicitRootAuthorized)
+    ? canonicalTarget
+    : null
+}
+
+export async function openAuthorizedDocPreviewTarget(
+  request: DocPreviewFileTarget
+): Promise<{ handle: FileHandle; canonicalTarget: string; stats: Stats }> {
+  const canonicalTarget =
+    (await resolveBoundedDocPreviewTarget(request)) ??
+    (await resolveLinkedDocPreviewTarget(request))
+  if (canonicalTarget === null) {
     throw authorizationError()
   }
 

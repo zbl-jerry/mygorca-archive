@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { installFakeAppEnvironment } from '../../../../config/scripts/test-runtime/environment/vitest-host-ports-setup'
 import { partialRuntimeStore } from '../construction/test-context/runtime-store-partial-fixture'
@@ -11,7 +11,12 @@ import {
   type ExecutionHostId
 } from '../../../shared/execution-host/execution-host'
 import { PATH_OUTSIDE_ALLOWED_DIRECTORIES } from '../../../shared/file-access/local-file-access'
+import {
+  DOC_PREVIEW_PATH_AUTHORIZATION_ERROR,
+  openAuthorizedDocPreviewTarget
+} from '../../../shared/document-preview/doc-preview-file-access'
 import type { FolderWorkspace } from '../../../shared/folder-workspaces/folder-workspace-types'
+import type { Repo } from '../../../shared/repository/repo-types'
 import { RuntimeFileAccess } from './file-access'
 import { RuntimeFileMutations } from './file-mutations'
 import { RuntimeFileReads } from './file-reads'
@@ -215,3 +220,216 @@ it('reads and lists through a symlinked folder in a registered folder workspace 
     )
   ).rejects.toThrow(PATH_OUTSIDE_ALLOWED_DIRECTORIES)
 })
+
+it.each([
+  ['beside the project', 'task'],
+  ['inside the project', 'project/.orca/worktrees/task']
+])(
+  'previews HTML that a TaskFolder %s links in, without exposing the rest of the project',
+  async (_placement, taskPath) => {
+    invalidateAuthorizedRootsCache()
+    base = await realpath(await mkdtemp(join(tmpdir(), 'orca-doc-preview-linked-')))
+    installFakeAppEnvironment({ getPath: (name) => join(base, name) })
+    const project = join(base, 'project')
+    const companion = join(base, 'companion')
+    const theme = join(base, 'theme')
+    const outside = join(base, 'outside')
+    const task = join(base, ...taskPath.split('/'))
+    const write = async (path: string): Promise<void> => {
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, path.slice(base.length))
+    }
+    for (const file of [
+      '.env',
+      'page.html',
+      'reports/run/index.html',
+      'reports/run/chart.js',
+      'reports/data.json',
+      'secrets/index.html',
+      'secrets/token',
+      'loose/doc/index.html',
+      'loose/doc/style.css',
+      'loose/doc/other.css',
+      'loose/data.json',
+      'mixed/style.css',
+      'aliased/index.html',
+      'decoy/token',
+      'bundle.html/data.json'
+    ]) {
+      await write(join(project, file))
+    }
+    await write(join(companion, 'guide.html'))
+    await write(join(companion, 'guide.css'))
+    await write(join(theme, 'theme.css'))
+    await write(join(theme, 'moved.html'))
+    await write(join(theme, 'private', 'moved.html'))
+    await write(join(theme, 'private', 'token'))
+    await write(join(outside, 'secret'))
+    await write(join(outside, 'page.html'))
+    await write(join(task, 'loose', 'doc', 'local.js'))
+    await write(join(task, 'mixed', 'local.html'))
+    await mkdir(join(task, 'assets'))
+
+    // Junctions need no elevation on Windows; file symlinks do.
+    const linkFolder = (from: string, to: string): Promise<void> => symlink(from, to, 'junction')
+    await linkFolder(join(project, 'reports'), join(task, 'reports'))
+    await linkFolder(companion, join(task, 'shared'))
+    await linkFolder(theme, join(task, 'theme'))
+    await linkFolder(join(theme, 'private'), join(task, 'swapped-theme'))
+    await linkFolder(join(project, 'reports', 'run'), join(project, 'reports', 'latest'))
+    await linkFolder(project, join(project, 'reports', 'run', 'up'))
+    await linkFolder(outside, join(project, 'reports', 'run', 'out'))
+    await linkFolder(join(project, 'secrets'), join(task, 'swapped'))
+    await linkFolder(companion, join(task, 'assets', 'unregistered'))
+    await linkFolder(join(project, 'decoy'), join(task, 'aliased'))
+    await linkFolder(join(project, 'decoy'), join(task, 'decoy'))
+    await linkFolder(companion, join(base, 'companion-alias'))
+    await linkFolder(companion, join(task, 'companion-alias'))
+    await linkFolder(join(project, 'bundle.html'), join(task, 'bundle.html'))
+    const fileLinks = process.platform !== 'win32'
+    if (fileLinks) {
+      for (const file of [
+        '.env',
+        'page.html',
+        'loose/doc/index.html',
+        'loose/doc/style.css',
+        'loose/data.json',
+        'mixed/style.css'
+      ]) {
+        await symlink(join(project, file), join(task, file), 'file')
+      }
+      await symlink(join(project, 'loose/doc/other.css'), join(task, 'loose/doc/alias.css'), 'file')
+      await symlink(join(project, '.env'), join(project, 'reports/run/env.html'), 'file')
+      await symlink(join(project, 'aliased/index.html'), join(project, 'decoy/index.html'), 'file')
+    }
+
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: linked-root lookup reads only these fields.
+    const repos = [
+      { id: 'repo', path: outside, kind: 'folder', executionHostId: 'ssh:twin' },
+      { id: 'repo', path: project, kind: 'folder' }
+    ] as Repo[]
+    const reads = new RuntimeFileReads({
+      requireStore: () => partialRuntimeStore({ getRepos: () => repos, getRepo: () => repos[0] }),
+      resolveRuntimeFileTarget: async () => ({
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: preview target resolution reads only these fields.
+        worktree: {
+          id: 'repo::task',
+          repoId: 'repo',
+          path: task,
+          taskFolderRoot: task,
+          taskFolderMembers: [
+            { kind: 'folder', sourcePath: companion, checkoutPath: join(task, 'shared') },
+            { kind: 'folder', sourcePath: theme, checkoutPath: join(task, 'theme') },
+            { kind: 'folder', sourcePath: theme, checkoutPath: join(task, 'swapped-theme') }
+          ]
+        } as ResolvedRuntimeFileWorktree,
+        executionHostId: LOCAL_EXECUTION_HOST_ID
+      })
+    })
+    const preview = async (
+      entry: string,
+      target: string,
+      approved: string[] = []
+    ): Promise<string> => {
+      const folder = dirname(entry)
+      try {
+        const file = await reads.readDocPreviewFile(
+          'id:repo::task',
+          target,
+          entry,
+          folder === '.' ? null : folder,
+          approved
+        )
+        return file.content.replaceAll('\\', '/')
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+    }
+    const denied = DOC_PREVIEW_PATH_AUTHORIZATION_ERROR
+
+    const report = 'reports/run/index.html'
+    expect(await preview(report, report)).toBe('/project/reports/run/index.html')
+    expect(await preview(report, 'reports/run/chart.js')).toBe('/project/reports/run/chart.js')
+    expect(await preview('reports/latest/index.html', 'reports/latest/chart.js')).toBe(
+      '/project/reports/run/chart.js'
+    )
+    expect(await preview(report, 'reports/data.json')).toBe(denied)
+    expect(await preview(report, 'reports/data.json', ['reports'])).toBe(
+      '/project/reports/data.json'
+    )
+    expect(await preview('shared/guide.html', 'shared/guide.css')).toBe('/companion/guide.css')
+    expect(await preview('shared/guide.html', 'theme/theme.css')).toBe(denied)
+    expect(await preview('shared/guide.html', 'theme/theme.css', ['theme'])).toBe(
+      '/theme/theme.css'
+    )
+
+    expect(await preview(report, 'reports/run/up/.env', [''])).toBe(denied)
+    expect(await preview(report, 'reports/run/out/secret', [''])).toBe(denied)
+    expect(await preview(report, 'reports/run/out/secret', ['reports/run/out'])).toBe(denied)
+    expect(await preview('reports/run/out/page.html', 'reports/run/out/page.html')).toBe(denied)
+    expect(await preview(report, 'swapped/token', ['swapped'])).toBe(denied)
+    expect(await preview('mixed/local.html', 'swapped/token', ['swapped'])).toBe(denied)
+    // A link pointed at another folder that has a document of the same name.
+    expect(await preview('swapped/index.html', 'swapped/index.html')).toBe(denied)
+    expect(await preview('swapped/index.html', 'swapped/token')).toBe(denied)
+    expect(await preview('swapped-theme/moved.html', 'swapped-theme/token')).toBe(denied)
+    expect(await preview('shared/guide.html', 'assets/unregistered/guide.css', ['assets'])).toBe(
+      denied
+    )
+    // Relative to the companion's link this climbs to a sibling alias of its source, which was never registered.
+    expect(await preview('companion-alias/guide.html', 'companion-alias/guide.css')).toBe(denied)
+    // Terminal previews send an approved folder as the entry; a folder named like a document is not one.
+    expect(await preview('bundle.html', 'bundle.html/data.json', ['bundle.html'])).toBe(denied)
+
+    if (fileLinks) {
+      const loose = 'loose/doc/index.html'
+      expect(await preview(loose, loose)).toBe('/project/loose/doc/index.html')
+      expect(await preview(loose, 'loose/doc/style.css')).toBe('/project/loose/doc/style.css')
+      expect(await preview(loose, 'loose/doc/local.js')).toMatch(/task\/loose\/doc\/local\.js$/)
+      expect(await preview(loose, 'loose/data.json')).toBe(denied)
+      expect(await preview(loose, 'loose/data.json', ['loose'])).toBe('/project/loose/data.json')
+      expect(await preview(loose, 'loose/doc/alias.css')).toBe(denied)
+      expect(await preview('mixed/local.html', 'mixed/style.css')).toBe(denied)
+
+      expect(await preview('page.html', 'page.html')).toBe('/project/page.html')
+      expect(await preview('page.html', '.env', [''])).toBe(denied)
+      // Terminal previews with only the workspace approved send each resource as its own entry.
+      expect(await preview('.env', '.env', [''])).toBe(denied)
+      expect(await preview('reports/run/env.html', 'reports/run/env.html')).toBe(denied)
+      // The swapped-in folder links back to the registered document, so only the folder check can refuse it.
+      expect(await preview('aliased/index.html', 'aliased/token')).toBe(denied)
+      // Through its own link, a document that is itself a link still loads files from the linked folder.
+      expect(await preview('decoy/index.html', 'decoy/token')).toBe('/project/decoy/token')
+    }
+  }
+)
+
+it.runIf(process.platform === 'linux')(
+  'keeps canonically equivalent NFC and NFD folders apart in linked previews',
+  async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), 'orca-doc-preview-unicode-')))
+    const project = join(base, 'project')
+    const task = join(base, 'task')
+    const nfc = join(project, 'caf\u00e9')
+    const nfd = join(project, 'cafe\u0301')
+    await Promise.all([nfc, nfd, task].map((path) => mkdir(path, { recursive: true })))
+    await writeFile(join(nfc, 'index.html'), 'page')
+    await writeFile(join(nfd, 'secret.txt'), 'secret')
+    const linked = join(task, 'caf\u00e9')
+    await symlink(nfc, linked)
+    await symlink(nfd, join(nfc, 'leak'))
+    const open = (targetPath: string): ReturnType<typeof openAuthorizedDocPreviewTarget> =>
+      openAuthorizedDocPreviewTarget({
+        boundaryPath: task,
+        linkedProjectPath: project,
+        entryPath: join(linked, 'index.html'),
+        implicitRootPath: linked,
+        authorizedRootPaths: [],
+        targetPath
+      })
+    await (await open(join(linked, 'index.html'))).handle.close()
+    await expect(open(join(linked, 'leak', 'secret.txt'))).rejects.toThrow(
+      DOC_PREVIEW_PATH_AUTHORIZATION_ERROR
+    )
+  }
+)
