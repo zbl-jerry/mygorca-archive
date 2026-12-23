@@ -33,6 +33,10 @@ export function botPlaceClient(paired: RpcClient, place: BotHomePlace): RpcClien
 type OpenBotHomeOptions = {
   homeDraft?: string
   current?: () => boolean
+  /** Called as Home Chat's open goes to the computer; a throw stops it. */
+  beforeSend?: () => void
+  /** Called once Home Chat's open has gone through, with whether there was a chat to show. */
+  opened?: (chat: boolean) => void
   item?: number
   accessRequestId?: string
   /** Opens on the bot's Items list, as Feed's line for a bot with several asks does. */
@@ -63,6 +67,8 @@ export function useOpenBotHome({ standalone = false } = {}): (
       const {
         homeDraft,
         current,
+        beforeSend,
+        opened,
         item,
         accessRequestId,
         itemsList,
@@ -108,6 +114,7 @@ export function useOpenBotHome({ standalone = false } = {}): (
           return
         }
         openHome()
+        opened?.(false)
         return
       }
       const scoped = botPlaceClient(client, place)
@@ -126,9 +133,10 @@ export function useOpenBotHome({ standalone = false } = {}): (
         )
         return
       }
-      void ensureBotHomeChat(scoped, bot.id).then(({ sessionId }) => {
+      void ensureBotHomeChat(scoped, bot.id, beforeSend && { beforeSend }).then(({ sessionId }) => {
         if (current?.() !== false) {
           openHome(sessionId ? chatPaneKey(sessionId) : null)
+          opened?.(Boolean(sessionId))
         }
       })
     },
