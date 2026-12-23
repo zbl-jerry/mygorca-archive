@@ -1,3 +1,4 @@
+import { pairingUnavailable } from '../runtime/rpc/server/runtime-rpc-pairing-types'
 import { formatDeviceKeyFingerprint } from '../runtime/rpc/server/pairing/device-key-fingerprint'
 import { usesLegacyE2EE } from '../runtime/rpc/server/pairing/device-sighting'
 import { app, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
@@ -52,6 +53,15 @@ function toRuntimeAccessGrant(
   }
 }
 
+type MobileQrOffer = ReturnType<typeof requestMobilePairingOffer>
+type MobileQrRequest = {
+  address?: string
+  connectionMode?: MobilePairingConnectionMode
+  /** Relay only: false advertises no direct address, so the listener stays on loopback. */
+  localPath?: boolean
+  rotate?: boolean
+}
+
 export type MobileHandlerDependencies = {
   firewallEnvironment?: WindowsMobileFirewallEnvironment
   openWindowsNetworkSettings?: () => Promise<void>
@@ -84,54 +94,86 @@ export function registerMobileHandlers(
     })
   )
 
-  ipc.handle(
-    'mobile:getPairingQR',
-    async (
-      _event,
-      args?: {
-        address?: string
-        connectionMode?: MobilePairingConnectionMode
-        /** Relay only: false advertises no direct address, so the listener stays on loopback. */
-        localPath?: boolean
-        rotate?: boolean
-      }
-    ) => {
-      const offer = await requestMobilePairingOffer(
+  let mobileChoice = 0
+  let pendingRotation: (MobileQrRequest & { request: MobileQrOffer }) | undefined
+  let lastMobileOffer: string | undefined
+  ipc.handle('mobile:getPairingQR', async (_event, args?: MobileQrRequest) => {
+    // A second window can join a pending rotation, or choose a different address.
+    const shared =
+      pendingRotation &&
+      pendingRotation.address === args?.address &&
+      pendingRotation.connectionMode === args?.connectionMode &&
+      pendingRotation.localPath === args?.localPath
+        ? pendingRotation.request
+        : undefined
+    if (!shared && (args?.rotate || pendingRotation)) {
+      pendingRotation = undefined
+      mobileChoice++
+    }
+    const choice = mobileChoice
+    const request =
+      shared ??
+      requestMobilePairingOffer(
         rpcServer,
         {
           address: args?.address,
           connectionMode: args?.connectionMode,
           localPath: args?.localPath,
+          isCurrent: () => choice === mobileChoice,
           rotate: args?.rotate,
           offerTtlMs: MOBILE_PAIRING_OFFER_TTL_MS
         },
         getDefaultRouteInterfaceNames
       )
-      if (!offer.available) {
-        // Preserve relay mint failures instead of silently presenting a LAN offer under the Relay label.
-        return {
-          available: false as const,
-          reason: offer.reason,
-          guidance: offer.guidance,
-          ...(offer.relayFailure ? { relayFailure: offer.relayFailure } : {})
+    if (args?.rotate && !shared) {
+      pendingRotation = { ...args, request }
+      const clear = () => {
+        if (pendingRotation?.request === request) {
+          pendingRotation = undefined
         }
       }
-
-      const qr = await (dependencies.encodePairingQr ?? encodeMobilePairingQr)(offer.pairingUrl)
-
-      return {
-        available: true as const,
-        qrDataUrl: qr.ok ? qr.qrDataUrl : null,
-        qrSize: qr.ok ? qr.qrSize : null,
-        ...(!qr.ok ? { qrError: qr.reason } : {}),
-        pairingUrl: offer.pairingUrl,
-        endpoint: offer.endpoint,
-        deviceId: offer.deviceId,
-        connectionMode: offer.connectionMode,
-        expiresAt: offer.offerExpiresAt
-      }
+      void request.then(clear, clear)
     }
-  )
+    const offer = await request
+    if (offer.available) {
+      lastMobileOffer = offer.deviceId
+    } else if (
+      lastMobileOffer &&
+      choice === mobileChoice &&
+      args?.rotate &&
+      args.connectionMode === 'local-only' &&
+      offer.reason === 'invalid_advertised_endpoint'
+    ) {
+      // With no replacement LAN address, rotation never reached the registry.
+      rpcServer.discardPendingMobilePairingDevice(lastMobileOffer)
+    }
+    if (!offer.available) {
+      if (
+        args?.connectionMode === 'local-only' &&
+        offer.relayFailure?.code === 'relay_request_superseded'
+      ) {
+        return pairingUnavailable(
+          'invalid_advertised_endpoint',
+          'A newer connection choice replaced this pairing request.'
+        )
+      }
+      return offer
+    }
+
+    const qr = await (dependencies.encodePairingQr ?? encodeMobilePairingQr)(offer.pairingUrl)
+
+    return {
+      available: true as const,
+      qrDataUrl: qr.ok ? qr.qrDataUrl : null,
+      qrSize: qr.ok ? qr.qrSize : null,
+      ...(!qr.ok ? { qrError: qr.reason } : {}),
+      pairingUrl: offer.pairingUrl,
+      endpoint: offer.endpoint,
+      deviceId: offer.deviceId,
+      connectionMode: offer.connectionMode,
+      expiresAt: offer.offerExpiresAt
+    }
+  })
 
   ipc.handle(
     'mobile:getRuntimePairingUrl',

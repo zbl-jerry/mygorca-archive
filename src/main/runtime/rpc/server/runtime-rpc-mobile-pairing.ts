@@ -94,6 +94,9 @@ export class RuntimeRpcMobilePairing extends RuntimeRpcBotShareOffers {
       )
       return pairingUnavailable('network_exposure_failed', NETWORK_EXPOSURE_FAILED_GUIDANCE)
     }
+    if (args.isCurrent && !args.isCurrent()) {
+      return this.relayPairingRequestSuperseded()
+    }
     const reach = args.reach ?? 'network'
     const offerArgs = { ...args, reach }
     if (args.connectionMode === 'local-only') {
@@ -105,11 +108,16 @@ export class RuntimeRpcMobilePairing extends RuntimeRpcBotShareOffers {
     const inFlight = this.mobileRelayPairingOfferInFlight
     if (
       inFlight?.generation === this.mobilePairingOfferGeneration &&
+      inFlight.isCurrent?.() !== false &&
       inFlight.address === address &&
       inFlight.reach === reach &&
       inFlight.createdByDeviceId === args.createdByDeviceId &&
       (inFlight.rotate || !rotate)
     ) {
+      // An independent CLI caller still needs the result if the window changes its selection.
+      if (!args.isCurrent) {
+        inFlight.isCurrent = undefined
+      }
       return inFlight.request
     }
     // Why: every request that is not coalesced above supersedes the older one, rotating or not.
@@ -119,11 +127,8 @@ export class RuntimeRpcMobilePairing extends RuntimeRpcBotShareOffers {
         ? this.createMobilePairingOfferSerial(offerArgs, generation)
         : this.relayPairingRequestSuperseded()
     )
-    this.mobileRelayPairingOfferQueue = request.then(
-      () => undefined,
-      () => undefined
-    )
     this.mobileRelayPairingOfferInFlight = {
+      isCurrent: args.isCurrent,
       generation,
       address,
       reach,
@@ -131,18 +136,12 @@ export class RuntimeRpcMobilePairing extends RuntimeRpcBotShareOffers {
       createdByDeviceId: args.createdByDeviceId,
       request
     }
-    void request.then(
-      () => {
-        if (this.mobileRelayPairingOfferInFlight?.request === request) {
-          this.mobileRelayPairingOfferInFlight = null
-        }
-      },
-      () => {
-        if (this.mobileRelayPairingOfferInFlight?.request === request) {
-          this.mobileRelayPairingOfferInFlight = null
-        }
+    const settled = () => {
+      if (this.mobileRelayPairingOfferInFlight?.request === request) {
+        this.mobileRelayPairingOfferInFlight = null
       }
-    )
+    }
+    this.mobileRelayPairingOfferQueue = request.then(settled, settled)
     return request
   }
 
@@ -257,7 +256,9 @@ export class RuntimeRpcMobilePairing extends RuntimeRpcBotShareOffers {
         getRelayProvider: () => this.mobileRelayPairingProvider,
         installRelayProvider: this.mobileRelayPairingProviderInstaller,
         isGenerationCurrent: (gen) =>
-          args.accountPhone !== undefined || gen === this.mobilePairingOfferGeneration,
+          args.accountPhone !== undefined ||
+          (gen === this.mobilePairingOfferGeneration &&
+            this.mobileRelayPairingOfferInFlight?.isCurrent?.() !== false),
         getDeviceRegistry: () => this.deviceRegistry,
         getE2EEPublicKey: () => this.getE2EEPublicKey(),
         createDirectOffer: (directArgs) =>
