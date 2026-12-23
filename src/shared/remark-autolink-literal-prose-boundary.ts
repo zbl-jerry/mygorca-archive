@@ -25,6 +25,24 @@ function autolinkLiteralText(node: MarkdownNode): { text: string; start: number 
   return end - start === child.value.length ? { text: child.value, start } : null
 }
 
+function onlyChild(node: MarkdownNode): MarkdownNode | undefined {
+  return node.children?.length === 1 ? node.children[0] : undefined
+}
+
+// In `**url**和**url**` GFM pairs only the outer runs, as the url still holds the inner ones.
+function emphasizedUrlPieces(node: MarkdownNode, source: string): string[] {
+  const inner = node.type === 'emphasis' ? onlyChild(node) : node
+  const url = inner?.type === 'strong' ? onlyChild(inner) : inner
+  const literal = url ? autolinkLiteralText(url) : null
+  const start = node.position?.start.offset
+  if (!literal || start === undefined) {
+    return []
+  }
+  const run = source.slice(start, literal.start)
+  const pieces = splitAtProseUrlTerminators(source.slice(start, node.position?.end.offset))
+  return pieces[0].endsWith(run) ? pieces : []
+}
+
 function removePositions(node: MarkdownNode): void {
   delete node.position
   node.children?.forEach(removePositions)
@@ -88,8 +106,10 @@ export function remarkAutolinkLiteralProseBoundary(
     const children: MarkdownNode[] = []
     for (const child of node.children) {
       const literal = autolinkLiteralText(child)
-      const pieces = literal ? splitAtProseUrlTerminators(literal.text) : []
-      if (!literal || pieces.length < 2) {
+      const pieces = literal
+        ? splitAtProseUrlTerminators(literal.text)
+        : emphasizedUrlPieces(child, source)
+      if (pieces.length < 2) {
         splitAutolinkLiterals(child, source)
         children.push(child)
         continue
@@ -100,7 +120,9 @@ export function remarkAutolinkLiteralProseBoundary(
         }
         return index % 2 === 1 ? [{ type: 'text', value: piece }] : parseInline(piece)
       })
-      emphasizeCutUrl(children, split, pieces[0], source, literal.start)
+      if (literal) {
+        emphasizeCutUrl(children, split, pieces[0], source, literal.start)
+      }
       for (const part of split) {
         children.push(part)
       }
