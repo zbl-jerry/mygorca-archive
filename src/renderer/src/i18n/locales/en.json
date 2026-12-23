@@ -33941,6 +33941,7 @@
       "mark": "Mark chat",
       "unmark": "Unmark chat",
       "marked": "Marked",
+      "markSaveFailed": "Couldn't save the chat mark.",
       "open": "Open",
       "actions": "Chat actions",
       "needsYouCount": "{{count}} needs you",
