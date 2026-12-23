@@ -249,7 +249,7 @@ export function SidebarBotsSectionContent({
           panel={{
             entries: arranged,
             allEntries: savedEntries,
-            bots,
+            bots: allBots,
             onRenameEntry: handleRenameEntry,
             onManageGroupMembers: setEditingGroup
           }}
@@ -328,10 +328,7 @@ export function SidebarBotsSectionContent({
                               <BotGroupRow
                                 group={entry.group}
                                 home={entry.home}
-                                members={botGroupMemberBots(
-                                  entry.group,
-                                  tabScoped ? allBots : bots
-                                )}
+                                members={botGroupMemberBots(entry.group, allBots)}
                                 isActive={!keyboardPreview && activeGroupId === entry.group.id}
                                 onOpen={onOpenBot}
                                 onManageMembers={() => setEditingGroup(entry.group)}
@@ -402,7 +399,7 @@ export function SidebarBotsSectionContent({
         {editingGroup ? (
           <LazyBotGroupMembersDialog
             group={editingGroup === 'new' ? undefined : editingGroup}
-            availableBots={windowScoped ? bots : undefined}
+            availableBots={windowScoped && editingGroup === 'new' ? bots : undefined}
             onClose={() => setEditingGroup(null)}
           />
         ) : null}
