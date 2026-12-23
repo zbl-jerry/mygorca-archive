@@ -86,11 +86,11 @@ export function registerSettingsHandlers(
     }
   })
 
-  // A paired enable is visible in memory before the writer can confirm or roll it back.
-  const pendingRailSaves = new Set<Promise<GlobalSettings>>()
+  // Paired enables are visible in memory before the writer can confirm or roll them back.
+  const pendingDurableSaves = new Set<Promise<GlobalSettings>>()
   const readSettledSettings = async (): Promise<GlobalSettings> => {
-    while (pendingRailSaves.size) {
-      await Promise.allSettled(pendingRailSaves)
+    while (pendingDurableSaves.size) {
+      await Promise.allSettled(pendingDurableSaves)
     }
     return withEffectiveSharedCodexServersSetting(store.getSettings())
   }
@@ -132,11 +132,13 @@ export function registerSettingsHandlers(
   )
 
   // PTYs can bind before hydration; transport authority selection needs persisted settings synchronously.
-  registerSettingsGetSyncHandler(async () =>
-    withEffectiveSharedCodexServersSetting(
-      await readSettingsWithRuntimeEnvironmentPreference(store, registryRoot())
-    )
-  )
+  registerSettingsGetSyncHandler(async () => {
+    const settings = await readSettingsWithRuntimeEnvironmentPreference(store, registryRoot())
+    return withEffectiveSharedCodexServersSetting({
+      ...settings,
+      runtimePairingHttpsOnly: store.getSettledRuntimePairingHttpsOnly()
+    })
+  })
 
   ipcMain.handle('settings:set', async (event, args: Partial<GlobalSettings>) => {
     const [{ handleSettingsSet }, { applySettingsUpdateSideEffects }] = await Promise.all([
@@ -148,7 +150,7 @@ export function registerSettingsHandlers(
       agentAwakeService,
       event,
       args,
-      pendingRailSaves,
+      pendingDurableSaves,
       {
         confirmDisablePasswordReauth: async () =>
           (
