@@ -70,7 +70,7 @@ export function renderWorktreeCardIndicators(
   }
   return (
     <div className="flex shrink-0 items-center gap-1">
-      {hasPorts && <WorktreeCardPortsTrigger ports={card.workspacePorts} />}
+      {hasPorts && <WorktreeCardPortsTrigger ports={card.workspacePorts} worktree={worktree} />}
       {hasDetails && (
         <WorktreeCardMetaBadges
           linkedItemCount={detailItemCount}
@@ -288,6 +288,7 @@ export function WorktreeCardMetaDetailsHover({
           <WorktreeCardPortsDetails
             ports={workspacePorts}
             runtimeTarget={card.workspacePortTarget}
+            worktree={worktree}
           />
         ) : null
       }
@@ -353,7 +354,7 @@ export function WorktreeCardIdentityHover({
       renameFrom={card.lineTask ? worktree.displayName : undefined}
       workspaceTitleRenameDisabled={card.isDeleting || affiliateListMode}
       detailsAfter={
-        card.compactLine || workspacePorts.length > 0 ? (
+        card.compactLine || workspacePorts.length > 0 || worktree.workspaceUrl ? (
           <>
             {card.compactLine ? (
               <WorktreeCardLineActivity
@@ -363,10 +364,11 @@ export function WorktreeCardIdentityHover({
                 workspaceMenuEnabled={!affiliateListMode}
               />
             ) : null}
-            {workspacePorts.length > 0 ? (
+            {workspacePorts.length > 0 || worktree.workspaceUrl ? (
               <WorktreeCardPortsDetails
                 ports={workspacePorts}
                 runtimeTarget={card.workspacePortTarget}
+                worktree={worktree}
               />
             ) : null}
           </>
