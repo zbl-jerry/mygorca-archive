@@ -21,6 +21,7 @@ import type { RuntimeDeviceGrant } from '../../callers/rpc-method-permission'
 import type { RuntimeRpcPairing } from '../runtime-rpc-pairing'
 import {
   pairingUnavailable,
+  RELAY_PAIRING_REQUEST_SUPERSEDED,
   type MobilePairingOffer,
   type MobilePairingOfferArgs,
   type MobilePairingOfferAvailable,
@@ -85,6 +86,7 @@ export async function requestMobilePairingOffer(
     address?: string
     connectionMode?: MobilePairingConnectionMode
     localPath?: boolean
+    isCurrent?: () => boolean
     rotate?: boolean
     // Unset leaves the offer without an expiry, as headless serve/orcad mint today.
     offerTtlMs?: number
@@ -97,12 +99,17 @@ export async function requestMobilePairingOffer(
 > {
   const relayOnly = args.connectionMode !== 'local-only' && args.localPath === false
   const ip = relayOnly ? null : await pairingAddress(server, args.address, lookup)
+  // A slow interface lookup must not rotate away a newer selection's offer.
+  if (args.isCurrent && !args.isCurrent()) {
+    return RELAY_PAIRING_REQUEST_SUPERSEDED
+  }
   // Relay works without a direct candidate; LAN-only must refuse when none is usable.
   if (!ip && args.connectionMode === 'local-only') {
     return noPairingAddress(server, 'mobile')
   }
   // Reuse never-scanned tokens until explicit rotation; authenticated entries remain independent.
   const offer = await server.createMobilePairingOffer({
+    isCurrent: args.isCurrent,
     address: ip,
     connectionMode: args.connectionMode,
     // A Relay offer with no direct candidate advertises nothing a phone could dial, so it never

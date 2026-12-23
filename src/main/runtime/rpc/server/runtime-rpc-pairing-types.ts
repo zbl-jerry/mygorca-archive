@@ -76,6 +76,7 @@ export type PairingOfferUnavailable = {
 }
 
 export type MobilePairingOfferArgs = {
+  isCurrent?: () => boolean
   address?: string | null
   connectionMode?: MobilePairingConnectionMode
   name?: string
@@ -113,6 +114,7 @@ export type MobilePairingOfferAvailable = {
 export type MobilePairingOffer = PairingOfferUnavailable | MobilePairingOfferAvailable
 
 export type MobileRelayPairingOfferInFlight = {
+  isCurrent?: () => boolean
   generation: number
   createdByDeviceId: string | undefined
   address: string | null
