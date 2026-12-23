@@ -1,30 +1,16 @@
 import { EventEmitter } from 'node:events'
+import {
+  BrowserClientDownloadCommitUnconfirmed,
+  BrowserClientDownloadCanceled
+} from '../../../client-hosts/file-transfers/browser-client-download-routing'
 import { browserDownloadDestinationReservations } from '../../../downloads/browser-download-destination'
 import type {
   BrowserDownloadFinishedEvent,
-  BrowserDownloadProgressEvent,
-  BrowserDownloadRequestedEvent
+  BrowserDownloadProgressEvent
 } from '../../../../../shared/browser/guest-lifecycle/browser-guest-events'
 import type { BrowserScreencastDownloadResult } from '../../../../../shared/browser/runtime/runtime-browser-contracts'
-import type { ActiveDownload } from './browser-active-download'
+import { downloadRequestedEvent, type ActiveDownload } from './browser-active-download'
 import { BrowserManagerDownloadCreation } from './browser-manager-download-creation'
-
-function downloadRequestedEvent(
-  download: ActiveDownload,
-  browserPageId: string
-): BrowserDownloadRequestedEvent {
-  return {
-    browserPageId,
-    downloadId: download.downloadId,
-    origin: download.origin,
-    filename: download.filename,
-    totalBytes: download.totalBytes,
-    mimeType: download.mimeType,
-    savePath: download.savePath,
-    ...(download.claimLabel ? { claimLabel: download.claimLabel } : {}),
-    status: 'downloading'
-  }
-}
 
 export abstract class BrowserManagerDownloadLifecycle extends BrowserManagerDownloadCreation {
   // Keyed by browser page id; heard whether or not a window shows the page.
@@ -109,7 +95,10 @@ export abstract class BrowserManagerDownloadLifecycle extends BrowserManagerDown
     if (download.startedSent) {
       return
     }
-    const renderer = this.resolveRendererForBrowserTab(download.browserTabId)
+    const renderer = this.resolveRendererForBrowserTab(
+      download.browserTabId,
+      download.deferredRendererId
+    )
     if (!renderer) {
       return
     }
@@ -142,11 +131,11 @@ export abstract class BrowserManagerDownloadLifecycle extends BrowserManagerDown
       return
     }
     this.tellDownloadViewers(browserTabId, { type: 'downloadFinished', download: payload })
-    const renderer = this.resolveRendererForBrowserTab(browserTabId)
-    if (!renderer) {
-      return
-    }
-    renderer.send('browser:download-finished', payload)
+    const owner = this.downloadsById.get(payload.downloadId)?.deferredRendererId
+    this.resolveRendererForBrowserTab(browserTabId, owner)?.send(
+      'browser:download-finished',
+      payload
+    )
   }
 
   protected async settleClientHostedDownload(
@@ -178,12 +167,16 @@ export abstract class BrowserManagerDownloadLifecycle extends BrowserManagerDown
         // Cancellation already reported this outcome.
         return
       }
-      console.error('[browser-download] Failed to save download to the remote workspace:', error)
-      this.finishDownloadInternal(
-        download.downloadId,
-        'failed',
-        'Could not save the download to the remote workspace.'
-      )
+      if (error instanceof BrowserClientDownloadCanceled) {
+        this.finishDownloadInternal(download.downloadId, 'canceled', error.message)
+        return
+      }
+      const message =
+        error instanceof BrowserClientDownloadCommitUnconfirmed
+          ? error.message
+          : 'Could not save the download to the remote workspace.'
+      console.error('[browser-download]', message, error)
+      this.finishDownloadInternal(download.downloadId, 'failed', message)
     }
   }
 
@@ -193,7 +186,7 @@ export abstract class BrowserManagerDownloadLifecycle extends BrowserManagerDown
       return false
     }
     this.cancelDownloadInternal(args.downloadId, 'Canceled.')
-    return true
+    return !download.claimCommitting && !download.clientRoute?.confirming
   }
 
   protected cancelDownloadInternal(
@@ -202,7 +195,12 @@ export abstract class BrowserManagerDownloadLifecycle extends BrowserManagerDown
     status: 'canceled' | 'failed' = 'canceled'
   ): void {
     const download = this.downloadsById.get(downloadId)
-    if (!download) {
+    if (!download || download.claimCommitting) {
+      return
+    }
+    // A claimed final write can already be committing. Only the host can confirm the outcome.
+    if (download.clientRoute?.confirming) {
+      void download.clientRoute.abort().catch(() => undefined)
       return
     }
     const rendererOwner = download.browserTabId
@@ -266,10 +264,15 @@ export abstract class BrowserManagerDownloadLifecycle extends BrowserManagerDown
     download.terminalEvent = event
     download.onFinished?.(event)
     if (download.browserTabId) {
-      this.sendDownloadStarted(downloadId)
-      this.sendDownloadFinished(download.browserTabId, event)
+      try {
+        this.sendDownloadStarted(downloadId)
+        this.sendDownloadFinished(download.browserTabId, event)
+      } finally {
+        this.downloadsById.delete(downloadId)
+        this.releaseRetiredDownloadRenderer(download.browserTabId, rendererOwner)
+      }
+    } else if (!this.pendingDownloadIdsByGuestId.has(download.guestWebContentsId)) {
       this.downloadsById.delete(downloadId)
-      this.releaseRetiredDownloadRenderer(download.browserTabId, rendererOwner)
     }
   }
 
