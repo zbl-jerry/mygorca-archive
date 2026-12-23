@@ -12,6 +12,7 @@ import { useOpenMobileSession } from '../session/use-open-mobile-session'
 import { useRpcClientContext } from '../transport/connection/client-context'
 import type { RpcClient } from '../transport/rpc/rpc-client-contract'
 import { scopeRpcClientToExecutionHost } from '../worktree/execution-hosts/execution-host-scoped-rpc-client'
+import type { PhoneBot } from './host-bots-operations'
 import { botHomeWorktreeId, ensureBotHomeChat, type HostBot } from './host-bots-read'
 import { Alert } from 'react-native'
 import { botItemPaneKey } from '../../../src/shared/bots/bot-notification-pane-keys'
@@ -45,21 +46,25 @@ type OpenBotHomeOptions = {
   hostBots?: readonly HostBot[]
 }
 
+/** `chatSessionId`: its Home Chat as last listed, when the caller holds it. */
+type OpenedBot = HostBot & Partial<Pick<PhoneBot, 'chatSessionId'>>
+
 /** Opens a bot's Home on its paired computer's screen, on its Home Chat whatever tab was last
  *  shown; the host starts that chat first, which never fails the open. `paneKey` opens an existing
  *  pane in that Home directly (such as a previewed side chat or thread) without ensuring Home Chat.
  *  `homeDraft` lands in Home Chat's composer. `item`: the bot's item with that number opens on its
  *  page instead. `current` false by the time the host answers drops the open. `standalone` opens
- *  it in place of that computer's list, for Home, whose bot lists span computers. */
+ *  it in place of that computer's list, for Home, whose bot lists span computers; a Home Chat Home
+ *  already lists opens at once there, and nothing is sent until the host confirms it. */
 export function useOpenBotHome({ standalone = false } = {}): (
   place: BotHomePlace,
-  bot: HostBot,
+  bot: OpenedBot,
   options?: OpenBotHomeOptions
 ) => void {
   const openMobileSession = useOpenMobileSession()
   const clients = useRpcClientContext()
   return useCallback(
-    (place: BotHomePlace, bot: HostBot, options: OpenBotHomeOptions = {}) => {
+    (place: BotHomePlace, bot: OpenedBot, options: OpenBotHomeOptions = {}) => {
       const {
         homeDraft,
         current,
@@ -70,7 +75,12 @@ export function useOpenBotHome({ standalone = false } = {}): (
         itemOnly,
         hostBots = []
       } = options
-      const openHome = (targetPaneKey?: string | null, itemUid?: string, home: HostBot = bot) =>
+      const openHome = (
+        targetPaneKey?: string | null,
+        itemUid?: string,
+        home: HostBot = bot,
+        unconfirmedChat?: string
+      ) =>
         openMobileSession({
           hostId: place.pairedHostId,
           worktreeId: botHomeWorktreeId(home),
@@ -80,6 +90,7 @@ export function useOpenBotHome({ standalone = false } = {}): (
             : targetPaneKey
               ? { paneKey: targetPaneKey }
               : {}),
+          ...(unconfirmedChat ? { homeChat: { botId: bot.id, sessionId: unconfirmedChat } } : {}),
           standalone,
           ...(accessRequestId
             ? { botItem: mobileSessionAccessTarget(accessRequestId) }
@@ -124,6 +135,13 @@ export function useOpenBotHome({ standalone = false } = {}): (
             openHome(null, target.uid, target.panel)
           }
         )
+        return
+      }
+      const listed = standalone && !homeDraft ? bot.chatSessionId : null
+      if (listed) {
+        if (current?.() !== false) {
+          openHome(chatPaneKey(listed), undefined, bot, listed)
+        }
         return
       }
       void ensureBotHomeChat(scoped, bot.id).then(({ sessionId }) => {
