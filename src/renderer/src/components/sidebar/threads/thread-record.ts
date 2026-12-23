@@ -118,11 +118,18 @@ const closedRows = new WeakMap<SavedThread, SidebarThread>()
 export function closedThread(
   saved: SavedThread,
   worktree: Worktree,
-  store: Pick<ActivityThreadSnapshot['storeData'], 'repos'>
+  store: Pick<ActivityThreadSnapshot['storeData'], 'repos'>,
+  untitledTitle?: string
 ): SidebarThread {
   const repo = findIndexedRepoOwnerForHost(store.repos, worktree.repoId, saved.host)
+  const title = isUntitledTitle(saved.title, untitledTitle) ? '' : saved.title
   const cached = closedRows.get(saved)
-  if (cached && cached.worktree === worktree && cached.repo === repo) {
+  if (
+    cached &&
+    cached.worktree === worktree &&
+    cached.repo === repo &&
+    cached.paneTitle === title
+  ) {
     return cached
   }
   const id = `history:${saved.key}`
@@ -131,7 +138,7 @@ export function closedThread(
     paneKey: id,
     worktree,
     repo,
-    paneTitle: saved.title,
+    paneTitle: title,
     agentType: saved.agent,
     latestTimestamp: saved.at,
     tab: {
@@ -139,7 +146,7 @@ export function closedThread(
       worktreeId: saved.workspace,
       createdAt: saved.at,
       ptyId: null,
-      title: saved.title,
+      title,
       customTitle: null,
       color: null,
       sortOrder: 0
@@ -222,12 +229,18 @@ export function pendingLaunchForPane(
   return undefined
 }
 
+function isUntitledTitle(title: string, untitledTitle?: string): boolean {
+  const trimmed = title.trim().toLowerCase()
+  return !trimmed || trimmed === untitledTitle?.trim().toLowerCase()
+}
+
 export function mergeThread(
   row: SavedThread,
   old: SavedThread | undefined,
   provisional: SavedThread | undefined,
   now: number,
-  named: boolean
+  named: boolean,
+  untitledTitle?: string
 ): SavedThread {
   const prior =
     provisional && old && provisional !== old
@@ -241,7 +254,12 @@ export function mergeThread(
   const completionAt = newTurn ? undefined : prior?.completionAt
   const done = newTurn ? false : (prior?.done ?? prior?.archived ?? false)
   const at = Math.max(old?.at ?? 0, prior?.at ?? 0, row.at)
-  const title = prior && prior.at > row.at && !newTurn && !named ? prior.title : row.title
+  const priorPlaceholder = prior !== undefined && isUntitledTitle(prior.title, untitledTitle)
+  const rowNamed = !isUntitledTitle(row.title, untitledTitle)
+  const title =
+    prior && prior.at > row.at && !newTurn && !named && !(priorPlaceholder && rowNamed)
+      ? prior.title
+      : row.title
   const reopenedAt = newTurn ? now : prior?.reopenedAt
   if (
     old &&

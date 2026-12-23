@@ -94,13 +94,12 @@ export const ThreadCard = memo(function ThreadCard({
     thread.paneTitle.trim() || workspace || project || t('threads.untitled', 'New thread')
   const location = [project, workspace !== project && workspace].filter(Boolean).join(' · ')
   const badgeRepo = display.projectBadge && thread.repo
-  const showProject = display.projectName || (display.workspaceName && !workspace)
-  const subtitle = [
-    showProject && project,
-    display.workspaceName && !home && (!showProject || workspace !== project) && workspace
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const showProject = Boolean(
+    project && (display.projectName || (display.workspaceName && !workspace))
+  )
+  const showWorkspace = Boolean(
+    display.workspaceName && !home && workspace && (!showProject || workspace !== project)
+  )
   const pending = !thread.latestEvent && !thread.currentAgentState && !thread.paneEntry
   const status = thread.saved?.pendingClose
     ? t('threads.stopUnconfirmed', 'Could not confirm the agent stopped. Retry Delete thread.')
@@ -213,9 +212,18 @@ export const ThreadCard = memo(function ThreadCard({
               </span>
             )}
           </span>
-          {subtitle && (
-            <span aria-hidden className="mt-0.5 block truncate text-2xs text-muted-foreground">
-              {subtitle}
+          {(showProject || showWorkspace) && (
+            <span
+              aria-hidden
+              className="mt-0.5 flex min-w-0 items-center gap-1 text-2xs text-muted-foreground"
+            >
+              {showProject && project && (
+                <span className={cn('truncate', showWorkspace && 'font-medium text-foreground/70')}>
+                  {project}
+                </span>
+              )}
+              {showProject && project && showWorkspace && <span className="shrink-0">·</span>}
+              {showWorkspace && workspace && <span className="truncate">{workspace}</span>}
             </span>
           )}
         </div>

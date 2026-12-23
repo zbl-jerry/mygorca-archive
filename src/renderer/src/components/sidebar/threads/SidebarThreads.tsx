@@ -1,4 +1,4 @@
-import { BOTS_GROUP_KEY } from '../../../../../shared/sidebar-list/sections/group-keys'
+import { THREADS_SECTION_GROUP_KEY } from '../../../../../shared/sidebar-list/sections/group-keys'
 import { projectGroupIdFromRepoId } from '../../../../../shared/folder-workspaces/folder-workspace-worktree'
 import { THREAD_HOME_GROUP_PREFIX } from '../../../../../shared/folder-workspaces/thread-home'
 import { useStructuredChatTabNames } from '@/runtime/native-chat/naming/structured-chat-name-observation'
@@ -58,7 +58,6 @@ const loadReopener = () => import('./reopen-thread')
 const moves = new Map<string, { forget: () => void }>()
 
 const noBulkThreads: AgentPaneThread[] = []
-const FOLD_KEY = 'threads-section'
 
 export default function SidebarThreads({
   onOpen,
@@ -75,11 +74,10 @@ export default function SidebarThreads({
 }) {
   const t = useTranslate()
   const savedHeight = useAppStoreKey('sidebarThreadsHeight')
-  const botsFolded = useAppStoreKey(
+  const folded = useAppStoreKey(
     'collapsedGroups',
-    (groups) => projectsCollapsed && groups.has(BOTS_GROUP_KEY)
+    (groups) => !standalone && groups.has(THREADS_SECTION_GROUP_KEY)
   )
-  const folded = useAppStoreKey('collapsedGroups', (groups) => !standalone && groups.has(FOLD_KEY))
   const profile = useAppStoreKey('activeOrcaProfileId')
   const { allThreads, storeData } = useAllAgentPaneThreads({ inbox: true })
   const listRef = useRef<HTMLDivElement>(null)
@@ -138,17 +136,12 @@ export default function SidebarThreads({
     [bots, botsByHomeFolder, groupHomes, ancestors]
   )
   const names = useStructuredChatTabNames()
+  const newTitle = t('threads.untitled', 'New thread')
   const live = useMemo(
-    () =>
-      sidebarThreads(
-        { allThreads, storeData },
-        names,
-        t('threads.untitled', 'New thread'),
-        isBotWorkspace
-      ),
-    [allThreads, storeData, names, t, isBotWorkspace]
+    () => sidebarThreads({ allThreads, storeData }, names, newTitle, isBotWorkspace),
+    [allThreads, storeData, names, newTitle, isBotWorkspace]
   )
-  const history = useThreadHistory(live, storeData, isBotWorkspace, allThreads)
+  const history = useThreadHistory(live, storeData, isBotWorkspace, allThreads, newTitle)
   const { threads, doneThreads } = history
   const reopen = useRef<AbortController | null>(null)
   const confirm = useConfirmationDialog()
@@ -187,7 +180,10 @@ export default function SidebarThreads({
     pending.current = null
     setBusy(false)
   }, [])
-  const toggle = useCallback(() => appStoreActions.toggleCollapsedGroup(FOLD_KEY), [])
+  const toggle = useCallback(
+    () => appStoreActions.toggleCollapsedGroup(THREADS_SECTION_GROUP_KEY),
+    []
+  )
   const launch = useCallback(
     async (destination: ThreadDestination) => {
       if (pending.current) {
@@ -297,7 +293,7 @@ export default function SidebarThreads({
   return (
     <SidebarSectionSplit
       section="threads"
-      projectsCollapsed={standalone || botsFolded}
+      projectsCollapsed={projectsCollapsed || standalone}
       hideDivider={standalone}
       projectsFirst={projectsFirst}
       collapsed={folded}

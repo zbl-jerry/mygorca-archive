@@ -48,7 +48,8 @@ export function useClosedThreads(
   workerKeys: Set<string>,
   store: Store,
   isBot: (worktree: Worktree) => boolean,
-  now: number
+  now: number,
+  untitledTitle?: string
 ) {
   const visible = useShallow(stableSet)(visibleKeys)
   const excluded = useShallow(stableSet)(workerKeys)
@@ -121,7 +122,7 @@ export function useClosedThreads(
       if (record !== row) {
         updates.push(record)
       }
-      const closed = closedThread(record, worktree, catalog)
+      const closed = closedThread(record, worktree, catalog, untitledTitle)
       records.set(closed.paneKey, record)
       const list = record.done || record.archived ? doneThreads : threads
       list.push(closed)
@@ -133,5 +134,5 @@ export function useClosedThreads(
       threads,
       doneThreads
     }
-  }, [eligible, catalog, due])
+  }, [eligible, catalog, due, untitledTitle])
 }

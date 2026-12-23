@@ -9,6 +9,9 @@ import {
   SIDEBAR_THREADS_MIN_HEIGHT,
   computeSidebarBotsMaxHeight
 } from '../../../../shared/sidebar-bots-height'
+import { sidebarSplitLayout } from '../../../../shared/sidebar-section-layout'
+
+export { SidebarProjectsListSlot } from './sidebar-projects-list-slot'
 import { useAppStore } from '@/store'
 import { appStoreActions } from '@/store/actions'
 
@@ -196,32 +199,6 @@ export function holdSidebarBotsHeightForSearch(inside: Element): () => void {
   }
 }
 
-/** Holds the Projects list. It keeps about three rows until the user sizes a section, which may take them all. */
-export function SidebarProjectsListSlot({
-  botsShown,
-  collapsed = false,
-  children
-}: {
-  botsShown: boolean
-  /** Hidden, not unmounted, so the list keeps its scroll and open dialogs. */
-  collapsed?: boolean
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <div
-      data-sidebar-projects-list=""
-      className={cn(
-        'flex min-h-0 flex-1 flex-col',
-        botsShown &&
-          '[[data-sidebar-content-viewport]:not(:has(>[data-sidebar-section-sized]))>&]:min-h-30',
-        collapsed && 'hidden'
-      )}
-    >
-      {children}
-    </div>
-  )
-}
-
 /** Wraps the Bots section so the seam between sections drags to split the sidebar height.
  * Flex shrink (not a measured budget) absorbs fixed-row and window changes. */
 export function SidebarBotsSplit({
@@ -276,7 +253,14 @@ export function SidebarSectionSplit({
 }) {
   const t = useTranslate()
   const threads = section === 'threads'
-  const fillsSidebar = projectsCollapsed && !collapsed
+  const split = sidebarSplitLayout({
+    threads,
+    collapsed,
+    projectsCollapsed,
+    projectsFirst,
+    hideDivider
+  })
+  const { fillsSidebar, pinToBottom, showSeparator, divider, sizing } = split
   const cap = collapsed || fillsSidebar ? DEFAULT_CAP : (savedHeight ?? DEFAULT_CAP)
   const resizeDirection = projectsFirst ? -1 : 1
   // Set from drag start until the drag ends: only then do applied sizes move the search hold.
@@ -389,16 +373,17 @@ export function SidebarSectionSplit({
       data-sidebar-threads-split={threads ? '' : undefined}
       className={cn(
         'relative flex min-h-12 flex-col border-worktree-sidebar-section-divider pb-2',
-        threads && !collapsed && 'min-h-28',
-        threads && projectsFirst && 'mt-auto',
-        !hideDivider && (projectsFirst ? 'scroll-mt-1 border-t' : 'scroll-mb-1 border-b'),
+        section === 'threads' && !collapsed && 'min-h-28',
+        pinToBottom && 'mt-auto',
+        divider === 'top' && 'scroll-mt-1 border-t',
+        divider === 'bottom' && 'scroll-mb-1 border-b',
         'has-[>:where([role=status]:not(:empty))]:min-h-22',
         'has-[[data-bot-sidebar-search=single-row]]:min-h-34 has-[[data-bot-sidebar-search=multiple-rows]]:min-h-47',
-        fillsSidebar ? 'flex-1' : threads ? 'max-h-[35%]' : 'max-h-[40%]'
+        sizing === 'fill' ? 'flex-1' : sizing === 'threads-cap' ? 'max-h-[35%]' : 'max-h-[40%]'
       )}
     >
       {children}
-      {collapsed || projectsCollapsed ? null : (
+      {!showSeparator ? null : (
         <div
           role="separator"
           tabIndex={0}
