@@ -180,6 +180,18 @@ describe('bots.connector.offer', () => {
     expect(await offer()).toEqual({ offered: false, message: CONNECTOR_OFFER_NOT_SHOWN })
   })
 
+  it('refuses a GitHub offer that names both an org and repositories, which one card cannot carry', () => {
+    const params = (extra: Record<string, unknown>) =>
+      BOT_CONNECTOR_OFFER_METHOD.params.safeParse({
+        callerSessionId: 'chat-1',
+        source: 'github',
+        ...extra
+      }).success
+    expect(params({ workspace: 'acme', repos: ['acme/web'] })).toBe(false)
+    expect(params({ workspace: 'acme' })).toBe(true)
+    expect(params({ repos: ['acme/web'] })).toBe(true)
+  })
+
   it('drops workspace for slack and linear offers while keeping it for github', async () => {
     state.links = []
     await offer('slack', 'acmegroup')
