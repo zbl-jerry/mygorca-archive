@@ -43,12 +43,14 @@ import type { FileExplorerRowProps } from './FileExplorerRow'
 import {
   shouldShowCollapseFolderAction,
   shouldShowCopyFileAction,
+  shouldShowCopyRemoteUrlAction,
   shouldShowFindInFolderAction,
   shouldShowOpenInTerminalAction,
   shouldShowRemoteDownloadAction,
   shouldShowViewFileAction
 } from './file-explorer-row-action-visibility'
 import { copyFileToOsClipboard, downloadRemoteFile } from './file-explorer-row-file-transfer'
+import { FileExplorerRemoteUrlItem } from './FileExplorerRemoteUrlItem'
 import { fileExplorerNodeTabRelativePath } from '../tree/file-explorer-directory-listing'
 import { appStoreActions } from '@/store/actions'
 
@@ -77,9 +79,10 @@ type FileExplorerRowContextMenuProps = Pick<
   | 'onRequestDelete'
   | 'onCollapseFolderSubtree'
   | 'onFindInFolder'
->
+> & { closeMenu: (() => void) | null }
 
 export function FileExplorerRowContextMenu({
+  closeMenu,
   node,
   isExpanded,
   deleteShortcutLabel,
@@ -190,6 +193,14 @@ export function FileExplorerRowContextMenu({
           <ContextMenuShortcut>{copyRelativePathShortcutLabel}</ContextMenuShortcut>
         ) : null}
       </ContextMenuItem>
+      {closeMenu && activeWorktreeId && shouldShowCopyRemoteUrlAction(node, selectionSize) && (
+        <FileExplorerRemoteUrlItem
+          key={JSON.stringify([activeWorktreeId, node.path])}
+          node={node}
+          worktreeId={activeWorktreeId}
+          closeMenu={closeMenu}
+        />
+      )}
       {!node.isDirectory && (
         <ContextMenuItem disabled={writesBlocked} onSelect={() => onDuplicate(node)}>
           <Files />
