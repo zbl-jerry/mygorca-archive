@@ -14,6 +14,7 @@ import { syncRuntimeGitForkDefaultBranch } from '../../../../runtime/source-cont
 import { ipcOrRuntimeTargetForHostId } from '@/runtime/rpc/targets/runtime-client-target'
 import { UNRESOLVED_GIT_HOST_ERROR } from '@/store/slices/editor/git/git-operation-target'
 import { getRepoExecutionHostId } from '../../../../../../shared/execution-host/execution-host'
+import { getRepoForkParent } from '../../../../../../shared/project/host-setup/repo-fork-parent'
 import { translate } from '@/i18n/i18n'
 import { useTranslate } from '@/i18n/use-translate'
 import { searchKeywords } from '../../search/settings-search-keywords'
@@ -105,12 +106,12 @@ export function RepositoryForkSyncSection({
   forceVisible
 }: RepositoryForkSyncSectionProps): React.JSX.Element | null {
   const t = useTranslate()
-  const upstream = repo.upstream
+  const forkParent = getRepoForkParent(repo)
   const [syncing, setSyncing] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const syncInFlightRef = useRef(false)
-  if (!upstream) {
+  if (!forkParent) {
     return null
   }
 
@@ -151,7 +152,7 @@ export function RepositoryForkSyncSection({
           worktreePath: repo.path,
           connectionId: repo.connectionId ?? undefined
         },
-        upstream
+        forkParent
       )
       const message = formatForkSyncResult(result)
       if (result.status === 'blocked') {
@@ -183,8 +184,8 @@ export function RepositoryForkSyncSection({
       keywords={searchKeywords(
         [
           repo.displayName,
-          upstream.owner,
-          upstream.repo,
+          forkParent.owner,
+          forkParent.repo,
           { key: 'auto.components.settings.repository.search.fork', fallback: 'fork' },
           { key: 'auto.components.settings.repository.search.upstream', fallback: 'upstream' },
           { key: 'auto.components.settings.repository.search.syncFork', fallback: 'sync fork' },
@@ -229,7 +230,7 @@ export function RepositoryForkSyncSection({
             {t(
               'auto.components.settings.RepositoryForkSyncSection.forkOf',
               'Fork of {{owner}}/{{repo}}',
-              { owner: upstream.owner, repo: upstream.repo }
+              { owner: forkParent.owner, repo: forkParent.repo }
             )}
           </p>
         </div>
