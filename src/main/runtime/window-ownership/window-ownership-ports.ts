@@ -58,11 +58,21 @@ export type WindowOwnershipWindowPort = {
   isFocused?(windowKey: string): boolean
   openMainWindow?(): Promise<boolean> | boolean
   translateLabel?(key: 'mainWindow' | 'floatingTerminal'): string
+  formatClaimsOverflow?(count: number): string
   openWindow(request: OpenOwnedWindowRequest): Promise<boolean> | boolean
   waitUntilReady(windowKey: string, timeoutMs: number): Promise<boolean>
   destroyWindow(windowKey: string): void
   closeWindow(windowKey: string): void
   focusWindow(windowKey: string, mode: 'focus' | 'show-inactive'): boolean
+  selectWorkspace?(
+    windowKey: string,
+    ref: WindowWorkspaceRef,
+    options?: {
+      readonly providesInitialSurface?: boolean
+      readonly tabId?: string
+      readonly leafId?: string
+    }
+  ): void
   requestRelease(
     windowKey: string,
     request: OwnershipReleaseRequest,
@@ -70,6 +80,8 @@ export type WindowOwnershipWindowPort = {
   ): Promise<MainOwnershipReleaseResponse | null>
   notifyReleaseAborted(windowKey: string, transferId: string): void
   broadcastChanged(snapshot: WindowOwnershipSnapshot): void
+  /** Every workspace a running move holds; only a host in another process needs telling. */
+  sendTransfersChanged?(workspaces: readonly WorkspaceIdentity[]): void
   sendMoved(windowKey: string, notice: OwnershipMovedNotice): void
   sendMoveFailed(windowKey: string, notice: OwnershipMoveFailedNotice): void
   /** Carry per-bot sidebar fold state across windows before closing sources or broadcasting claims. */
@@ -100,8 +112,12 @@ export type WindowOwnershipLayoutPort = {
   readWorkspace?(ws: WorkspaceIdentity): WorkspaceLayout | undefined
   /** Whether a paired server is too old for main to read or move its layouts. */
   isOutdatedHost?(hostId: ExecutionHostId): boolean
+  /** The group in front in the window that owns the workspace, as it last saved it. */
+  activeGroupOfOwner?(ws: WorkspaceIdentity): string | null | undefined
   /** The tab a group shows, as its window last saved it. */
   activeTabOfGroup?(ws: WorkspaceIdentity, groupId: string): string | null | undefined
+  /** The pane with the caret in a terminal tab, as its window last saved it. */
+  activePaneOfTab?(ws: WorkspaceIdentity, entityId: string): string | null | undefined
   /** A tab's label as main's layout knows it (its custom title, else its content's). */
   tabLabel?(ws: WorkspaceIdentity, tabId: string): string | null
   /** Every tab of one split workspace for Cmd+J's cross-window overview. */
@@ -137,7 +153,7 @@ export type WindowOwnershipPersistencePort = {
   setWindowPayload(
     windowKey: string,
     payload: WindowOwnershipPayload,
-    options?: { parentWindowKey?: string }
+    options?: { parentWindowKey?: string; kind?: 'project' | 'bot' | 'workspace' | 'tab' }
   ): void
   clearWindowPayload(windowKey: string): void
 }

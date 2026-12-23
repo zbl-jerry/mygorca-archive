@@ -31,12 +31,17 @@ export function WorktreeCardLineEnd({
 }: {
   card: WorktreeCardController
   status: TitleStatus
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   const markId = useId()
   const { lineageChildCount, lineageCollapsed, onLineageToggle } = card
-  const fold = lineageChildCount > 0 && onLineageToggle ? onLineageToggle : null
+  const fold =
+    !card.windowMarkerOwnerKey && lineageChildCount > 0 && onLineageToggle ? onLineageToggle : null
   const mark = worktreeLineMark(status)
   const label = mark && getWorktreeStatusLabel(mark)
+  // Open in another window: only its state shows, before the window icon.
+  if (card.windowMarkerOwnerKey && !mark) {
+    return null
+  }
   return (
     <span className="relative flex h-5 shrink-0 items-center gap-1.5 not-can-hover:pr-7">
       {fold && lineageCollapsed ? (

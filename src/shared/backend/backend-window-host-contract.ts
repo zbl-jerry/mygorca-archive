@@ -102,7 +102,13 @@ const restoredRecordZ = () =>
     payload: cz(isPay),
     title: z.string().nullable()
   })
-const labelsZ = () => z.object({ mainWindow: s(), floatingTerminal: s() })
+const labelsZ = () =>
+  z.object({
+    mainWindow: s(),
+    floatingTerminal: s(),
+    locale: s().optional(),
+    andMoreForms: z.record(s(), s()).optional()
+  })
 const workspaceRefZ = () =>
   z.object({
     hostId: z.custom<ExecutionHostId>((v): v is ExecutionHostId => parseExactHostId(v) !== null),
@@ -147,6 +153,14 @@ export const BackendWindowHostActionSchema = lazyZodSchema(() =>
       windowKey: s(),
       mode: z.enum(['focus', 'show-inactive'])
     }),
+    z.object({
+      type: z.literal('selectWorkspace'),
+      windowKey: s(),
+      ref: workspaceRefZ(),
+      providesInitialSurface: z.boolean().optional(),
+      tabId: s().optional(),
+      leafId: s().optional()
+    }),
     z.object({ type: z.literal('destroy'), windowKey: s() }),
     z.object({ type: z.literal('close'), windowKey: s() }),
     z.object({ type: z.literal('release'), windowKey: s(), request: cz(isRel), timeoutMs: nn() }),
@@ -161,6 +175,10 @@ export const BackendWindowHostActionSchema = lazyZodSchema(() =>
     z.object({ type: z.literal('moveFailed'), windowKey: s(), notice: cz(isFail) }),
     z.object({ type: z.literal('changed'), snapshot: cz(snap) }),
     z.object({
+      type: z.literal('transfers'),
+      workspaces: z.array(z.custom<WorkspaceIdentity>(str)).readonly()
+    }),
+    z.object({
       type: z.literal('titles'),
       titles: z.record(z.string(), z.string()),
       needsYou: z.array(z.object({ key: s(), ws: z.custom<WorkspaceIdentity>(str) }))
@@ -170,11 +188,32 @@ export const BackendWindowHostActionSchema = lazyZodSchema(() =>
       type: z.literal('payload'),
       windowKey: s(),
       payload: cz(isPay).optional(),
-      parentWindowKey: s().optional()
+      parentWindowKey: s().nullable().optional(),
+      kind: z.enum(['project', 'bot', 'workspace', 'tab']).optional()
     })
   ])
 )
 export type BackendWindowHostAction = z.infer<typeof BackendWindowHostActionSchema>
+
+/** Encode a window payload update across the control channel, using null to clear an explicit undefined parent. */
+export function buildWindowPayloadAction(
+  windowKey: string,
+  payload: WindowOwnershipPayload,
+  opts?: {
+    readonly parentWindowKey?: string
+    readonly kind?: 'project' | 'bot' | 'workspace' | 'tab'
+  }
+): Extract<BackendWindowHostAction, { type: 'payload' }> {
+  return {
+    type: 'payload',
+    windowKey,
+    payload,
+    ...(opts && Object.hasOwn(opts, 'parentWindowKey')
+      ? { parentWindowKey: opts.parentWindowKey ?? null }
+      : {}),
+    ...(opts?.kind ? { kind: opts.kind } : {})
+  }
+}
 
 export const BackendWindowHostCoreCallSchema = lazyZodSchema(() =>
   z.discriminatedUnion('call', [

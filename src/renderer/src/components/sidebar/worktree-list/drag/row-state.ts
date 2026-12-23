@@ -1,3 +1,4 @@
+import type { SidebarDragPreview } from './worktree-sidebar-pointer-drag-dom'
 import type { DraggedWorktreeCopies } from './dragged-worktree-copies'
 import type { DragPointerSession } from './drag-pointer-match'
 import type { WorkspaceKanbanCardTrackedDropTarget } from '../../workspace-board/drag/workspace-kanban-card-pointer-drag-dom'
@@ -51,7 +52,10 @@ export type WorktreePointerDrag = DragPointerSession & {
   sourceGroupKey: string
   rects: readonly WorktreeSidebarDragRect[]
   active: boolean
+  /** Several cards only: whether they are drawn as leaving this window. */
+  outside?: boolean
   preview: HTMLElement | null
+  lifted?: SidebarDragPreview
   previewOffsetX: number
   previewOffsetY: number
   workspaceBoardDragPreviewRequested: boolean
@@ -59,6 +63,8 @@ export type WorktreePointerDrag = DragPointerSession & {
   reorderIntent: { dropIndex: number; pointerY: number; startedAt: number } | null
   latestBoardDropTarget: WorkspaceKanbanCardTrackedDropTarget | null
   latestStatusDropTarget: WorktreeSidebarTrackedStatusDropTarget | null
+  /** Several cards only: the target last hovered, kept while rows leave the list under a still pointer. */
+  heldTarget?: { target: WorktreeSidebarLineageDropTarget; scrollTop: number } | null
 }
 
 export type WorktreeSidebarLineageDropTarget = WorktreeSidebarStatusDropTarget & {

@@ -231,18 +231,12 @@ export function installAppLifetimeIpcEvents(): () => void {
       const { repoId, worktreeId, executionHostId, tabId, providesInitialSurface } = request
       if (tabId && useAppStore.getState().activeWorktreeId === worktreeId) {
         useAppStore.getState().setActiveView('terminal')
-        if (tabReveal.selectRevealedTabInWorktree(worktreeId, tabId)) {
+        if (tabReveal.selectRevealedTabInWorktree(worktreeId, tabId, request.leafId)) {
           return
         }
       }
-      const reveal = (activated = true) => {
-        if (activated) {
-          folder.reveal?.()
-        }
-        if (tabId) {
-          tabReveal.selectRevealedTabInWorktree(worktreeId, tabId)
-        }
-      }
+      const reveal = (activated = true) =>
+        tabReveal.finishWorktreeActivationReveal(folder, request, activated)
       if (parseWorkspaceKey(worktreeId)?.type === 'folder' || !repoId) {
         const activated = activateAndRevealWorkspace(worktreeId, {
           ...(executionHostId ? { executionHostId } : {}),

@@ -2,10 +2,7 @@ import React, { useEffect } from 'react'
 import { Server } from 'lucide-react'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { openBotWorkspace, updateBot } from '@/lib/bot-catalog'
-import {
-  focusWindowByKey,
-  routeWorkspaceSelectionToOwner
-} from '@/lib/workspace/ownership/window-ownership-client'
+import { routeWorkspaceSelectionToOwner } from '@/lib/workspace/ownership/window-ownership-client'
 import { WindowMarkerBadge } from '@/components/window-ownership/WindowMarkerBadge'
 import {
   endSharedBotPendingOpen,
@@ -23,6 +20,7 @@ import { toast } from 'sonner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useBotUpNextUnseen } from '@/lib/bot-up-next-unseen'
 import type { Bot } from '../../../../shared/bot-types'
+import type { WorktreeStatus } from '../../../../shared/worktree/row-display/worktree-status-rollup'
 import type { FolderWorkspace } from '../../../../shared/folder-workspaces/folder-workspace-types'
 import { botErrorMessage } from './bot-presentation'
 import {
@@ -31,7 +29,8 @@ import {
 } from '../../../../shared/bots/bot-sidebar-workspaces'
 import { BotAvatar } from './BotAvatar'
 import { BotActivityAge, BotRowLineView } from './BotRowActivityLine'
-import { BotRowMenuFooter, BotRowMenuItems, BotRowWindowMenuItems } from './BotRowContextMenu'
+import { BotRowMenuFooter, BotRowMenuItems } from './BotRowContextMenu'
+import { BotRowWindowMenuItems } from './BotRowWindowMenuItems'
 import { BotSidebarRow, type BotSidebarRowSelection } from './BotSidebarRow'
 import { revealBotHome } from './BotHoverNeedsYou'
 import { BotHoverDetails, useBotRowDetails } from './BotHoverDetails'
@@ -61,11 +60,25 @@ type BotRowProps = {
   fold?: BotRowFold | null
   /** Set when another window owns this bot's home; renders as a quiet marker row with zero host reads. */
   windowMarkerKey?: string | null
+  /** The marker row's workspaces, which it cannot unfold to show. */
+  windowMarkerCounts?: BotWorkspaceLiveCounts
   /** The Bots section's reorder: this row is where a drag starts. */
   dragHandle?: boolean
   beginRename?: boolean
   onBeginRenameConsumed?: () => void
   selection?: BotSidebarRowSelection
+}
+
+const NO_LIVE_WORKSPACES: BotWorkspaceLiveCounts = { permission: 0, working: 0, failed: 0 }
+
+/** One mark: a folded workspace's ask outranks the bot's own work, which outranks the rest. The
+ *  picture already shows the bot's own ask. */
+function botRowEndMark(folded: BotWorkspaceLiveCounts, status: WorktreeStatus | null) {
+  const live = botFoldLiveStatus(folded)
+  if (live === 'permission') {
+    return status === 'permission' ? null : live
+  }
+  return status === 'working' ? status : live
 }
 
 export function BotRow({
@@ -75,6 +88,7 @@ export function BotRow({
   onOpen,
   fold = null,
   windowMarkerKey = null,
+  windowMarkerCounts = NO_LIVE_WORKSPACES,
   dragHandle = false,
   beginRename = false,
   onBeginRenameConsumed,
@@ -96,13 +110,7 @@ export function BotRow({
   const opening = !isMarker && pendingOpen?.hostId === bot.hostId && pendingOpen.botId === bot.id
   // A teammate's agent: its owner's computer runs it, named by the share mark, and only the owner manages it.
   const shared = useSharedBotHostOf(bot.hostId) !== null
-  const working = !offline && status === 'working'
-  const live = fold?.folded ? botFoldLiveStatus(fold.counts) : null
-  // One mark: a folded workspace's ask outranks the bot's own work, which outranks the rest. The
-  // picture already shows the bot's own ask.
-  const asksOnPicture = live === 'permission' && !offline && status === 'permission'
   const showsUpNext = upNextNew > 0 && !offline
-  const mark = asksOnPicture ? null : live === 'permission' ? live : working ? 'working' : live
   const hostPill = hostLabel && !shared ? <BotRowHostIcon label={hostLabel} /> : null
   // The Bots search matches purposes from what each listed row shows; it never reads SOUL.md.
   const purposeKey = botSidebarEntryKey(bot)
@@ -116,12 +124,6 @@ export function BotRow({
   // Opening never unfolds; only the chevron folds. A double-click's second click renames, a held key repeats.
   const open = (event: { detail: number; repeat?: boolean }): void => {
     if (event.detail > 1 || event.repeat) {
-      return
-    }
-    if (windowMarkerKey) {
-      void focusWindowByKey(windowMarkerKey).catch((error: unknown) => {
-        console.warn('[ownership] Focus bot window failed:', error)
-      })
       return
     }
     openBotFromSidebar(bot, onOpen)
@@ -140,6 +142,7 @@ export function BotRow({
           ) : null
         }
         windowMarkerKey={windowMarkerKey}
+        windowMarkerStatus={isMarker && !offline ? botRowEndMark(windowMarkerCounts, status) : null}
         workspaceId={workspaceId}
         hostId={bot.hostId}
         status={offline ? null : status}
@@ -191,7 +194,14 @@ export function BotRow({
           ) : null
         }
         lineHasButton={showsUpNext}
-        mark={isMarker ? null : mark}
+        mark={
+          isMarker
+            ? null
+            : botRowEndMark(
+                fold?.folded ? fold.counts : NO_LIVE_WORKSPACES,
+                offline ? null : status
+              )
+        }
         fold={fold ? { open: !fold.folded, name: bot.name, onToggle: fold.onToggle } : null}
         hoverDetails={(keyboardFocus) => (
           <BotHoverDetails
@@ -199,15 +209,7 @@ export function BotRow({
             details={details}
             windowKey={windowMarkerKey}
             showHostOnFocus={keyboardFocus}
-            onOpenHome={() => {
-              if (windowMarkerKey) {
-                void focusWindowByKey(windowMarkerKey).catch((error: unknown) => {
-                  console.warn('[ownership] Focus bot window failed:', error)
-                })
-                return
-              }
-              openBotHomePanelFromSidebar(bot, onOpen)
-            }}
+            onOpenHome={() => openBotHomePanelFromSidebar(bot, onOpen)}
           />
         )}
         menuHeader={

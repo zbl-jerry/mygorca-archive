@@ -3,6 +3,9 @@ import {
   MAIN_WINDOW_KEY,
   workspaceIdentityOf
 } from '../../../shared/window-ownership/window-claims'
+import { getRepoIdFromWorktreeId } from '../../../shared/worktree/id'
+import { isFloatingWorkspaceId } from '../../../shared/workspace/identity/floating-workspace-worktree'
+import { parseWorkspaceKey } from '../../../shared/workspace/identity/workspace-scope'
 import type { NativeSettingsProjection } from '../../core-desktop/native-settings-projection'
 import { translateMain } from '../../i18n/main-i18n'
 import type {
@@ -21,6 +24,8 @@ import { appWindowList } from '../window-list/app-window-list-coordinator'
 import { carryOverMovedBotFolds, notifyLiveSecondaryWindowUI } from './bot-fold-carryover-sync'
 import type { DesktopWindowOwnershipCore } from './desktop-window-ownership-core'
 import { installDesktopWindowOwnershipIpc } from './desktop-window-ownership-ipc'
+import { installFloatingDragRow } from './floating-drag-row-window'
+import { registerWindowDropHighlightIpc } from './window-drop-highlight'
 import { registerDesktopWindowOwnershipRestore } from './desktop-window-ownership-restore'
 import {
   createSecondaryFullWindowOpener,
@@ -76,6 +81,8 @@ export function createDesktopWindowHost(deps: DesktopWindowHostDeps): DesktopWin
   }
 
   const ipc = installDesktopWindowOwnershipIpc({ core })
+  const floatingRow = installFloatingDragRow()
+  const dropHighlight = registerWindowDropHighlightIpc(core, floatingRow?.view)
 
   const windows: DesktopWindowHostWindowPort = {
     isLive: (windowKey) => {
@@ -112,6 +119,11 @@ export function createDesktopWindowHost(deps: DesktopWindowHostDeps): DesktopWin
       key === 'mainWindow'
         ? translateMain('menu.mainWindow', 'Main Window')
         : translateMain('sidebar.windowMenu.floatingTerminal', 'Floating Terminal'),
+    formatClaimsOverflow: (count) =>
+      translateMain('sidebar.windowMenu.andMore', 'and {{count}} more', {
+        count,
+        defaultValue_one: 'and {{count}} more'
+      }),
     openWindow: (request, titleOverride) => {
       try {
         const claims = request.claims ?? [request.primaryClaim]
@@ -171,11 +183,31 @@ export function createDesktopWindowHost(deps: DesktopWindowHostDeps): DesktopWin
       focusRegisteredDesktopWindow(windowKey, mode, (deadKey, webContentsId) => {
         void core.handleWindowRendererGone(deadKey, webContentsId)
       }),
+    selectWorkspace: (windowKey, ref, options) => {
+      const worktreeId = ref.workspaceKey
+      const isFolder = parseWorkspaceKey(worktreeId)?.type === 'folder'
+      const isFloating = isFloatingWorkspaceId(worktreeId)
+      const repoId =
+        !isFolder && !isFloating && worktreeId.includes('::')
+          ? getRepoIdFromWorktreeId(worktreeId)
+          : undefined
+      if (repoId !== undefined || isFolder || isFloating) {
+        sendToWindow(windowKey, 'ui:activateWorktree', {
+          ...(repoId !== undefined ? { repoId } : {}),
+          worktreeId,
+          executionHostId: ref.hostId,
+          ...(options?.tabId ? { tabId: options.tabId } : {}),
+          ...(options?.leafId ? { leafId: options.leafId } : {}),
+          ...(options?.providesInitialSurface ? { providesInitialSurface: true } : {})
+        })
+      }
+    },
     requestRelease: ipc.requestWindowRelease,
     notifyReleaseAborted: (windowKey, transferId) => {
       sendToWindow(windowKey, 'ownership:releaseAborted', { transferId })
     },
     broadcastChanged: (snapshot) => {
+      dropHighlight.claimsChanged()
       sendToAllFullWindows('ownership:changed', snapshot)
     },
     sendMoved: (windowKey, notice) => {
@@ -238,6 +270,8 @@ export function createDesktopWindowHost(deps: DesktopWindowHostDeps): DesktopWin
     windows,
     persistence,
     dispose: () => {
+      dropHighlight.dispose()
+      floatingRow?.dispose()
       ipc.dispose()
       unregisterRestore()
       unsubscribeRegistry()

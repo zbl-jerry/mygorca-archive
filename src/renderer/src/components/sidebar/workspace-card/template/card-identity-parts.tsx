@@ -80,7 +80,7 @@ function CardTitle({
   const isWindowMarker = Boolean(card.windowMarkerOwnerKey || card.windowMarkerLabel)
   // Bold and the unread dot are one signal: any unread the card speaks for, its own or a hidden one.
   const rolledUpUnread = useWorktreeCardRolledUpUnread()
-  const unread = !isWindowMarker && (card.showUnreadEmphasis || rolledUpUnread)
+  const unread = card.showUnreadEmphasis || rolledUpUnread
   const quietLine = worktreeLineMark(useWorktreeCardTitleStatus()) === null && card.compactLine
   return (
     <WorktreeTitleInlineRename
@@ -282,7 +282,11 @@ export const CARD_IDENTITY_PARTS = {
     </>
   )),
   TitleStatus: part([], (_props, _children, card) =>
-    card.compactLine ? <CardLineEnd card={card} /> : <WorktreeCardTitleStatus />
+    card.compactLine ? (
+      <CardLineEnd card={card} />
+    ) : (
+      <WorktreeCardTitleStatus moved={Boolean(card.windowMarkerOwnerKey)} />
+    )
   ),
   TitlePrSlot: part(['hasHoverDetails', 'flushEnd'], (props, _children, card) => (
     <CardTitlePrSlot
