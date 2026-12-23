@@ -14,6 +14,7 @@ import {
   getRepoExecutionHostId,
   LOCAL_EXECUTION_HOST_ID
 } from '../../../../../../shared/execution-host/execution-host'
+import { isWindowsAbsolutePathLike } from '../../../../../../shared/file-access/cross-platform-path'
 import type {
   Project,
   ProjectMember,
@@ -50,6 +51,13 @@ type ProjectMembersSectionProps = {
   forceVisible?: boolean
 }
 
+// Git and the Windows picker can disagree on separators. Keep POSIX names byte-exact.
+function pathKey(path: string): string {
+  return !path.startsWith('/') && isWindowsAbsolutePathLike(path)
+    ? path.replaceAll('\\', '/')
+    : path
+}
+
 function defaultMemberForRepo(repo: Repo): ProjectMember {
   return {
     id: `member_${repo.id}`,
@@ -79,35 +87,41 @@ export function ProjectMembersSection({
     return [defaultMemberForRepo(repo)]
   }, [project?.members, repo])
 
-  const repoById = useMemo(() => new Map(repos.map((r) => [r.id, r])), [repos])
+  const repoHostId = getRepoExecutionHostId(repo)
+  const isLocalHost = repoHostId === LOCAL_EXECUTION_HOST_ID
+  const hostRepos = useMemo(
+    () => repos.filter((candidate) => getRepoExecutionHostId(candidate) === repoHostId),
+    [repos, repoHostId]
+  )
+  const repoById = useMemo(() => new Map(hostRepos.map((r) => [r.id, r])), [hostRepos])
 
   const linkedRepoIds = useMemo(
     () => new Set(members.map((m) => m.repoId).filter((id): id is string => Boolean(id))),
     [members]
   )
 
-  const linkedPaths = useMemo(
-    () =>
-      new Set(
-        members
-          .map((m) => m.sourcePath ?? (m.repoId ? repoById.get(m.repoId)?.path : undefined))
-          .filter((p): p is string => Boolean(p))
-      ),
-    [members, repoById]
-  )
-
-  const repoHostId = getRepoExecutionHostId(repo)
-  const isLocalHost = repoHostId === LOCAL_EXECUTION_HOST_ID
+  const linkedPaths = useMemo(() => {
+    const paths = new Set<string>()
+    for (const member of members) {
+      const linked = member.repoId ? repoById.get(member.repoId) : undefined
+      if (!linked && (member.sourceHostId ?? LOCAL_EXECUTION_HOST_ID) !== repoHostId) {
+        continue
+      }
+      // Nested imports retain the disk path even if the repository is later unregistered.
+      const path = linked?.path ?? member.sourcePath
+      if (path) {
+        paths.add(pathKey(path))
+      }
+    }
+    return paths
+  }, [members, repoById, repoHostId])
 
   const availableRepos = useMemo(
     () =>
-      repos.filter(
-        (candidate) =>
-          getRepoExecutionHostId(candidate) === repoHostId &&
-          !linkedRepoIds.has(candidate.id) &&
-          !linkedPaths.has(candidate.path)
+      hostRepos.filter(
+        (candidate) => !linkedRepoIds.has(candidate.id) && !linkedPaths.has(pathKey(candidate.path))
       ),
-    [repos, repoHostId, linkedRepoIds, linkedPaths]
+    [hostRepos, linkedRepoIds, linkedPaths]
   )
 
   if (!project || !updateProject) {
@@ -136,18 +150,21 @@ export function ProjectMembersSection({
     )
   }
 
+  const findRepoByPath = (path: string): Repo | undefined => {
+    const key = pathKey(path)
+    return hostRepos.find((r) => pathKey(r.path) === key)
+  }
+
   const handleBrowseFromDisk = (): void => {
     setErrorText(null)
     void window.api.repos
       .pickFolder()
       .then(async (pickedPath) => {
-        if (!pickedPath || linkedPaths.has(pickedPath)) {
+        if (!pickedPath || linkedPaths.has(pathKey(pickedPath))) {
           return
         }
         const probed = await window.api.projects.probeMemberPath({ path: pickedPath })
-        const matchingRepo = repos.find(
-          (r) => getRepoExecutionHostId(r) === repoHostId && r.path === probed.path
-        )
+        const matchingRepo = findRepoByPath(probed.path)
         const resolvedRemote = matchingRepo?.gitRemoteIdentity ?? probed.gitRemoteIdentity
         const nextMember: ProjectMember = {
           id: `member_${Date.now()}`,
@@ -180,7 +197,7 @@ export function ProjectMembersSection({
     void window.api.projectGroups
       .scanNested({ path: repo.path })
       .then(async (scan) => {
-        const discovered = scan.repos.filter((entry) => !linkedPaths.has(entry.path))
+        const discovered = scan.repos.filter((entry) => !linkedPaths.has(pathKey(entry.path)))
         if (discovered.length === 0) {
           toast.info(
             t('settings.project.members.refreshNoneFound', 'No new repositories found in folder')
@@ -190,9 +207,7 @@ export function ProjectMembersSection({
         }
         const addedMembers: ProjectMember[] = []
         for (const entry of discovered) {
-          const matchingRepo = repos.find(
-            (r) => getRepoExecutionHostId(r) === repoHostId && r.path === entry.path
-          )
+          const matchingRepo = findRepoByPath(entry.path)
           const probed = matchingRepo
             ? null
             : await window.api.projects.probeMemberPath({ path: entry.path }).catch(() => null)
