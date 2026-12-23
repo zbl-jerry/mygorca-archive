@@ -43,6 +43,7 @@ export function MobileBotHomeRow({
   pairedHostId,
   onPress,
   onLongPress,
+  onSettings,
   onToggle
 }: {
   item: Worktree
@@ -51,7 +52,10 @@ export function MobileBotHomeRow({
   /** The paired computer, whose status feed says which of its sessions stopped on a usage limit. */
   pairedHostId: string | null
   onPress: (previewPaneKey?: string) => void
+  /** Shows the list's menu with the bot's settings. */
   onLongPress?: () => void
+  /** Opens the bot's settings, as the screen reader's row action. */
+  onSettings?: () => void
   onToggle?: () => void
 }) {
   const colors = useMobileColors()
@@ -168,7 +172,9 @@ export function MobileBotHomeRow({
       dimmed={view.dimmed}
       disabled={isReadOnly}
       onPress={() => onPress(pressPaneKey)}
-      onLongPress={onLongPress}
+      // A down computer can't serve its bot's settings, from the menu or the screen reader.
+      onLongPress={down || isReadOnly ? undefined : onLongPress}
+      onSettings={down || isReadOnly ? undefined : onSettings}
       // The chevron sits inside the row's button, which VoiceOver reads as one element.
       accessibilityAction={
         fold ? { label: fold.label, run: fold.toggle, expanded: !view.lineageCollapsed } : undefined

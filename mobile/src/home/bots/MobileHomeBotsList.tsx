@@ -2,8 +2,10 @@ import { Fragment, memo, useMemo, useState } from 'react'
 import { arrangeByFolders } from '../../../../src/shared/bots/bot-folder-mirror'
 import { Presence } from '../../components/motion/AutoHeight'
 import { useMobileTranslation } from '../../i18n/use-mobile-translation'
+import { useBotSettingsMenu } from '../../bots/use-bot-settings-menu'
 import { MobileHomeSectionHeading } from '../MobileHomeSectionHeading'
 import type { HomeBotFolder } from './home-bot-folders'
+import { homeBotSettingsTarget } from './home-bot-row-settings'
 import type { HomeBotRow } from './home-bot-rows'
 import { botFaceState } from './MobileHomeBotFace'
 import { MobileHomeBotFolderRow } from './MobileHomeBotFolderRow'
@@ -42,7 +44,11 @@ export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
   onOpen: (row: HomeBotRow, paneKey?: string) => void
 }) {
   const t = useMobileTranslation()
-  const { rows, listedRows, folders, asks, narrowed } = props
+  const { rows, listedRows, folders, asks, narrowed, onOpen } = props
+  // The list's one menu for a long-pressed bot, found again among its rows as they are now.
+  const settingsMenu = useBotSettingsMenu((pressed: HomeBotRow) =>
+    homeBotSettingsTarget(listedRows, pressed.key, onOpen)
+  )
   const arranged = useMemo(() => {
     const askingByKey = new Map<string, HomeBotRow>()
     const rest: HomeBotRow[] = []
@@ -132,10 +138,16 @@ export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
       nameComputer={named.has(row.key)}
       nested={nested}
       onOpen={props.onOpen}
+      onLongPress={settingsMenu.show}
     />
   )
   if (narrowed) {
-    return rows.map((row) => botRow(row))
+    return (
+      <>
+        {rows.map((row) => botRow(row))}
+        {settingsMenu.sheet}
+      </>
+    )
   }
   const { asking, entries } = arranged
   return (
@@ -194,6 +206,7 @@ export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
           </Fragment>
         )
       })}
+      {settingsMenu.sheet}
     </>
   )
 })

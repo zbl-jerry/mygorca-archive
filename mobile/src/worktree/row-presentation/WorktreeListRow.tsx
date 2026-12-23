@@ -29,6 +29,7 @@ import { areStructurallyEqual } from '../catalog/structural-equality'
 import { projectGroupRowIndent } from '../project-sections/project-group-indent'
 import { isWorktreeActive } from '../workspace-list/workspace-row-filtering'
 import { getWorktreeMetaGlyphPresence } from './worktree-meta-glyph-presence'
+import { botSettingsPaneKey } from '../../bots/bot-items-page-host'
 import { MobileBotHomeRow } from '../../bots/MobileBotHomeRow'
 import { MobileBotWorkerLine } from '../../bots/MobileBotChatRows'
 import { groupBotLineAgents } from '../../../../src/shared/bots/bot-sidebar-workspaces'
@@ -50,6 +51,8 @@ type Props = {
   item: Worktree
   view: WorktreeRowView
   isReadOnly: boolean
+  /** The paired computer is out of reach, so a bot row offers no settings. */
+  offline?: boolean
   repoColor: string
   repoIcon?: MobileRenderableRepoIcon | null
   // Grouped repo header already identifies project; omit duplicate icon/name on each row.
@@ -61,6 +64,9 @@ type Props = {
   status: WorktreeStatus | null
   onPress: (item: Worktree) => void
   onAgentPress?: (item: Worktree, paneKey: string) => void
+  /** Opens a bot row's settings (its screen reader action), starting its Home Chat first when
+   *  `paneKey` names none. */
+  onBotSettings?: (item: Worktree, paneKey: string, botId: string) => void
   statusLive?: boolean
   onLongPress?: (item: Worktree) => void
   onToggleLineage?: (item: WorkspaceListItem) => void
@@ -80,6 +86,7 @@ function WorktreeListRowComponent({
   item,
   view,
   isReadOnly,
+  offline = false,
   repoColor,
   repoIcon,
   hideRepo = false,
@@ -88,6 +95,7 @@ function WorktreeListRowComponent({
   status: rowStatus,
   onPress,
   onAgentPress,
+  onBotSettings,
   statusLive,
   onLongPress,
   onToggleLineage,
@@ -160,6 +168,8 @@ function WorktreeListRowComponent({
   }
 
   if (view.botFacts) {
+    const { botId, line } = view.botFacts
+    const homeChatPane = line.chatSessionId ? chatPaneKey(line.chatSessionId) : undefined
     return (
       <MobileBotHomeRow
         item={item}
@@ -168,18 +178,20 @@ function WorktreeListRowComponent({
         pairedHostId={pairedHostId}
         // Open the chat the row previews when it names a side chat or thread; otherwise Home Chat.
         onPress={(previewPaneKey) => {
-          const targetPaneKey =
-            previewPaneKey ??
-            (view.botFacts?.line.chatSessionId
-              ? chatPaneKey(view.botFacts.line.chatSessionId)
-              : undefined)
+          const targetPaneKey = previewPaneKey ?? homeChatPane
           if (targetPaneKey && onAgentPress) {
             onAgentPress(item, targetPaneKey)
           } else {
             onPress(item)
           }
         }}
-        onLongPress={openActions}
+        // A bot's long press offers only its settings, so it goes where they open.
+        onLongPress={onBotSettings && !offline ? openActions : undefined}
+        onSettings={
+          onBotSettings && !offline
+            ? () => onBotSettings(item, botSettingsPaneKey(homeChatPane), botId)
+            : undefined
+        }
         onToggle={onToggleLineage ? () => onToggleLineage({ row: item, view }) : undefined}
       />
     )

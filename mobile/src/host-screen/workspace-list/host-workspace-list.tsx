@@ -242,6 +242,7 @@ export function HostWorkspaceList({
                 item={item}
                 view={view}
                 isReadOnly={isReadOnly}
+                offline={offline}
                 status={hasWorktreeAgentState(item) ? getWorktreeDotStatus(item) : null}
                 repoColor={repoLookById.get(item.repoId)?.color ?? DEFAULT_REPO_BADGE_COLOR}
                 repoIcon={repoLookById.get(item.repoId)?.icon ?? null}
@@ -250,9 +251,17 @@ export function HostWorkspaceList({
                 agentActivityDisplayMode={agentActivityDisplayMode}
                 onPress={openRow}
                 onAgentPress={openRow}
+                onBotSettings={bots.botSettings(view)}
                 statusLive={statusLive && !view.hostContextHealthLabel}
-                // A bot's home goes through the bot's own delete, not the workspace menu.
-                onLongPress={item.botHome === true || view.botFacts ? undefined : setActionTarget}
+                // A bot's home goes through the bot's own delete, not the workspace menu; a bot's
+                // long press offers its settings.
+                onLongPress={
+                  view.botFacts
+                    ? bots.botMenu(view)
+                    : item.botHome === true
+                      ? undefined
+                      : setActionTarget
+                }
                 onToggleLineage={
                   view.botFacts
                     ? // A search lists every bot's matches open.
@@ -394,6 +403,7 @@ export function HostWorkspaceList({
           renderItem={renderItem}
         />
       )}
+      {bots.botMenuSheet}
     </>
   )
 }
