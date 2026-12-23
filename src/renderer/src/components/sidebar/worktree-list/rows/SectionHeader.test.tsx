@@ -58,6 +58,7 @@ function makeCtx(overrides: Partial<SectionHeaderRowContext> = {}): SectionHeade
     headerDrag: makeHeaderDrag(),
     getCachedFolderWorkspacePathStatus: () => null,
     toggleGroupWithScrollAnchor: vi.fn(),
+    onOpenPinnedPicker: vi.fn(),
     projectActions: {
       getWorktreeVisibilityDefaults: () => undefined,
       onOpenRepoSettings: vi.fn(),
@@ -93,6 +94,9 @@ function renderHeader(args: {
   ctx?: SectionHeaderRowContext
   row: GroupHeaderRow
   collapsibleHeaderKeys?: ReadonlySet<string>
+  isActiveStickyHeader?: boolean
+  hasStickyPinned?: boolean
+  hasStickyHost?: boolean
 }) {
   return render(
     <TooltipProvider>
@@ -100,8 +104,9 @@ function renderHeader(args: {
         ctx: args.ctx ?? makeCtx(),
         row: args.row,
         vItem,
-        isActiveStickyHeader: false,
-        hasStickyHost: false,
+        isActiveStickyHeader: args.isActiveStickyHeader ?? false,
+        hasStickyPinned: args.hasStickyPinned ?? false,
+        hasStickyHost: args.hasStickyHost ?? false,
         stickyPush: null,
         hasHeaderTopSpacing: false,
         collapsibleHeaderKeys:
@@ -130,16 +135,22 @@ describe('renderWorktreeSectionHeaderRow', () => {
     const actions = container.querySelector('[data-repo-header-actions]')
     expect(actions).toBeNull()
 
-    const headerButton = container.querySelector('[role="button"]')
-    expect(headerButton?.getAttribute('aria-expanded')).toBe('false')
+    const trigger = container.querySelector<HTMLButtonElement>('[data-pinned-header-trigger]')
+    expect(trigger?.tagName).toBe('BUTTON')
+    expect(trigger?.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(container.querySelector('[role="button"]')).toBeNull()
 
-    const affordance = container.querySelector('[data-repo-header-collapse-affordance]')
-    expect(affordance).not.toBeNull()
+    const affordance = container.querySelector<HTMLElement>(
+      '[data-repo-header-collapse-affordance]'
+    )
+    expect(affordance?.tagName).toBe('BUTTON')
+    expect(affordance?.getAttribute('aria-label')).toContain('Pinned')
+    expect(affordance?.getAttribute('aria-expanded')).toBe('false')
     expect(affordance?.getAttribute('class')).toContain('group-hover:bg-accent/50')
     expect(affordance?.getAttribute('class')).toContain('group-hover:text-foreground')
     // Collapsed keeps the chevron visible at rest so folded content stays discoverable.
     expect(affordance?.getAttribute('class')).not.toContain('can-hover:opacity-0')
-    expect(affordance?.previousElementSibling?.textContent).toBe('Pinned')
+    expect(affordance?.previousElementSibling).toBe(trigger)
 
     const svg = affordance?.querySelector('svg')
     expect(svg?.getAttribute('class')).toContain('-rotate-90')
@@ -149,8 +160,9 @@ describe('renderWorktreeSectionHeaderRow', () => {
     expect(toggleGroupWithScrollAnchor).toHaveBeenCalledWith(PINNED_GROUP_KEY)
   })
 
-  it('toggles expanded Pinned header once via row click or keyboard and supports pin DnD', () => {
+  it('opens the pinned picker from its trigger or row while the separate chevron toggles collapse', () => {
     const toggleGroupWithScrollAnchor = vi.fn()
+    const onOpenPinnedPicker = vi.fn()
     const onWorkspacePinDragOver = vi.fn()
     const onWorkspacePinDragLeave = vi.fn()
     const row: GroupHeaderRow = {
@@ -164,6 +176,7 @@ describe('renderWorktreeSectionHeaderRow', () => {
     const { container } = renderHeader({
       ctx: makeCtx({
         toggleGroupWithScrollAnchor,
+        onOpenPinnedPicker,
         onWorkspacePinDragOver,
         onWorkspacePinDragLeave,
         pinDragOver: true
@@ -171,26 +184,58 @@ describe('renderWorktreeSectionHeaderRow', () => {
       row
     })
 
-    const headerButton = container.querySelector('[data-workspace-pin-drop-target]')
-    expect(headerButton?.getAttribute('aria-expanded')).toBe('true')
-    expect(headerButton?.getAttribute('class')).toContain('bg-worktree-sidebar-accent')
+    const headerRow = container.querySelector<HTMLElement>('[data-workspace-pin-drop-target]')
+    expect(headerRow?.getAttribute('class')).toContain('bg-worktree-sidebar-accent')
+    const trigger = container.querySelector<HTMLButtonElement>('[data-pinned-header-trigger]')
+    expect(trigger?.tagName).toBe('BUTTON')
 
-    const affordance = container.querySelector('[data-repo-header-collapse-affordance]')
+    const affordance = container.querySelector<HTMLButtonElement>(
+      '[data-repo-header-collapse-affordance]'
+    )
+    expect(affordance?.tagName).toBe('BUTTON')
+    expect(affordance?.getAttribute('aria-expanded')).toBe('true')
     expect(affordance?.querySelector('svg')?.getAttribute('class')).not.toContain('-rotate-90')
     // Expanded hides the chevron until the row is hovered or focused.
     expect(affordance?.getAttribute('class')).toContain('can-hover:opacity-0')
     expect(affordance?.getAttribute('class')).toContain('can-hover:group-hover:opacity-100')
 
-    fireEvent.click(headerButton!)
-    fireEvent.keyDown(headerButton!, { key: 'Enter' })
-    fireEvent.keyDown(headerButton!, { key: ' ' })
-    expect(toggleGroupWithScrollAnchor).toHaveBeenCalledTimes(3)
-    expect(toggleGroupWithScrollAnchor).toHaveBeenNthCalledWith(1, 'pinned:host:ssh:box')
+    fireEvent.click(affordance!)
+    expect(toggleGroupWithScrollAnchor).toHaveBeenCalledTimes(1)
+    expect(toggleGroupWithScrollAnchor).toHaveBeenCalledWith('pinned:host:ssh:box')
+    expect(onOpenPinnedPicker).not.toHaveBeenCalled()
 
-    fireEvent.dragOver(headerButton!)
-    fireEvent.dragLeave(headerButton!)
+    fireEvent.click(trigger!)
+    fireEvent.click(headerRow!)
+    expect(onOpenPinnedPicker).toHaveBeenCalledTimes(2)
+    expect(onOpenPinnedPicker).toHaveBeenNthCalledWith(1, trigger)
+    expect(onOpenPinnedPicker).toHaveBeenNthCalledWith(2, trigger)
+    expect(toggleGroupWithScrollAnchor).toHaveBeenCalledTimes(1)
+
+    fireEvent.dragOver(headerRow!)
+    fireEvent.dragLeave(headerRow!)
     expect(onWorkspacePinDragOver).toHaveBeenCalledTimes(1)
     expect(onWorkspacePinDragLeave).toHaveBeenCalledTimes(1)
+  })
+
+  it('pins the active Pinned header at the top above host and group tiers', () => {
+    const row: GroupHeaderRow = {
+      type: 'header',
+      key: PINNED_GROUP_KEY,
+      count: 1,
+      icon: { kind: 'pinned' }
+    }
+
+    const { container } = renderHeader({
+      row,
+      isActiveStickyHeader: true,
+      hasStickyPinned: true,
+      hasStickyHost: true
+    })
+
+    const wrapper = container.querySelector<HTMLElement>('[data-worktree-pinned-header]')
+    expect(wrapper?.getAttribute('class')).toContain('sticky')
+    expect(wrapper?.getAttribute('class')).toContain('z-40')
+    expect(wrapper?.style.top).toBe('-1px')
   })
 
   it("shows a bridge folder group's offline state on its header once the bridge is offline", () => {
