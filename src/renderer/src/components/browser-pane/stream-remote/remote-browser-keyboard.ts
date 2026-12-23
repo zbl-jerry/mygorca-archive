@@ -43,6 +43,9 @@ export function getRemoteBrowserKeypressKey(event: RemoteBrowserKeyboardEvent): 
 }
 
 export function getRemoteBrowserKeyboardShortcut(event: RemoteBrowserKeyboardEvent): string | null {
+  if (event.key === ' ' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    return 'Shift+Space'
+  }
   const modifiers: string[] = []
   if (event.metaKey) {
     modifiers.push('Meta')
