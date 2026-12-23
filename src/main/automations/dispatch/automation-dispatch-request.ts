@@ -25,6 +25,7 @@ import {
   describeScheduledRefusal,
   describeStoppedWslDistroRefusal
 } from './dispatch-refusal'
+import { describeExistingWorkspaceIndexLockRefusal } from './existing-workspace-index-lock'
 import {
   automationRunFailure,
   type AutomationRunFailure
@@ -152,6 +153,18 @@ export async function requestAutomationDispatch(
     run.trigger === 'scheduled' ? await describeStoppedWslDistroRefusal(ctx.store, target) : null
   if (stopped) {
     return refuse(stopped)
+  }
+  const indexLockRefusal = await describeExistingWorkspaceIndexLockRefusal(
+    ctx.store,
+    automation,
+    target
+  )
+  run = readRun()
+  if (run.status !== 'pending') {
+    return returnDurable(run)
+  }
+  if (indexLockRefusal) {
+    return refuse(indexLockRefusal)
   }
   await ctx.runs.updateRun({
     runId: run.id,
