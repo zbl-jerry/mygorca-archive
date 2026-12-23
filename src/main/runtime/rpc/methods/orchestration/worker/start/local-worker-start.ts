@@ -6,6 +6,7 @@ import {
   workerStartTargetLabel
 } from './worker-start-selector-refusal'
 import { preflightWorkerLaunchMode } from './launch/worker-agent-host-preflight'
+import { botWorkerClaudeAccount } from './launch/worker-bot-claude-account'
 import { EXISTING_WORKTREE_SETUP, placeWorkerAgent } from './placement/worker-start-agent-placement'
 import { resolveExistingWorkerWorkspace } from './placement/folder-worktree-placement'
 import { resolveWorkerWorktreeCreationTarget } from './placement/worker-worktree-creation'
@@ -98,7 +99,13 @@ export async function startLocalWorker(args: LocalWorkerStartRequest): Promise<u
     resolvedLaunch
   })
   let { mode } = preflight
-  const { launch, warning: retryLaunchWarning } = preflight
+  const { warning: retryLaunchWarning } = preflight
+  const claudeAccountId = await botWorkerClaudeAccount(args, {
+    callerWorkspaceId: coordinatorWorktreeId,
+    agent,
+    mode: mode.mode
+  })
+  const launch = claudeAccountId ? { ...preflight.launch, claudeAccountId } : preflight.launch
   if (followUp?.retainedChat) {
     await runtime.ensureStructuredAgentSessionHost()
   }

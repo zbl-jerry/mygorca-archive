@@ -23,6 +23,7 @@ import {
   type OrchestrationWorkerLaunchReceipt
 } from '../launch/worker-launch-preferences'
 import { recordWorkerLaunchObservation } from '../../../../../../orchestration/workers/launch/worker-launch-observation'
+import { assertBotAccountUsable } from '../launch/worker-bot-claude-account'
 import { resolveWorkerPlacementStartupPrompt } from '../launch/windows-worker-startup-prompt'
 
 /** Name only the two required fields so untyped worktree accessors cannot introduce any into unions. */
@@ -66,7 +67,7 @@ type WorkerAgentPlacementArgs = {
   launch: {
     preferences: AgentLaunchPreferences | undefined
     receipt: OrchestrationWorkerLaunchReceipt
-    /** `--account`: the saved Claude account the worker's chat runs on. */
+    /** `--account`, else the calling bot's own account: the one the worker's chat runs on. */
     claudeAccountId?: string
   }
   effects: WorkerEffect[]
@@ -126,6 +127,9 @@ export async function placeWorkerAgent(
       reopened
     }
   }
+  if (reopened === null && args.launch.claudeAccountId) {
+    await assertBotAccountUsable(args.launch.claudeAccountId)
+  }
   const extraSpec = reopened === null ? args.followUp?.earlierWork : undefined
   if (extraSpec) {
     // Persist before spawn so `orchestration brief` sees earlierWork immediately on fresh launch.
@@ -161,7 +165,8 @@ async function launchWorkerAgent(
           ? { kind: 'existing', worktree: existing.id }
           : { kind: 'create-worktree', create: {} },
         ...(args.launch.preferences ? { sessionOptions: args.launch.preferences } : {}),
-        ...(args.launch.claudeAccountId ? { claudeAccountId: args.launch.claudeAccountId } : {}),
+        // Only `--account` refuses a terminal; a bot's own account binds the chat this start creates.
+        ...(args.params.account ? { claudeAccountId: args.params.account } : {}),
         launchSource: 'orchestration'
       },
       decidedMode: args.mode,
