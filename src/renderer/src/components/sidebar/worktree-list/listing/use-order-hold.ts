@@ -1,5 +1,4 @@
 import { useMemo, useState, useSyncExternalStore } from 'react'
-import { ORCA_SIDEBAR_INPUTS_IS_MAIN } from '../../../../../../shared/sidebar-list/feed/sidebar-inputs-switch'
 import {
   withHeldProjectRecency,
   type SidebarFeedIndex
@@ -29,6 +28,16 @@ function listOf(target: EventTarget | null): OrderHoldList | null {
   return LIST_SELECTORS.find(([, selector]) => target.closest(selector) !== null)?.[0] ?? null
 }
 
+const OPEN_MENU = '[role="menu"][data-state="open"]'
+
+/** A project row's menu is portaled out of the list but anchored to the row, so it keeps the hold. */
+function pointerListAt(target: EventTarget | null): OrderHoldList | null {
+  const list = listOf(target)
+  const onRowMenu =
+    list === null && pointerList === 'projects' && document.querySelector(OPEN_MENU) !== null
+  return onRowMenu ? 'projects' : list
+}
+
 type Engagement = {
   pointer: OrderHoldList | null
   pressed: OrderHoldList | null
@@ -50,7 +59,7 @@ function isEngaged(list: OrderHoldList): boolean {
 }
 
 const DOCUMENT_HANDLERS: [string, (event: Event) => void][] = [
-  ['pointerover', (event) => update({ pointer: listOf(event.target) })],
+  ['pointerover', (event) => update({ pointer: pointerListAt(event.target) })],
   [
     'pointerout',
     (event) => {
@@ -86,25 +95,14 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-const noSubscription = (): (() => void) => () => {}
 const notEngaged = (): boolean => false
 const ENGAGED_BY_LIST: Record<OrderHoldList, () => boolean> = {
   projects: () => isEngaged('projects'),
   bots: () => isEngaged('bots')
 }
 
-// The legacy projects list settles on its own; the bots list has only this hold, in every build.
-function holdsInThisBuild(list: OrderHoldList): boolean {
-  return list === 'bots' || ORCA_SIDEBAR_INPUTS_IS_MAIN
-}
-
 function useListEngaged(list: OrderHoldList): boolean {
-  const enabled = holdsInThisBuild(list)
-  return useSyncExternalStore(
-    enabled ? subscribe : noSubscription,
-    enabled ? ENGAGED_BY_LIST[list] : notEngaged,
-    notEngaged
-  )
+  return useSyncExternalStore(subscribe, ENGAGED_BY_LIST[list], notEngaged)
 }
 
 /** Hold Recent/Smart order during hover or drag so clicks cannot target moving rows; release on leave/end. */
@@ -123,20 +121,19 @@ export function useOrderHeldWhileEngaged(
       ? { ids: mergeHeldOrder(shown.ids, ids), sortBy }
       : { ids: reuseArrayIfEqual(shown.ids, ids), sortBy }
   const changed = next.ids !== shown.ids || next.sortBy !== shown.sortBy
-  const enabled = holdsInThisBuild(list)
-  if (enabled && changed) {
+  if (changed) {
     setShown(next)
   }
-  return enabled ? next.ids : ids
+  return next.ids
 }
 
 /** As above for project sections in Recent order: they keep the stamps they had at engagement. */
-export function useProjectRecencyHeldWhileEngaged(
-  index: SidebarFeedIndex,
+export function useProjectRecencyHeldWhileEngaged<T extends Pick<SidebarFeedIndex, 'worktrees'>>(
+  index: T,
   projectOrderBy: ProjectOrderBy
-): SidebarFeedIndex {
+): T {
   const holds = useListEngaged('projects') && projectOrderBy === 'recent'
-  const [heldFrom, setHeldFrom] = useState<SidebarFeedIndex | null>(null)
+  const [heldFrom, setHeldFrom] = useState<T | null>(null)
   const nextHeldFrom = holds ? (heldFrom ?? index) : null
   if (nextHeldFrom !== heldFrom) {
     setHeldFrom(nextHeldFrom)
