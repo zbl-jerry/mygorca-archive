@@ -404,4 +404,68 @@ describe('Calendar schedule refresh', () => {
     checker.stop()
     warn.mockRestore()
   })
+
+  it('skips a pre-meeting calendar.starting_soon timer that fires after the meeting already started', async () => {
+    let now = NOW
+    const startMs = NOW + 10 * 60_000 + 30_000
+    const scheduled: Array<() => unknown> = []
+    const delivered: string[] = []
+    let state: GoogleTriggerState = { accounts: {}, listeners: {} }
+    const get: GoogleApi['get'] = async (_path, _query, read) => {
+      const value = read({
+        items: [
+          {
+            id: 'standup',
+            status: 'confirmed',
+            summary: 'Standup',
+            start: { dateTime: new Date(startMs).toISOString() },
+            end: { dateTime: new Date(startMs + 15 * 60_000).toISOString() }
+          }
+        ],
+        nextSyncToken: 'tok-1'
+      })
+      if (value === null) {
+        throw new Error('unexpected page')
+      }
+      return value
+    }
+    const checker = new GoogleTriggerChecker({
+      automations: () => [
+        {
+          id: 'auto',
+          enabled: true,
+          bot: { botId: 'b1', runsIn: 'new', resultsTo: 'chat' },
+          on: [rule('r1', 'a@x.com', 10)]
+        }
+      ],
+      bots: () => [{ id: 'b1', google: true }],
+      accounts: () => ['a@x.com'],
+      defaultAccount: async () => ({ email: 'a@x.com' }),
+      api: (account) => ({ ...calendarApi(account), get }),
+      runForEvent: async (_automationId, event) => {
+        delivered.push(event.key)
+      },
+      readState: () => state,
+      writeState: (next) => {
+        state = next
+      },
+      now: () => now,
+      tickMs: 60_000,
+      setTimer: (fn) => {
+        scheduled.push(fn)
+        return {} as ReturnType<typeof setTimeout>
+      }
+    })
+
+    await checker.tick()
+    expect(scheduled).toHaveLength(1)
+
+    // Simulate laptop sleep/wake: clock jumps past the meeting start before the timer runs.
+    now = startMs + 30 * 60_000
+    await scheduled[0]()
+
+    expect(delivered).toEqual([])
+    checker.stop()
+  })
+
 })

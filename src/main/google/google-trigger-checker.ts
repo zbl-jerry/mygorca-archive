@@ -266,7 +266,11 @@ export class GoogleTriggerChecker {
     const dueAt = calendarDueAt(target.rule, event)
     const runEvent = calendarRunEvent(target, event)
     // Measured after the reads, so their time comes off the wait instead of making the run late.
-    const wait = dueAt - this.deps.now()
+    const currentNow = this.deps.now()
+    if (target.rule.minutesBefore > 0 && currentNow >= event.startMs) {
+      return
+    }
+    const wait = dueAt - currentNow
     if (wait <= 0) {
       await this.fire(target, runEvent)
       return
@@ -279,9 +283,16 @@ export class GoogleTriggerChecker {
     const expected = timerTarget(target)
     const timer = (this.deps.setTimer ?? setTimeout)(() => {
       this.timers.delete(id)
-      return runCurrentCalendarTimer(this.deps, expected, () =>
-        this.stopped ? undefined : this.fire(target, runEvent)
-      )
+      return runCurrentCalendarTimer(this.deps, expected, () => {
+        if (this.stopped) {
+          return undefined
+        }
+        // After sleep/wake, a pre-meeting timer can fire long after the meeting already started.
+        if (target.rule.minutesBefore > 0 && this.deps.now() >= event.startMs) {
+          return undefined
+        }
+        return this.fire(target, runEvent)
+      })
     }, wait)
     timer.unref?.()
     this.timers.set(id, { timer, target: expected })
