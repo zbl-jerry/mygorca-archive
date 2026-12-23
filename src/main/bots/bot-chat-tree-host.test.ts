@@ -21,6 +21,7 @@ import '../runtime/orchestration/db/messages/mailbox-routing-page'
 import '../runtime/orchestration/db/dispatch-row-writer'
 import '../runtime/orchestration/db/attempt-outcome-projection'
 import { makeTestBot } from './bot.test-fixture'
+import { BotItemsStore } from './bot-items-store'
 import { searchBotChats } from './bot-chat-search-host'
 import { readBotChatTree, readBotChatTreeParts, type BotChatTreeHost } from './bot-chat-tree-host'
 import { createBotChatTreeIndex } from './bot-chat-tree-index'
@@ -326,4 +327,139 @@ it('remaps hidden worker origins and drops deleted origins from workspaceOriginC
     'wt-from-hidden-worker': CHAT,
     'wt-from-visible-chat': CHAT
   })
+})
+
+it('marks a chat with itemNeedsYou while an unsnoozed item of its chat is in needs_you, and clears it on in_progress or done', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'orca-bot-chat-tree-items-'))
+  const orchestration = new OrchestrationDb(join(dir, 'orchestration.db'))
+  db = orchestration
+  const items = BotItemsStore.open(':memory:')
+  try {
+    const bot = makeTestBot()
+    const home = folderWorkspaceKey(bot.folderWorkspaceId)
+    const otherChat = testOrcaSessionId('other-chat')
+    const makeChat = (sessionId: typeof CHAT, title: string): AgentSessionConversationView => {
+      const base = agentSessionRecordFixture(agentSessionLeaseFixture({ sessionId }))
+      return agentSessionConversationView({
+        ...base,
+        conversationName: title,
+        lastTurn: { prompt: 'Check', reply: 'Working', at: 100, state: 'settled' },
+        location: { ...base.location, workspaceId: home }
+      })
+    }
+    const records = new Map<string, AgentSessionConversationView>([
+      [CHAT, makeChat(CHAT, 'Release checklist')],
+      [otherChat, makeChat(otherChat, 'Unrelated chat')]
+    ])
+    let now = 1_000
+    const host: BotChatTreeHost = {
+      bots: () => [bot],
+      externalConversations: () => [],
+      chatTabs: async () => [],
+      statusRows: () => [],
+      automations: () => [],
+      automationRuns: () => new Map(),
+      recordedWorkers: async () => [],
+      sessionRecords: async () => ({
+        getRecord: (id) => records.get(id) ?? null,
+        listRecords: () => [...records.values()]
+      }),
+      db: () => orchestration,
+      dispatchWorkers: async () => [],
+      backgroundRuns: { botOfLook: () => null, botOfTidyUp: () => null },
+      needsYouItems: async (botId) => items.needsYouChatState(botId, now)
+    }
+
+    const actor = { kind: 'bot', botId: bot.id, chatId: CHAT } as const
+    const { uid } = items.add(
+      {
+        ownerBotId: bot.id,
+        chatId: CHAT,
+        source: { kind: 'chat', title: 'Release checklist' },
+        title: 'Confirm rollout window',
+        status: 'working',
+        links: []
+      },
+      actor,
+      now
+    )
+    const otherActor = { kind: 'bot', botId: bot.id, chatId: otherChat } as const
+    const { uid: laterUid } = items.add(
+      {
+        ownerBotId: bot.id,
+        chatId: otherChat,
+        source: { kind: 'chat', title: 'Unrelated chat' },
+        title: 'Follow-up check',
+        status: 'working',
+        links: []
+      },
+      otherActor,
+      now
+    )
+    const laterAsked = items.set(
+      laterUid,
+      { status: 'needs_you', comment: 'Follow up?' },
+      otherActor,
+      now
+    )
+    items.ownerSnooze(
+      { items: [{ uid: laterUid, othersLastEventId: laterAsked.eventId! }], until: now + 90_000 },
+      { kind: 'owner' },
+      now
+    )
+
+    const readTree = () => readBotChatTree(host, { botId: bot.id })
+    const itemNeedsYouOf = async (chatId: string) =>
+      (await readTree()).chats.find((c) => c.chatId === chatId)?.itemNeedsYou
+
+    // Initially working (in_progress) on CHAT, while otherChat's item is snoozed until 91_000.
+    expect(await itemNeedsYouOf(CHAT)).toBeUndefined()
+    expect(await itemNeedsYouOf(otherChat)).toBeUndefined()
+    expect((await readTree()).itemNeedsYouWakeAt).toBe(now + 90_000)
+
+    // Moved to needs_you: only the owning chat gets itemNeedsYou; otherChat's snooze wake remains advertised.
+    now += 10
+    const asked = items.set(uid, { status: 'needs_you', comment: 'Ship tonight?' }, actor, now)
+    expect(await itemNeedsYouOf(CHAT)).toBe(true)
+    expect(await itemNeedsYouOf(otherChat)).toBeUndefined()
+
+    // Snoozed earlier than otherChat's snooze: hidden until snooze expires, and earliest wakeAt wins.
+    const wakeAt = now + 60_000
+    items.ownerSnooze(
+      { items: [{ uid, othersLastEventId: asked.eventId! }], until: wakeAt },
+      { kind: 'owner' },
+      now + 1
+    )
+    expect(await itemNeedsYouOf(CHAT)).toBeUndefined()
+    expect((await readTree()).itemNeedsYouWakeAt).toBe(wakeAt)
+    now = wakeAt
+    expect(await itemNeedsYouOf(CHAT)).toBe(true)
+    expect((await readTree()).itemNeedsYouWakeAt).toBe(1_000 + 90_000)
+
+    // Close the later snoozed item so no snoozed needs_you items remain -> itemNeedsYouWakeAt clears.
+    items.close(
+      laterUid,
+      'done',
+      'Handled',
+      { kind: 'bot', botId: bot.id, chatId: otherChat },
+      undefined,
+      now
+    )
+    expect((await readTree()).itemNeedsYouWakeAt).toBeUndefined()
+
+    // Moved back to working (in_progress): itemNeedsYou clears immediately.
+    now += 10
+    items.set(uid, { status: 'working' }, actor, now)
+    expect(await itemNeedsYouOf(CHAT)).toBeUndefined()
+
+    // Moved to needs_you again, then closed as done: itemNeedsYou clears immediately.
+    now += 10
+    items.set(uid, { status: 'needs_you', comment: 'Ready to tag?' }, actor, now)
+    expect(await itemNeedsYouOf(CHAT)).toBe(true)
+    now += 10
+    items.close(uid, 'done', 'Tagged and verified', actor, undefined, now)
+    expect(await itemNeedsYouOf(CHAT)).toBeUndefined()
+  } finally {
+    items.dispose()
+  }
 })

@@ -10,10 +10,13 @@ import {
 import { botTarget, type BotOnHost } from '@/lib/bot-hosts'
 import { useNow } from '@/lib/window-activity/use-now'
 import { getStructuredAgentSessionStatusFeed } from '@/runtime/native-chat/status/structured-agent-session-status-feed'
+import type { Bot } from '../../../../shared/bot-types'
+import type { BotChatTreeChat } from '../../../../shared/bots/bot-chat-tree'
 import {
   hostUsageLimitStops,
   type HostUsageLimitStop
 } from '../../../../shared/bots/host-usage-limit-stops'
+import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
 
 export type BotUsageLimitStop = HostUsageLimitStop
 
@@ -70,4 +73,28 @@ export const BotUsageLimitStopsContext = createContext<BotUsageLimitStopIndex>(N
 
 export function useBotUsageLimitStopIndex(): BotUsageLimitStopIndex {
   return useContext(BotUsageLimitStopsContext)
+}
+
+/** Usage-limit stop index covering the bot's home and every workspace listed on its chats or lines. */
+export function useBotChatUsageLimitStopIndex(
+  bot: Pick<Bot, 'hostId' | 'folderWorkspaceId'>,
+  chats: readonly Pick<BotChatTreeChat, 'running' | 'finished'>[],
+  extraWorkspaceIds?: readonly string[]
+): BotUsageLimitStopIndex {
+  const stopWorkspaces = useMemo(
+    () => [
+      folderWorkspaceKey(bot.folderWorkspaceId),
+      ...new Set([
+        ...(extraWorkspaceIds ?? []),
+        ...chats.flatMap((chat) =>
+          [...chat.running, ...chat.finished].flatMap((worker) =>
+            worker.worktreeId ? [worker.worktreeId] : []
+          )
+        )
+      ])
+    ],
+    [bot.folderWorkspaceId, chats, extraWorkspaceIds]
+  )
+  const stops = useBotUsageLimitStops(bot, stopWorkspaces)
+  return useMemo(() => indexUsageLimitStops(stops), [stops])
 }

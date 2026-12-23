@@ -85,6 +85,7 @@ const chatSchema = lazyZodSchema(() =>
     origin: openEnum(ORIGINS, 'side'),
     originLabel: salvagedOptional('originLabel', z.string()),
     live: openEnum(LIVE, 'idle'),
+    itemNeedsYou: salvagedOptional('itemNeedsYou', z.literal(true)),
     lastActiveAt: z.number(),
     unread: z.boolean(),
     turnDone: salvagedOptional('turnDone', z.looseObject({ paneKey: z.string(), at: z.number() })),
@@ -125,7 +126,8 @@ export const BotChatTreeReadSchema: z.ZodType<BotChatTreeRead, unknown> = z.loos
       z.string(),
       z.looseObject({ title: z.string(), latest: salvagedOptional('latest', z.string()) })
     )
-  )
+  ),
+  itemNeedsYouWakeAt: salvagedOptional('itemNeedsYouWakeAt', z.number())
 })
 
 /** `bots.chats.search`'s answer; a newer host's chat shape drops a row, not the answer. */

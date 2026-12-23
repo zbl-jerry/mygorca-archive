@@ -6,6 +6,7 @@ import {
   CHAT_TREE_CAPS,
   chatFoldCounts,
   type BotChatFold,
+  type BotChatStoppedWorktrees,
   type BotChatTranslate,
   type BotChatTreeChat,
   type ChatFoldCounts
@@ -85,6 +86,8 @@ export function buildBotSidebarTree<T extends BotSidebarWorkspaceLike>(
     stepsOf: (chatId: string) => number
     /** The viewer's own live lines; one whose chat is not listed moves under Home Chat. */
     lineLive?: BotLineLive
+    /** Workspaces currently stopped on a usage limit, excluded from folded running counts. */
+    stoppedWorktrees?: BotChatStoppedWorktrees
   } & ({ activeLineId: string | null } | { activeLine: T | undefined })
 ): BotSidebarTree<T> {
   const lineLive = input.lineLive ?? EMPTY_LINE_LIVE
@@ -127,7 +130,8 @@ export function buildBotSidebarTree<T extends BotSidebarWorkspaceLike>(
       trailing: chatTrailing(
         chat,
         foldable && !open,
-        movedCounts(chat, workspaces.filter(moved), lineLive)
+        movedCounts(chat, workspaces.filter(moved), lineLive, input.stoppedWorktrees),
+        input.stoppedWorktrees
       ),
       lines: page.visible,
       paging:
@@ -159,7 +163,8 @@ export function buildBotSidebarTree<T extends BotSidebarWorkspaceLike>(
 function movedCounts(
   chat: BotChatTreeChat,
   lines: readonly { id: string }[],
-  lineLive: BotLineLive
+  lineLive: BotLineLive,
+  stoppedWorktrees?: BotChatStoppedWorktrees
 ): ChatFoldCounts {
   if (lines.length === 0) {
     return { waiting: 0, running: 0 }
@@ -171,7 +176,10 @@ function movedCounts(
   )
   const own = lines.filter((line) => !counted.has(line.id))
   const waiting = own.filter((line) => lineLive.get(line.id) === 0).length
-  return { waiting, running: own.length - waiting }
+  const running = own.filter(
+    (line) => lineLive.get(line.id) !== 0 && !stoppedWorktrees?.has(line.id)
+  ).length
+  return { waiting, running }
 }
 
 /** The lines a chat's next step adds: the open line kept past the cap already shows, and a step that
@@ -192,11 +200,12 @@ function nextStepCount<T>(
 function chatTrailing(
   chat: BotChatTreeChat,
   folded: boolean,
-  moved: ChatFoldCounts
+  moved: ChatFoldCounts,
+  stoppedWorktrees?: BotChatStoppedWorktrees
 ): BotSidebarChatTrailing | null {
   const time = chat.lastActiveAt > 0 ? ({ kind: 'time', at: chat.lastActiveAt } as const) : null
   if (folded) {
-    const own = chatFoldCounts(chat) ?? { waiting: 0, running: 0 }
+    const own = chatFoldCounts(chat, stoppedWorktrees) ?? { waiting: 0, running: 0 }
     const counts = { waiting: own.waiting + moved.waiting, running: own.running + moved.running }
     return counts.waiting > 0 || counts.running > 0 ? { kind: 'summary', counts } : time
   }

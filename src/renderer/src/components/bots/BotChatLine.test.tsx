@@ -2,12 +2,15 @@
 // A chat row's second line is never empty, so every row is the same height, and it names a teammate's chat.
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import type { Bot } from '../../../../shared/bot-types'
-import type { BotChatTreeChat } from '../../../../shared/bots/bot-chat-tree'
-import { BotChatLine } from './BotChatTreeGroup'
+import type { BotChatTreeChat, BotChatTreeWorker } from '../../../../shared/bots/bot-chat-tree'
+import { BotChatStatusSlot } from './BotChatOriginIcon'
+import { BotChatLine, BotChatTreeGroup } from './BotChatTreeGroup'
+import { BotUsageLimitStopsContext, indexUsageLimitStops } from './use-bot-usage-limit-stops'
 
-// oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the line reads only the name.
-const BOT = { id: 'bot-1', name: 'Builder' } as unknown as Bot
+// oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the row reads only id, name and hostId.
+const BOT = { id: 'bot-1', name: 'Builder', hostId: 'local' } as unknown as Bot
 const chat = (extra: Partial<BotChatTreeChat>): BotChatTreeChat => ({
   chatId: 'c1',
   title: 'Claude Chat',
@@ -56,5 +59,203 @@ describe('a chat row’s second line', () => {
     expect(line(replying)).toBe('#orca · Alice Park')
     cleanup()
     expect(line(chat({ live: 'replying' }))).toBe('')
+  })
+})
+
+const worker = (
+  key: string,
+  state: BotChatTreeWorker['state'],
+  extra: Partial<BotChatTreeWorker> = {}
+): BotChatTreeWorker => ({
+  key,
+  title: key,
+  state,
+  startedAt: 1,
+  ...extra
+})
+
+describe('BotChatStatusSlot and BotChatTreeGroup live badges', () => {
+  it('shows a working spinner while an idle parent chat has a running worker, and clears it as soon as the worker finishes', () => {
+    const withRunning = chat({
+      live: 'idle',
+      running: [worker('w1', 'running')],
+      runningTotal: 1
+    })
+    const withFinished = chat({
+      live: 'idle',
+      running: [],
+      runningTotal: 0,
+      finished: [worker('w1', 'done', { settledAt: 2 })],
+      finishedTotal: 1
+    })
+
+    const slot = render(
+      <TooltipProvider>
+        <BotChatStatusSlot chat={withRunning} />
+      </TooltipProvider>
+    )
+    expect(slot.container.querySelector('.agent-working-spinner')).not.toBeNull()
+    slot.rerender(
+      <TooltipProvider>
+        <BotChatStatusSlot chat={withFinished} />
+      </TooltipProvider>
+    )
+    expect(slot.container.querySelector('.agent-working-spinner')).toBeNull()
+    expect(slot.container.querySelector('.bg-agent-question')).toBeNull()
+    cleanup()
+
+    // Unfolded group row shows the running spinner and count while running, and clears both once finished.
+    const noop = () => {}
+    const group = render(
+      <TooltipProvider>
+        <BotChatTreeGroup
+          bot={BOT}
+          chat={withRunning}
+          unfolded={true}
+          onFold={noop}
+          loadMore={noop}
+        />
+      </TooltipProvider>
+    )
+    const parentRow = () => group.container.querySelector('.group\\/bot-chat')!
+    expect(parentRow().querySelector('.agent-working-spinner')).not.toBeNull()
+    expect(parentRow().textContent).toContain('1 running')
+
+    group.rerender(
+      <TooltipProvider>
+        <BotChatTreeGroup
+          bot={BOT}
+          chat={withFinished}
+          unfolded={true}
+          onFold={noop}
+          loadMore={noop}
+        />
+      </TooltipProvider>
+    )
+    expect(parentRow().querySelector('.agent-working-spinner')).toBeNull()
+    expect(parentRow().textContent).not.toContain('running')
+  })
+
+  it('shows the Needs you dot and Waiting for you when an item is needs_you (folded and unfolded), and clears when resolved', () => {
+    const doneWorker = worker('w1', 'done', { settledAt: 2 })
+    const askingItemChat = chat({
+      live: 'idle',
+      itemNeedsYou: true,
+      finished: [doneWorker],
+      finishedTotal: 1
+    })
+    const resolvedItemChat = chat({
+      live: 'idle',
+      finished: [doneWorker],
+      finishedTotal: 1
+    })
+
+    const noop = () => {}
+    // Folded: corner dot on BotChatStatusSlot + Waiting for you on line 2.
+    const folded = render(
+      <TooltipProvider>
+        <BotChatTreeGroup
+          bot={BOT}
+          chat={askingItemChat}
+          unfolded={false}
+          onFold={noop}
+          loadMore={noop}
+        />
+      </TooltipProvider>
+    )
+    expect(folded.container.querySelector('.bg-agent-question')).not.toBeNull()
+    expect(folded.container.textContent).toContain('Waiting for you')
+
+    folded.rerender(
+      <TooltipProvider>
+        <BotChatTreeGroup
+          bot={BOT}
+          chat={resolvedItemChat}
+          unfolded={false}
+          onFold={noop}
+          loadMore={noop}
+        />
+      </TooltipProvider>
+    )
+    expect(folded.container.querySelector('.bg-agent-question')).toBeNull()
+    expect(folded.container.textContent).not.toContain('Waiting for you')
+    cleanup()
+
+    // Unfolded (`open === true`): visible dot on BotChatStatusSlot + Waiting for you on line 2.
+    const unfolded = render(
+      <TooltipProvider>
+        <BotChatTreeGroup
+          bot={BOT}
+          chat={askingItemChat}
+          unfolded={true}
+          onFold={noop}
+          loadMore={noop}
+        />
+      </TooltipProvider>
+    )
+    const parentRow = () => unfolded.container.querySelector('.group\\/bot-chat')!
+    const visibleDots = () =>
+      [...parentRow().querySelectorAll('.bg-agent-question')].filter(
+        (dot) => !dot.closest('.invisible')
+      )
+    expect(visibleDots()).toHaveLength(1)
+    expect(parentRow().textContent).toContain('Waiting for you')
+
+    unfolded.rerender(
+      <TooltipProvider>
+        <BotChatTreeGroup
+          bot={BOT}
+          chat={resolvedItemChat}
+          unfolded={true}
+          onFold={noop}
+          loadMore={noop}
+        />
+      </TooltipProvider>
+    )
+    expect(visibleDots()).toHaveLength(0)
+    expect(parentRow().textContent).not.toContain('Waiting for you')
+  })
+
+  it('shows stopped (no working spinner) in both folded and unfolded rows when an idle chat’s running workers are all stopped on a usage limit', () => {
+    const stopIndex = indexUsageLimitStops([
+      {
+        sessionId: 'worker-s1',
+        workspaceId: 'wt-stopped',
+        name: 'w1',
+        agent: 'claude',
+        at: 1_800_000_060_000,
+        auto: true
+      }
+    ])
+    const withStoppedWorker = chat({
+      live: 'idle',
+      running: [worker('w1', 'running', { worktreeId: 'wt-stopped' })],
+      runningTotal: 1
+    })
+    const noop = () => {}
+
+    for (const unfolded of [false, true]) {
+      const view = render(
+        <BotUsageLimitStopsContext.Provider value={stopIndex}>
+          <TooltipProvider>
+            <BotChatTreeGroup
+              bot={BOT}
+              chat={withStoppedWorker}
+              unfolded={unfolded}
+              onFold={noop}
+              loadMore={noop}
+            />
+          </TooltipProvider>
+        </BotUsageLimitStopsContext.Provider>
+      )
+      const parentRow = view.container.querySelector('.group\\/bot-chat')!
+      expect(parentRow.querySelector('.agent-working-spinner')).toBeNull()
+      // Both the left BotChatStatusSlot corner gauge and ChatRowWork's stopped mark render warning gauges.
+      expect(parentRow.querySelectorAll('svg.text-status-warning').length).toBeGreaterThanOrEqual(2)
+      expect(parentRow.querySelector('button')?.getAttribute('aria-label')).not.toContain('Working')
+      expect(parentRow.textContent).toContain('1 stopped')
+      expect(parentRow.textContent).not.toContain('running')
+      cleanup()
+    }
   })
 })

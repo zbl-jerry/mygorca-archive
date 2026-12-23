@@ -65,6 +65,8 @@ export type BotChatTreeChat = {
   /** Another person's Home Chat, by their name; the row draws a house. Absent from older hosts. */
   homeOf?: string
   live: 'replying' | 'needs-you' | 'idle'
+  /** An open, unsnoozed item of this chat's is in Needs you. Absent from older hosts. */
+  itemNeedsYou?: true
   /** The session running the chat now, when a /clear moved it past `chatId`: its status is keyed
    *  by this id. Absent from older hosts. */
   liveSessionId?: string
@@ -109,6 +111,8 @@ export type BotChatTreeRead = {
   workspaceChatsByHost?: Record<string, string>
   /** What each existing workspace's worker was asked to do, by the same host-qualified key; absent from older hosts. */
   workspaceTasks?: Record<string, BotWorkspaceTask>
+  /** Earliest `snoozed_until` (host epoch ms) among open `needs_you` items of the bot still snoozed; absent when none. */
+  itemNeedsYouWakeAt?: number
 }
 
 export type BotWorkspaceTask = {
@@ -124,9 +128,83 @@ export const CHAT_TREE_CAPS = {
   step: 8
 } as const
 
-/** A chat or one of its workers waits on the owner. */
+export type BotChatEffectiveLive = 'needs-you' | 'working' | 'stopped' | 'idle'
+
+export type BotChatStoppedWorktrees = Pick<ReadonlySet<string>, 'has'>
+
+export type BotChatStopFacts =
+  | boolean
+  | {
+      chatStopped?: boolean
+      stoppedWorktrees?: BotChatStoppedWorktrees
+    }
+
+export type BotChatLiveSource = Pick<BotChatTreeChat, 'live'> &
+  Partial<
+    Pick<
+      BotChatTreeChat,
+      'chatId' | 'liveSessionId' | 'running' | 'runningTotal' | 'finished' | 'itemNeedsYou'
+    >
+  >
+
+export function botChatTreeWorkerIsStopped(
+  worker: Pick<BotChatTreeWorker, 'state' | 'worktreeId'>,
+  stoppedWorktrees?: BotChatStoppedWorktrees
+): boolean {
+  return (
+    worker.state !== 'needs-you' &&
+    Boolean(worker.worktreeId && stoppedWorktrees?.has(worker.worktreeId))
+  )
+}
+
+export function botChatStoppedWorkers(
+  chat: Partial<Pick<BotChatTreeChat, 'running' | 'finished'>>,
+  stoppedWorktrees?: BotChatStoppedWorktrees
+): BotChatTreeWorker[] {
+  if (!stoppedWorktrees) {
+    return []
+  }
+  return [...(chat.running ?? []), ...(chat.finished ?? [])].filter((worker) =>
+    botChatTreeWorkerIsStopped(worker, stoppedWorktrees)
+  )
+}
+
+/** A chat row's effective live status: Needs you first, then actively working (replying or running
+ *  workers not stopped on a usage limit; never settled finished workers), then usage-limit stop, else idle. */
+export function botChatEffectiveLive(
+  chat: BotChatLiveSource,
+  stop: BotChatStopFacts = false
+): BotChatEffectiveLive {
+  if (
+    chat.live === 'needs-you' ||
+    (chat.running?.some((worker) => worker.state === 'needs-you') ?? false) ||
+    chat.itemNeedsYou === true
+  ) {
+    return 'needs-you'
+  }
+  const stoppedWorktrees = typeof stop === 'object' ? stop.stoppedWorktrees : undefined
+  const runningCount = chat.running
+    ? chatRunningCount(
+        {
+          running: chat.running,
+          runningTotal: chat.runningTotal ?? chat.running.length
+        },
+        stoppedWorktrees
+      )
+    : 0
+  if (chat.live === 'replying' || runningCount > 0) {
+    return 'working'
+  }
+  const isStopped =
+    typeof stop === 'boolean'
+      ? stop
+      : Boolean(stop.chatStopped) || botChatStoppedWorkers(chat, stoppedWorktrees).length > 0
+  return isStopped ? 'stopped' : 'idle'
+}
+
+/** A chat, one of its workers, or one of its items waits on the owner. */
 function waitsOnOwner(chat: BotChatTreeChat): boolean {
-  return chat.live === 'needs-you' || chat.running.some((worker) => worker.state === 'needs-you')
+  return botChatEffectiveLive(chat) === 'needs-you'
 }
 
 function orderRank(chat: BotChatTreeChat): number {
@@ -152,7 +230,7 @@ export function orderBotChats(chats: readonly BotChatTreeChat[]): BotChatTreeCha
 
 /** Something in it runs, replies or waits on the owner. */
 export function chatIsGoing(chat: BotChatTreeChat): boolean {
-  return chat.live !== 'idle' || chat.runningTotal > 0
+  return chat.live !== 'idle' || chat.runningTotal > 0 || chat.itemNeedsYou === true
 }
 
 /** A chat's workers waiting on the owner. */
@@ -164,19 +242,28 @@ export function botChatTreeWorkerIsWorking(worker: BotChatTreeWorker): boolean {
   return worker.state === 'running' && !worker.waitsOnBackground && !worker.idle
 }
 
-/** A chat's workers still working, using the available rows to exclude workers known to be resting. */
-export function chatRunningCount(chat: BotChatTreeChat): number {
-  const notRunning = chat.running.filter((worker) => !botChatTreeWorkerIsWorking(worker)).length
-  return chat.runningTotal - notRunning
+/** A chat's workers still working, using the available rows to exclude resting or usage-limit-stopped workers. */
+export function chatRunningCount(
+  chat: Pick<BotChatTreeChat, 'running' | 'runningTotal'>,
+  stoppedWorktrees?: BotChatStoppedWorktrees
+): number {
+  const notRunning = chat.running.filter(
+    (worker) =>
+      !botChatTreeWorkerIsWorking(worker) || botChatTreeWorkerIsStopped(worker, stoppedWorktrees)
+  ).length
+  return Math.max(0, chat.runningTotal - notRunning)
 }
 
 /** What a folded chat's line counts: its workers waiting on the owner and still running. */
 export type ChatFoldCounts = { waiting: number; running: number }
 
 /** A folded chat's live counts; null when nothing runs, so the row shows its time. */
-export function chatFoldCounts(chat: BotChatTreeChat): ChatFoldCounts | null {
+export function chatFoldCounts(
+  chat: BotChatTreeChat,
+  stoppedWorktrees?: BotChatStoppedWorktrees
+): ChatFoldCounts | null {
   const waiting = chatWaitingCount(chat)
-  const running = chatRunningCount(chat)
+  const running = chatRunningCount(chat, stoppedWorktrees)
   return waiting > 0 || running > 0 ? { waiting, running } : null
 }
 
@@ -264,6 +351,9 @@ export function botOwnChatTree<
   const moved = rooms.flatMap((chat) => chat.finished)
   const merged: BotChatTreeChat = {
     ...home,
+    ...(home.itemNeedsYou || rooms.some((chat) => chat.itemNeedsYou)
+      ? { itemNeedsYou: true as const }
+      : {}),
     running: [...home.running, ...rooms.flatMap((chat) => chat.running)].sort(
       (a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you')
     ),
