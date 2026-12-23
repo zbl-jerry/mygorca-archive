@@ -43,9 +43,10 @@ const PAREN_OR_SCHEME = new RegExp(String.raw`(${GLUED_CLOSER_SOURCE})|[()]|:\/\
 
 const CJK_LETTER_SOURCE = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]`
 const CJK_LETTER = new RegExp(CJK_LETTER_SOURCE, 'u')
-const CJK_BOUNDARY_OR_PAREN = new RegExp(`([A-Za-z0-9])(?=${CJK_LETTER_SOURCE})|[()]`, 'gu')
+const CJK_BOUNDARY_OR_PAREN = new RegExp(`([A-Za-z0-9*])(?=${CJK_LETTER_SOURCE})|[()]`, 'gu')
+const BOLD_BEFORE_CJK = new RegExp(String.raw`\*\*(?=${CJK_LETTER_SOURCE})`, 'u')
 const CJK_URL_START = new RegExp(
-  String.raw`${CJK_LETTER_SOURCE}(https?:\/\/|www\.(?=[\p{L}\p{N}-]+\.[\p{L}\p{N}]))`,
+  String.raw`${CJK_LETTER_SOURCE}(\*{0,3}(?:https?:\/\/|www\.(?=[\p{L}\p{N}-]+\.[\p{L}\p{N}])))`,
   'giu'
 )
 
@@ -56,6 +57,12 @@ export function isProseUrlTerminator(char: string): boolean {
 // Bare URLs need a heuristic; explicit Markdown links retain their complete destination.
 function cjkProseCutIndex(text: string, hostStart: number): number {
   const body = text.slice(hostStart).split(/[?#]/, 1)[0]
+  // `**` before a CJK letter is bold markup, even in a query; one `*` can be a search wildcard.
+  const bold = text.search(BOLD_BEFORE_CJK)
+  if (bold !== -1) {
+    const cut = cjkProseCutIndex(text.slice(0, bold), hostStart)
+    return cut === -1 ? bold + 2 : cut
+  }
   if (/[^?#]/.test(text.slice(hostStart + body.length))) {
     return -1
   }
@@ -75,9 +82,9 @@ function cjkProseCutIndex(text: string, hostStart: number): number {
     } else if (depth === 0) {
       // A following path segment, extension or DNS label establishes that CJK belongs to the URL.
       const boundary =
-        slash === -1
+        slash === -1 && match[1] !== '*'
           ? lastDot > lastAt && match.index > lastDot
-          : match.index > Math.max(slash, lastDot) && /[A-Za-z]/.test(match[1])
+          : match.index > Math.max(slash, lastDot) && /[A-Za-z*]/.test(match[1])
       if (boundary) {
         return hostStart + match.index + 1
       }
