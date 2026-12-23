@@ -46,6 +46,7 @@ import { routeLocalGitOptions, runAdmittedWslGit } from './host-routing/local-gi
 import { throwIfWslStopTripped } from '../../wsl/filesystem/wsl-stop-tripwire-scope'
 import { gitRunsIn } from './host-routing/git-runs-in'
 import { assertWslBridgePathOnline } from '../../wsl/host-lifecycle/wsl-bridge-offline'
+import { gitProxyFor, withBypassArgs } from './git-environment/git-proxy-bypass-args'
 
 async function gitExecFileAsyncUnlocked(
   args: string[],
@@ -100,6 +101,9 @@ async function gitExecFileAsyncUnlocked(
           resolved = await resolveGitCommandAsync(args, effectiveOptions, false, true)
         }
       }
+      const gitProxy =
+        commandClass === 'network' ? gitProxyFor(effectiveOptions.env, resolved.wsl) : null
+      effectiveOptions = gitProxy ? { ...effectiveOptions, env: gitProxy.env } : effectiveOptions
       const isNetworkCommand =
         effectiveOptions.useConfiguredSshCommandForNetwork || commandClass === 'network'
       const policy: {
@@ -210,7 +214,7 @@ async function gitExecFileAsyncUnlocked(
       const runCapturedCommand = async (): Promise<{ stdout: string; stderr: string }> => {
         let result: { stdout: string | Buffer; stderr: string | Buffer }
         try {
-          result = await capture(resolved)
+          result = await capture(withBypassArgs(resolved, gitProxy?.bypassArgs ?? []))
         } catch (error) {
           if (
             directWslGitExitCode(error, resolved) !== null &&
@@ -225,7 +229,7 @@ async function gitExecFileAsyncUnlocked(
               throw createAbortError()
             }
             const fallback = await resolveGitCommandAsync(args, effectiveOptions, true, true)
-            result = await capture(fallback)
+            result = await capture(withBypassArgs(fallback, gitProxy?.bypassArgs ?? []))
             // Why: matching failures can be normal Git control flow; only a successful login retry proves the direct environment was insufficient.
             disableDirectWslGitAfterSuccessfulFallback(wasMissing, resolved)
             const { stdout, stderr } = result

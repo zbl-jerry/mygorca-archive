@@ -1,16 +1,17 @@
 // Sessions share a server until its launch configuration changes or the server is removed.
-import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { isAbsolute, resolve as resolvePath } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { stripInheritedOrcaIdentityEnv } from '../../ipc/pty/host-env/inherited-orca-identity-env'
 import { removeAppImageRuntimeEnv } from '../../pty/shell-startup/appimage-terminal-env'
 import { resolveCommandOnLocalPath } from '../../ipc/command-path/command-path-resolver'
-import {
-  hostShellEnvironment,
-  structuredAgentBaseEnvironment
-} from '../../runtime/agent-session/environment/structured-agent-shell-environment'
 import { overlayEnvironmentVariables } from '../../../shared/shell/launch/environment-overlay'
+import type { NetworkProxySettings } from '../../../shared/network/network-proxy'
+import { readNetworkProxySettings } from '../../browser/network/execution-routes/browser-network-proxy-settings-source'
+import {
+  dropProxyEnvOverriddenBy,
+  withSettingsProxyEnv
+} from '../../network/configured-proxy-child-env'
 import { RelayRefusal } from '../../bots/tool-relay/bot-tool-relay-requests'
 import { answerUnavailable } from '../../bots/tool-relay/bot-tool-relay-sign-in-answer'
 import { sharedMcpProcessServers, type McpCommandServer } from '../mcp-shared-process-servers'
@@ -22,6 +23,7 @@ import {
 } from './shared-mcp-http-answers'
 import type { isInitializeRequest as IsInitializeRequestFn } from '@modelcontextprotocol/sdk/types.js'
 import type { SharedMcpLaunch, SharedMcpProcess, SharedMcpStartFailed } from './shared-mcp-process'
+import { mcpBaseEnvironment, mcpProxyFingerprint } from './shared-mcp-proxy-env'
 
 type SharedMcpRuntimeModules = {
   isInitializeRequest: typeof IsInitializeRequestFn
@@ -69,28 +71,33 @@ export type SharedMcpProcessRequest = {
 /** Where the server comes from and how its launch is built: the host list and the login shell. */
 type Deps = {
   servers: (folder: string) => Promise<ReadonlyMap<string, McpCommandServer>>
-  prepare: (server: McpCommandServer) => Promise<SharedMcpLaunch>
+  prepare: (
+    server: McpCommandServer,
+    settings?: NetworkProxySettings | null,
+    baseEnv?: Readonly<Record<string, string>>
+  ) => Promise<SharedMcpLaunch>
 }
-
-const fingerprintOf = (server: McpCommandServer): string =>
-  createHash('sha256')
-    .update(JSON.stringify([server.command, server.args, server.env ?? {}]))
-    .digest('hex')
 
 /** The user's login-shell environment with the server's own env over it, run from `cwd`. */
 export async function prepareMcpCommandLaunch(
   server: Pick<McpCommandServer, 'command' | 'args' | 'env'>,
-  cwd = homedir()
+  cwd = homedir(),
+  settings = readNetworkProxySettings(),
+  shellBaseEnv?: Readonly<Record<string, string>>
 ): Promise<SharedMcpLaunch> {
-  const baseEnv = structuredAgentBaseEnvironment({
-    shellEnv: await hostShellEnvironment(),
-    policy: { inheritAll: true, names: [] }
-  })
+  const baseEnv = shellBaseEnv ? { ...shellBaseEnv } : await mcpBaseEnvironment()
   // It serves every session, so it carries none's identity or AppImage mount environment.
   const env = stripInheritedOrcaIdentityEnv(baseEnv)
   removeAppImageRuntimeEnv(env)
+  // Settings proxy sits under the server's own env, as terminals get it.
+  const proxyEnv = withSettingsProxyEnv(env, settings)
+  if (proxyEnv) {
+    Object.assign(env, proxyEnv)
+  }
   // Case-insensitive on Windows, so the server's `Path` replaces the shell's `PATH`.
-  const withServer = overlayEnvironmentVariables(env, server.env ?? {}, process.platform)
+  const serverEnv = server.env ?? {}
+  dropProxyEnvOverriddenBy(env, serverEnv, process.platform)
+  const withServer = overlayEnvironmentVariables(env, serverEnv, process.platform)
   const expanded =
     server.command.startsWith('~/') ||
     (process.platform === 'win32' && server.command.startsWith('~\\'))
@@ -116,7 +123,8 @@ export class SharedMcpProcesses {
   constructor(deps: Partial<Deps> = {}) {
     this.deps = {
       servers: sharedMcpProcessServers,
-      prepare: (server) => prepareMcpCommandLaunch(server),
+      prepare: (server, settings, baseEnv) =>
+        prepareMcpCommandLaunch(server, undefined, settings, baseEnv),
       ...deps
     }
   }
@@ -160,8 +168,10 @@ export class SharedMcpProcesses {
     const { isInitializeRequest, SharedMcpProcess, SharedMcpStartFailed } =
       await loadSharedMcpRuntimeModules()
     // Read after the last await before start(), so concurrent first initializes share one child.
+    const settings = readNetworkProxySettings()
+    const baseEnv = await mcpBaseEnvironment()
+    const fingerprint = mcpProxyFingerprint(server, settings, baseEnv)
     let process = this.running.get(key)
-    const fingerprint = fingerprintOf(server)
     if (process && process.fingerprint !== fingerprint) {
       process.stop()
       process = undefined
@@ -185,7 +195,7 @@ export class SharedMcpProcesses {
       if (isCut(res)) {
         return true
       }
-      process = this.start(key, server, fingerprint, SharedMcpProcess)
+      process = this.start(key, server, fingerprint, SharedMcpProcess, settings, baseEnv)
     }
     try {
       return await process.handle(req, res, parsed, normalizeForAntigravity)
@@ -218,12 +228,14 @@ export class SharedMcpProcesses {
     if (servers === null) {
       return
     }
+    const settings = readNetworkProxySettings()
+    const baseEnv = await mcpBaseEnvironment()
     for (const [key, process] of this.running) {
       if (!key.startsWith(prefix)) {
         continue
       }
       const server = servers.get(key.slice(prefix.length))
-      if (!server || fingerprintOf(server) !== process.fingerprint) {
+      if (!server || mcpProxyFingerprint(server, settings, baseEnv) !== process.fingerprint) {
         process.stop()
       }
     }
@@ -255,7 +267,9 @@ export class SharedMcpProcesses {
     key: string,
     server: McpCommandServer,
     fingerprint: string,
-    ProcessClass: typeof SharedMcpProcess
+    ProcessClass: typeof SharedMcpProcess,
+    settings: NetworkProxySettings | null,
+    baseEnv: Readonly<Record<string, string>>
   ): SharedMcpProcess {
     this.clearFailedStart(key)
     const process = new ProcessClass(
@@ -266,7 +280,7 @@ export class SharedMcpProcesses {
         if (this.running.get(key) !== process) {
           throw new Error('Replaced before start')
         }
-        return this.deps.prepare(server)
+        return this.deps.prepare(server, settings, baseEnv)
       },
       (stopped) => {
         if (this.running.get(key) === stopped) {
