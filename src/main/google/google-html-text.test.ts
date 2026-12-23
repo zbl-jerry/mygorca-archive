@@ -111,3 +111,26 @@ describe('htmlToText table cells', () => {
     ).toBe('Shop now\nLeft\n\n  Right')
   })
 })
+
+describe('htmlToText links', () => {
+  it('keeps the address of a link beside its words, unless its words are the address', () => {
+    expect(
+      htmlToText(
+        '<a href="https://acme.test"><img src="logo.png" alt="Acme"></a>' +
+          '<p>Confirm your address to finish signing up.</p>' +
+          '<table><tr><td class="button">\n' +
+          '<a class="btn" title="a > b" data-href="#" target=_blank\n' +
+          ' HREF="https://acme.test/confirm?user=42&amp;token=a%2Fb">&nbsp;Confirm email&nbsp;</a>' +
+          '</td></tr></table>' +
+          '<p>Or open <a href="https://acme.test/confirm/">acme.test/confirm</a>.</p>' +
+          "<p>Questions? <a href='mailto:help@acme.test?subject=Sign up'>Write to us</a> or " +
+          '<a href="mailto:help@acme.test">help@acme.test</a>. <a href="#top">Back to top</a></p>'
+      )
+    ).toBe(
+      'Confirm your address to finish signing up.\n\n' +
+        ' Confirm email (https://acme.test/confirm?user=42&token=a%2Fb)\n' +
+        'Or open acme.test/confirm.\n' +
+        'Questions? Write to us (mailto:help@acme.test?subject=Sign%20up) or help@acme.test. Back to top'
+    )
+  })
+})
