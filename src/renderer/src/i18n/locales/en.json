@@ -27454,7 +27454,8 @@
       "include": "Include {{name}}",
       "selected_other": "{{count}} of {{total}}",
       "selected_one": "{{count}} of {{total}}",
-      "selected": "{{count}} of {{total}}"
+      "selected": "{{count}} of {{total}}",
+      "unknownBranch": "No branch with this name in this repository"
     },
     "memberOnOtherFilesystem": "“{{member}}” is on {{memberPlace}}, but this workspace’s folder is on {{rootPlace}}, where its checkout would not work. Choose a workspace folder on {{memberPlace}} in this project’s settings, or leave “{{member}}” out, then try again."
   },
