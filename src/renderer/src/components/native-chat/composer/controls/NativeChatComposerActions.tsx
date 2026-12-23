@@ -23,6 +23,7 @@ import { NativeChatComposerPermissionPicker } from '../../session/options/contro
 import { NativeChatComposerGoalChip } from './NativeChatComposerGoalChip'
 import { NativeChatComposerPrimaryButton } from './NativeChatComposerPrimaryButton'
 import { NativeChatAttachButton } from './NativeChatAttachButton'
+import { NativeChatScreenshotButton } from './NativeChatScreenshotButton'
 import { NativeChatDictationButton } from './NativeChatDictationButton'
 import { NativeChatContextUsageRing } from '../../usage/NativeChatContextUsageRing'
 import type { NativeChatContextUsageSummary } from '../../../../../../shared/native-chat/native-chat-context-usage-summary'
@@ -52,6 +53,10 @@ export type NativeChatComposerActionsProps = {
   isDictating: boolean
   isDictationHoldMode: boolean
   onAttach: () => void
+  onScreenshot?: () => void
+  screenshotDisabled?: boolean
+  screenshotUploadsBeforeSend?: boolean
+  isCapturingScreenshot?: boolean
   onDictationToggle: () => void
   onDictationHoldStart: () => void
   onDictationHoldEnd: () => void
@@ -94,6 +99,10 @@ export const NativeChatComposerActions = memo(function NativeChatComposerActions
   isDictating,
   isDictationHoldMode,
   onAttach,
+  onScreenshot,
+  screenshotDisabled = false,
+  screenshotUploadsBeforeSend = false,
+  isCapturingScreenshot = false,
   onDictationToggle,
   onDictationHoldStart,
   onDictationHoldEnd,
@@ -211,6 +220,14 @@ export const NativeChatComposerActions = memo(function NativeChatComposerActions
   )
 
   const attach = <NativeChatAttachButton disabled={attachDisabled} onAttach={onAttach} />
+  const screenshot = onScreenshot ? (
+    <NativeChatScreenshotButton
+      disabled={screenshotDisabled}
+      capturing={isCapturingScreenshot}
+      uploadsBeforeSend={screenshotUploadsBeforeSend}
+      onScreenshot={onScreenshot}
+    />
+  ) : null
   const dictation = (
     <NativeChatDictationButton
       disabled={dictationDisabled}
@@ -227,6 +244,7 @@ export const NativeChatComposerActions = memo(function NativeChatComposerActions
 
   const left: NativeChatComposerControl[] = [
     { id: 'attach', priority: 6, content: attach },
+    ...(screenshot ? [{ id: 'screenshot', priority: 6, content: screenshot }] : []),
     ...(roomReplies ? [{ id: 'room-replies', priority: 6, content: roomReplies }] : []),
     {
       id: 'permissions',
