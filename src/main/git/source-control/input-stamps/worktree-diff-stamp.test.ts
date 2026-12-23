@@ -2,12 +2,19 @@ import type * as fs from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readHostFilesStamp, readWorktreePathsDiffStamp } from './worktree-diff-stamp'
 
-const { stat, readFile } = vi.hoisted(() => ({ stat: vi.fn(), readFile: vi.fn() }))
+const { lstat, readFile, readlink, stat } = vi.hoisted(() => ({
+  lstat: vi.fn(),
+  readFile: vi.fn(),
+  readlink: vi.fn(),
+  stat: vi.fn()
+}))
 
 vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof fs>()),
-  stat,
-  readFile
+  lstat,
+  readFile,
+  readlink,
+  stat
 }))
 
 const realPlatform = process.platform
@@ -46,16 +53,55 @@ it.each([
     }
     throw notFound()
   })
-  stat.mockImplementation(async (filePath: string) => {
+  stat.mockImplementation(async () => {
+    throw notFound()
+  })
+  lstat.mockImplementation(async (filePath: string) => {
     if (filePath !== onShare) {
       throw notFound()
     }
-    return { mtimeMs: 1_000, ctimeMs, size: 5, ino: 42 }
+    return { mtimeMs: 1_000, ctimeMs, size: 5, ino: 42, isSymbolicLink: () => false }
   })
 
   const before = await readWorktreePathsDiffStamp(worktree, [gitPath])
   ctimeMs = 3_000
   const after = await readWorktreePathsDiffStamp(worktree, [gitPath])
+
+  expect(before).not.toBeNull()
+  expect(after?.value).not.toBe(before?.value)
+})
+
+it('invalidates a working-tree diff stamp when a symlink target changes', async () => {
+  const worktree = '/tmp/repo'
+  const linkFile = '/tmp/repo/current.json'
+  const notFound = () => Object.assign(new Error('missing'), { code: 'ENOENT' })
+  let target = 'missing-a.json'
+
+  readFile.mockImplementation(async (filePath: string) => {
+    if (/[\\/]HEAD$/.test(filePath)) {
+      return 'a'.repeat(40)
+    }
+    throw notFound()
+  })
+  stat.mockImplementation(async () => {
+    throw notFound()
+  })
+  lstat.mockImplementation(async (filePath: string) => {
+    if (filePath !== linkFile) {
+      throw notFound()
+    }
+    return { mtimeMs: 1_000, ctimeMs: 2_000, size: target.length, ino: 42, isSymbolicLink: () => true }
+  })
+  readlink.mockImplementation(async (filePath: string) => {
+    if (filePath !== linkFile) {
+      throw notFound()
+    }
+    return target
+  })
+
+  const before = await readWorktreePathsDiffStamp(worktree, ['current.json'])
+  target = 'missing-b.json'
+  const after = await readWorktreePathsDiffStamp(worktree, ['current.json'])
 
   expect(before).not.toBeNull()
   expect(after?.value).not.toBe(before?.value)

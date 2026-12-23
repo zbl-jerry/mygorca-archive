@@ -26,7 +26,8 @@ describe('readWorkingTreeFile symlink handling', () => {
     expect(blob).toEqual({
       content: 'prod.json',
       isBinary: false,
-      exists: true
+      exists: true,
+      isSymlink: true
     })
   })
 
@@ -40,7 +41,8 @@ describe('readWorkingTreeFile symlink handling', () => {
     expect(blob).toEqual({
       content: 'missing-target.txt',
       isBinary: false,
-      exists: true
+      exists: true,
+      isSymlink: true
     })
   })
 })

@@ -36,6 +36,8 @@ export type GitBlobReadResult = {
   lfsPointer?: string
   /** Past MAX_GIT_SHOW_BYTES: left unread and reported binary, so older diff readers stay safe. */
   tooLarge?: boolean
+  /** Working-tree symlink whose content is the link target path rather than an editable file. */
+  isSymlink?: boolean
 }
 
 const TOO_LARGE_BLOB: GitBlobReadResult = {
@@ -282,7 +284,7 @@ export async function readWorkingTreeFile(
     // Git tracks symlinks as their target path text rather than the dereferenced file body.
     try {
       const linkTarget = await readlink(filePath)
-      return { content: linkTarget, isBinary: false, exists: true }
+      return { content: linkTarget, isBinary: false, exists: true, isSymlink: true }
     } catch {
       return { content: '', isBinary: false, exists: true, failed: true }
     }
