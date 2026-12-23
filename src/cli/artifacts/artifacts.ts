@@ -195,7 +195,9 @@ const ARTIFACT_COMMANDS: Record<string, CommandHandler> = {
       }
     )
     const value = await requireOperation(ctx, response.result)
-    printResult({ ...response, result: value }, ctx.json, formatArtifactListPage)
+    printResult({ ...response, result: value }, ctx.json, (page) =>
+      formatArtifactListPage(page, cloudOptions(ctx).apiUrl)
+    )
   },
   'artifacts share': async (ctx) => {
     await rejectArtifactRemoteSelectionFlags(ctx)
