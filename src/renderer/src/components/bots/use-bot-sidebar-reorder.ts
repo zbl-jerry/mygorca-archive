@@ -66,9 +66,11 @@ export function useBotSidebarReorder(
   showOrder: (ids: readonly string[]) => void,
   groupedDrag?: FolderDrag
 ) {
+  // Folder drops supply their own marker and order, so the floating drag has no flat slots.
+  const flatEntries = folderDrag ? null : entries
   const botIdsByBucket = useMemo(
-    () => new Map([[ROOT_PROJECT_GROUP_HEADER_BUCKET, entries.map(({ id }) => id)]]),
-    [entries]
+    () => new Map([[ROOT_PROJECT_GROUP_HEADER_BUCKET, flatEntries?.map(({ id }) => id) ?? []]]),
+    [flatEntries]
   )
   const folders = groupedDrag?.layout.folders
   const folderDrag = canReorder ? groupedDrag : undefined
