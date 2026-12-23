@@ -219,8 +219,11 @@ export async function commitMobileInputFloorClaim(
 
 export function getTerminalSendGuardRefusedReason(
   error: unknown
-): 'no-agent' | 'permission' | 'approval-unseen' | undefined {
+): 'no-agent' | 'permission' | 'approval-unseen' | 'agent-exited' | undefined {
   const message = error instanceof Error ? error.message : String(error)
+  if (message.includes('terminal_guard_agent_exited')) {
+    return 'agent-exited'
+  }
   if (message.includes('terminal_guard_permission')) {
     return 'permission'
   }
