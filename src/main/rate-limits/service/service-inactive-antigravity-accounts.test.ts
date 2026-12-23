@@ -344,7 +344,11 @@ describe.skipIf(process.platform === 'win32' || process.platform === 'darwin')(
         { accountId: 'carol', status: 'old-agy' }
       ])
       // A failed `agy --version` is a failed read, not an old agy.
-      dummyRunner.verifyVersion.mockResolvedValueOnce({ supported: false, version: null })
+      dummyRunner.verifyVersion.mockResolvedValueOnce({
+        supported: false,
+        version: null,
+        timedOut: false
+      })
       await harness.rateLimits.fetchInactiveAntigravityAccountsOnOpen()
       expect(await readStatuses(harness.rateLimits)).toEqual([
         { accountId: 'bob', status: 'failed' },

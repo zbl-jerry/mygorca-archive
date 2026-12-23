@@ -147,6 +147,25 @@ it('spawns nothing when agy is not on PATH', async () => {
   expect(limits.usageMetadata?.failureKind).toBe('cli-unavailable')
 })
 
+it('reports a timed-out host version probe as a timeout, not an outdated agy', async () => {
+  const spawnedArgs: (readonly string[] | undefined)[] = []
+  const limits = await fetchAntigravityRateLimits({
+    ...hostProbe,
+    resolveCommand: async () => '/usr/local/bin/agy',
+    runCommand: async (spec) => {
+      spawnedArgs.push(spec.args)
+      return { code: null, signal: null, stdout: '', stderr: '', timedOut: true }
+    }
+  })
+
+  expect(spawnedArgs).toEqual([['--version']])
+  expect(limits.status).toBe('error')
+  expect(limits.usageMetadata?.failureKind).toBe('usage-unavailable')
+  expect(limits.error).toBe(
+    'Antigravity usage is not available. The Antigravity CLI did not answer in time.'
+  )
+})
+
 it('discovers native Windows agy in LOCALAPPDATA when absent from PATH and scrubs lowercase updater env', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'agy-win-discovery-'))
   try {
