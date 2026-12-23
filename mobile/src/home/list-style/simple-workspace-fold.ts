@@ -30,7 +30,8 @@ function isFoldableWorkspace(row: Worktree, view: WorktreeRowView): boolean {
     row.isPinned ||
     row.unread ||
     row.liveTerminalCount > 0 ||
-    (row.agents?.length ?? 0) > 0
+    (row.agents?.length ?? 0) > 0 ||
+    (row.emptyChatAgentTypes?.length ?? 0) > 0
   )
 }
 

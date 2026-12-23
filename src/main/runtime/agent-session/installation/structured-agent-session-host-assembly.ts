@@ -181,6 +181,7 @@ export async function installOnJournal(
     endPooledRunPart: (sessionId, workload) =>
       store.updateRecord(sessionId, { kind: 'pooled-run-part-ended', workload })
   })
+  const stopTabs = store.onRecordsChanged((_, changed) => changed && deps.onSessionTabsChanged?.())
   const stopCodexProofPruning = store.onRecordsChanged(pruneSharedCodexProofs)
   if (deps.attentionDelivery) {
     const installed = host
@@ -219,6 +220,7 @@ export async function installOnJournal(
   let detachCatalog: (() => void) | undefined
   const stopOwnedWork = (): Promise<void> => {
     stopAccountRecovery?.()
+    stopTabs()
     stopCodexProofPruning()
     turnAttention?.stop()
     stopTurnAttention?.()

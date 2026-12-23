@@ -26,6 +26,9 @@ import {
 } from './runtime-worktree-summary-paths'
 import type { RuntimeTerminalTitleEvidence } from './runtime-worktree-ps-activity'
 import type { RuntimeWorktreeAgentSource } from './runtime-worktree-agent-source'
+import type { StructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-host'
+import { agentSessionStatusSleptAt } from '../../../../shared/agent-session/view/agent-session-status-slept-at'
+import { structuredAgentSessionTabId } from '../../../../shared/agent-session/view/chat-pane-address'
 import { structuredAgentSessionIdFromTabId } from '../../../../shared/agent-session/view/structured-agent-session-tab-id'
 import {
   formatOrcaSessionAddress,
@@ -110,6 +113,7 @@ export function runtimeWorktreeAgentRowNames<T extends Pick<RuntimeWorktreeAgent
 
 export function attachRuntimeWorktreeAgentRows(args: {
   summaries: Map<string, RuntimeWorktreePsSummary>
+  chatHost?: StructuredAgentSessionHost | null
   rowSources: ReadonlyMap<string, RuntimeWorktreeAgentSource>
   terminalTitleEvidenceByRow: ReadonlyMap<
     RuntimeWorktreePsSummary,
@@ -128,8 +132,12 @@ export function attachRuntimeWorktreeAgentRows(args: {
   const { rowSources } = args
   const now = Date.now()
   const rowsBySummary = new Map<RuntimeWorktreePsSummary, RuntimeWorktreeAgentRow[]>()
+  const listedChats = new Set<string>()
   const forked = runtimeWorktreeAgentRowForked()
   for (const source of rowSources.values()) {
+    if (source.structuredHost && source.tabId) {
+      listedChats.add(source.tabId)
+    }
     const { worktreeId } = source
     if (!worktreeId) {
       continue
@@ -202,6 +210,34 @@ export function attachRuntimeWorktreeAgentRows(args: {
       rows.push(row)
     } else {
       rowsBySummary.set(summary, [row])
+    }
+  }
+  // A visible tab can precede its first turn. Keep it out of unread, completion and agent counts.
+  const { chatHost } = args
+  if (chatHost) {
+    const emptyByWorkspace = new Map<RuntimeWorktreePsSummary, Set<string>>()
+    for (const sessionId of chatHost.deps.store.listVisibleSessionIds()) {
+      const chat = chatHost.readStatusSummary(sessionId)
+      if (
+        chat?.status !== null ||
+        agentSessionStatusSleptAt(chat) !== null ||
+        listedChats.has(structuredAgentSessionTabId(sessionId))
+      ) {
+        continue
+      }
+      const summary = args.getSummary(chat.workspaceId, connectionEvidenceHostId(null))
+      if (!summary || summary.botHome || summary.botOwner || summary.bot) {
+        continue
+      }
+      const kinds = emptyByWorkspace.get(summary)
+      if (kinds) {
+        kinds.add(chat.agent)
+      } else {
+        emptyByWorkspace.set(summary, new Set([chat.agent]))
+      }
+    }
+    for (const [summary, kinds] of emptyByWorkspace) {
+      summary.emptyChatAgentTypes = [...kinds]
     }
   }
   for (const [summary, rows] of rowsBySummary) {
