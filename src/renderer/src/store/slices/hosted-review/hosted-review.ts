@@ -8,7 +8,8 @@ import type {
 } from '../../../../../shared/source-control/hosted-review/hosted-review-contracts'
 import {
   invalidateFailedBitbucketReadiness,
-  retainFailedBitbucketReadiness
+  retainFailedBitbucketReadiness,
+  needsBitbucketReadiness
 } from './bitbucket-readiness-failure'
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import type { AppState } from '../../types'
@@ -148,11 +149,7 @@ export const createHostedReviewSlice: StateCreator<AppState, [], [], HostedRevie
     const linkedRefetch = shouldRefetchForLinkedHint(cached, hintKey)
     const scopedResultRefetch = shouldRefetchGitHubScopedResultForNoHint(cached, hintKey)
     const staleMergedHeadRefetch = isStaleMergedGitHubReviewForHead(cached, options?.currentHeadOid)
-    const needsMergeability =
-      options?.active &&
-      cached?.data?.provider === 'bitbucket' &&
-      (cached.data.state === 'open' || cached.data.state === 'draft') &&
-      !cached.data.bitbucketMergeability
+    const needsMergeability = options?.active && needsBitbucketReadiness(cached?.data)
     const needsRefetch =
       linkedRefetch || scopedResultRefetch || staleMergedHeadRefetch || needsMergeability
     if (!options?.userRefresh && !options?.force && !needsRefetch && isFreshHostedReview(cached)) {
@@ -308,11 +305,7 @@ export const createHostedReviewSlice: StateCreator<AppState, [], [], HostedRevie
     if (inflightRequest && canJoinHostedReviewFlight(inflightRequest, options)) {
       return settleForCaller(
         inflightRequest.promise.then((review) =>
-          options?.active &&
-          !inflightRequest.active &&
-          review?.provider === 'bitbucket' &&
-          (review.state === 'open' || review.state === 'draft') &&
-          !review.bitbucketMergeability
+          options?.active && !inflightRequest.active && needsBitbucketReadiness(review)
             ? get().fetchHostedReviewForBranch(repoPath, branch, options)
             : review
         )

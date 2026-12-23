@@ -62,3 +62,11 @@ export function retainFailedBitbucketReadiness(entry: Entry, previous: Entry | u
     data: entry.data ? withoutReadiness(entry.data) : null
   }
 }
+
+export function needsBitbucketReadiness(review: HostedReviewInfo | null | undefined): boolean {
+  return (
+    review?.provider === 'bitbucket' &&
+    (review.state === 'open' || review.state === 'draft') &&
+    !review.bitbucketMergeability
+  )
+}
