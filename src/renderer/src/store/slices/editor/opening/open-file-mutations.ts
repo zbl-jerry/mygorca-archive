@@ -195,8 +195,13 @@ export function createOpenFileMutations(
       }
     },
 
-    setExternalMutation: (fileId, mutation) =>
-      set((s) => updateEditorBuffer(s, fileId, { externalMutation: mutation ?? undefined })),
+    setExternalMutation: (fileId, mutation, signature) =>
+      set((s) =>
+        updateEditorBuffer(s, fileId, {
+          externalMutation: mutation ?? undefined,
+          observedDiskChange: mutation === 'changed' ? { signature } : undefined
+        })
+      ),
 
     setLastKnownDiskSignature: (fileId, signature) =>
       set((s) => updateEditorBuffer(s, fileId, { lastKnownDiskSignature: signature })),

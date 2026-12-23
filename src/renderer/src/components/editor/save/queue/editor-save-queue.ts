@@ -179,6 +179,8 @@ export function createEditorSaveQueue(store: AppStoreApi): EditorSaveQueue {
       connectionId || liveFile.runtimeEnvironmentId?.trim() ? SELF_WRITE_REMOTE_TTL_MS : undefined
     )
     let writeResult: FileWriteResult
+    // A host that already has the draft can finish the comparison without calling beforeSend.
+    let changeAtSend = liveFile.observedDiskChange
     try {
       writeResult = await writeEditorSave(
         fileContext,
@@ -188,7 +190,7 @@ export function createEditorSaveQueue(store: AppStoreApi): EditorSaveQueue {
         precondition,
         // Remote host checks await; a discard during them must still prevent the write.
         () => {
-          assertWriterCurrent()
+          changeAtSend = assertWriterCurrent().observedDiskChange
           if (discarded()) {
             throw new EditorSaveDiscardedError()
           }
@@ -228,8 +230,12 @@ export function createEditorSaveQueue(store: AppStoreApi): EditorSaveQueue {
       recordViewIds,
       operation.file,
       contentToSave,
-      discarded()
+      discarded(),
+      changeAtSend
     )
+    if (settledViewIds === 'blocked-stale') {
+      return 'blocked-stale'
+    }
     if (settledViewIds.length === 0) {
       return 'written'
     }
