@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { BOT_WORK_KINDS } from '../../../../shared/bots/bot-change-scope'
+import { BOT_CHAT_TREE_KINDS } from '../../../../shared/bots/bot-change-scope'
 import { useShallow } from '@/store/shallow'
 import { useAppStore } from '@/store'
 import { useAppStoreFields } from '@/store/use-app-store-keys'
@@ -20,6 +20,7 @@ import { copyUtf16SuffixToOwnedString } from '../../../../shared/text/owned-utf1
 import { createBotHostRead, useBotHostRead, type BotHostReadState } from './use-bot-host-read'
 import { useBotHostReadState } from './use-bot-host-read-state'
 import { onBotDocumentVisibilityChange } from './bot-visibility-listener'
+import { useBotChatTreeSnoozeWake } from './use-bot-chat-tree-snooze-wake'
 import { onBotsChanged } from '@/lib/bots-changed-window-event'
 import { sharedBotHostOf } from '@/runtime/hosts/shared-bot-hosts/shared-bot-host-catalog'
 import { withViewerChatTabs } from '../../../../shared/bots/bot-sidebar-chat-groups'
@@ -58,7 +59,7 @@ const chatTreeRead = createBotHostRead<BotChatTreeRead>(
   'bots.chatTree',
   (result: BotChatTreeRead) => result,
   'Failed to read bot chats:',
-  BOT_WORK_KINDS,
+  BOT_CHAT_TREE_KINDS,
   CHAT_TREE_MIN_READ_GAP_MS,
   KEPT_CHAT_TREES,
   {
@@ -272,19 +273,15 @@ export function useBotChatTree(bot: Bot | null): BotChatTree {
           ...chat,
           // The host can't see this client's acks, so unread is read against them here.
           unread: turnDone ? (ackOf.get(turnDone.paneKey) ?? 0) < turnDone.at : chat.unread,
-          ...(loaded
-            ? {
-                finished: mergeShownFinished(chat.finished, loaded, runningKeys)
-              }
-            : {})
+          ...(loaded ? { finished: mergeShownFinished(chat.finished, loaded, runningKeys) } : {})
         }
       })
     )
   }, [read, byChat, turnPanes, acks, sharedHome, localTabs])
   const loading = useRef(new Set<string>())
-
   const hostId = bot?.hostId ?? null
   const botId = bot?.id ?? null
+  useBotChatTreeSnoozeWake(chatTreeRead, hostId, botId, read?.itemNeedsYouWakeAt)
   const loadMore = useCallback(
     (chatId: string) => {
       if (!hostId || !botId || loading.current.has(chatId)) {
@@ -319,6 +316,9 @@ export function useBotChatTree(bot: Bot | null): BotChatTree {
     workspaceChats: read?.workspaceChats ?? NO_WORKSPACES,
     ...(read?.workspaceChatsByHost ? { workspaceChatsByHost: read.workspaceChatsByHost } : {}),
     ...(read?.workspaceTasks ? { workspaceTasks: read.workspaceTasks } : {}),
+    ...(read?.itemNeedsYouWakeAt !== undefined
+      ? { itemNeedsYouWakeAt: read.itemNeedsYouWakeAt }
+      : {}),
     loadMore,
     state,
     refreshFailed,
@@ -332,14 +332,10 @@ export function useBotChatTree(bot: Bot | null): BotChatTree {
  *  workers under Home Chat (`botOwnChatTree`). What needs the owner reads `useBotChatTree`. */
 export function useBotOwnChatTree(bot: Bot | null): BotChatTree {
   const tree = useBotChatTree(bot)
+  const { chats, workspaceChats, workspaceChatsByHost } = tree
   const own = useMemo(
-    () =>
-      botOwnChatTree({
-        chats: tree.chats,
-        workspaceChats: tree.workspaceChats,
-        workspaceChatsByHost: tree.workspaceChatsByHost
-      }),
-    [tree.chats, tree.workspaceChats, tree.workspaceChatsByHost]
+    () => botOwnChatTree({ chats, workspaceChats, workspaceChatsByHost }),
+    [chats, workspaceChats, workspaceChatsByHost]
   )
   return own.chats === tree.chats ? tree : { ...tree, ...own }
 }
