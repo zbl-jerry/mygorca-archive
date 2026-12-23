@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { formatNativeChatFileReference } from '../native-chat/input/composer/agent-image-paste'
 import {
   botGroupAudience,
+  botGroupDraftAudience,
   botGroupQuotedReplyDraft,
   botGroupReplyDraft,
   botGroupReplyMentions
 } from './bot-group-mentions'
 import { BotFailureError } from './bot-failure-copy'
+import { botGroupPostReach } from './bot-group-post-reach'
 import type { BotGroup } from './bot-group-schema'
 
 const bots = [
@@ -90,23 +92,31 @@ describe('file references beside quoted prose', () => {
   })
 })
 
-it('keeps a header reply addressed to the shorter name without losing extra mentions', () => {
-  const roster = [
-    { id: 'bot-alice', name: 'Code' },
-    { id: 'bot-bob', name: 'Code Review' }
-  ]
-  const reply = botGroupReplyDraft('bot-alice', 'review this patch', group, roster)
-  expect(botGroupAudience(reply, group, roster)).toEqual(['bot-alice'])
-  expect(reply).toBe('@Code, review this patch')
-  const typedLater = `${botGroupReplyDraft('bot-alice', '', group, roster)}review this patch`
-  expect(botGroupAudience(typedLater, group, roster)).toEqual(['bot-alice'])
-  const remoteMembers = [{ environmentId: 'host', botId: 'other', name: 'Code,' }]
-  const room = { ...group, remoteMembers }
-  const collision = botGroupReplyDraft('bot-alice', 'review this patch', room, roster)
-  expect(botGroupAudience(collision, room, roster)).toEqual(['bot-alice'])
-  const extra = botGroupReplyDraft('bot-alice', 'ask @Code Review', group, roster)
-  expect(extra).toBe('@Code, ask @Code Review')
-  expect(botGroupAudience(extra, group, roster)).toEqual(['bot-alice', 'bot-bob'])
+it('keeps the chosen recipient when the draft completes a longer room name', () => {
+  const room = {
+    ...group,
+    remoteMembers: [
+      { environmentId: 'host', botId: 'review', name: 'Alice Review' },
+      { environmentId: 'host', botId: 'comma', name: 'Alice, Review' }
+    ]
+  }
+  const draft = botGroupReplyDraft('bot-alice', 'review this with @Bob', group, bots)
+  expect(botGroupDraftAudience(draft, room, bots)).toEqual({
+    addressed: true,
+    ids: ['bot-alice', 'bot-bob']
+  })
+  expect(botGroupAudience(draft, room, bots)).toEqual(['bot-alice', 'bot-bob'])
+  expect(botGroupAudience('@Alice Review this', room, bots)).toEqual(['remote:host:review'])
+  const block = botGroupReplyDraft('bot-alice', '> @Alice Review', group, bots)
+  expect(botGroupPostReach(block, 0, room, bots)).toEqual({
+    audience: ['bot-alice']
+  })
+  const picked = botGroupReplyDraft('bot-alice', '', room, bots)
+  expect(botGroupPostReach(`${picked}    /compact example`, 0, room, bots)).toEqual({
+    audience: ['bot-alice']
+  })
+  const quoted = botGroupQuotedReplyDraft('bot-alice', 'Review this', room, bots)
+  expect(botGroupAudience(quoted ?? '', room, bots)).toEqual(['bot-alice'])
 })
 
 describe('botGroupQuotedReplyDraft', () => {
