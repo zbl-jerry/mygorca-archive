@@ -410,7 +410,8 @@ export function NativeChatMarkdown({
               ? withoutPendingNativeChatVisualDirectiveTail(shownContent)
               : shownContent
           }
-          math
+          // Off for text the person typed or pasted, where `$` is shell or prices, not formulas.
+          math={props.math ?? true}
           extension={extension}
           fileLinkExists={fileLinkExists}
           fileLinkWindowsHost={fileLinkWindowsHost}
