@@ -25,6 +25,7 @@ import { activeRpcDesktopBridgeRequester } from '../desktop-browser-bridge/deskt
 import { admitRpcRequest } from './dispatch/rpc-request-admission-prologue'
 import { resolveOrcadFeatureRequirement, rpcMethodFeatureWait } from './startup/orcad-readiness'
 import { LazyRpcMethodLoader, type LazyRpcMethodGroup } from './lazy-rpc-method-group'
+import { trackOrchestrationRequest } from '../orchestration/pending-orchestration-requests'
 import { traceTrackedRpcCall } from '../../observability/slow-rpc-trace'
 
 export type DispatcherOptions = {
@@ -207,7 +208,14 @@ export class RpcDispatcher {
     return loadPending ? loadPending.then(runAdmit) : runAdmit()
   }
 
-  private async invokeUnary(
+  private invokeUnary(
+    call: AdmittedUnaryCall,
+    options?: RpcDispatchStreamingOptions
+  ): Promise<unknown> {
+    return trackOrchestrationRequest(call.request.method, this.runUnary(call, options))
+  }
+
+  private async runUnary(
     { request, method, params, caller }: AdmittedUnaryCall,
     options: RpcDispatchStreamingOptions | undefined
   ): Promise<unknown> {
