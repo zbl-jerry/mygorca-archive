@@ -10,6 +10,9 @@ import { retireReplacedPaneBinding } from '../../../ipc/pty/pane/pane-owner-repl
 import { stopAgentPaneWithOptionalCodexAccountPrep } from '../../../ipc/pty/host-env/codex-restart-runtime'
 import { makePaneKey } from '../../../../shared/workspace-layout/stable-pane-id'
 import type { AgentSessionResumeClaim } from './agent-session-resume-claims'
+import { stillCurrentLater, stillCurrentNow } from './restart-still-current'
+import { structuredResumeAllowed } from './restart-structured-ownership'
+import { paneRestartCreateGuard, paneRestartWorker, paneTerminalTab } from './restart-pane-parts'
 import { personWorkspacePartition } from '../../../../shared/workspace-session/teammate-homes-session-partition'
 import type { RuntimePtyWorktreeRecord } from '../../terminal/records/runtime-terminal-state-records'
 import type {
@@ -59,20 +62,16 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
       // Resolved before the stop, so nothing after it can leave the pane without its agent.
       const { providerSession } = session
       const ownPaneKey = makePaneKey(tabId, leafId)
-      const worker = session.alreadyAtRest
-        ? (session.worker ??
-          this.capturePaneRestartWorker({
-            pty,
-            paneKey: ownPaneKey,
-            agent: session.agent,
-            session: providerSession
-          }))
-        : manual
-          ? session.worker
-          : undefined
+      const worker = paneRestartWorker(session, pty, ownPaneKey, (pane) =>
+        this.capturePaneRestartWorker(pane)
+      )
       const resume = await this.resolvePaneRestart(pty, session)
       if (!resume) {
         return { ok: false, reason: 'no_resume_command' }
+      }
+      // A chat's own resume names its conversation directly, past the terminal input checks.
+      if (session.keepLaunchModel && !(await structuredResumeAllowed(resume.command, this))) {
+        return { ok: false, reason: 'busy' }
       }
       const resumed = providerSession ? { agent: session.agent, providerSession } : null
       // Held from before the live-pane check, so no other resume can start this conversation
@@ -95,7 +94,10 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
       if (await liveElsewhere()) {
         return refuse(manual ? 'shared_session' : 'busy')
       }
-      const wasActive = this.paneWasActive(pty.worktreeId, tabId, leafId)
+      const paneTab = () =>
+        paneTerminalTab(this.mobileSessionTabsByWorktree.get(pty.worktreeId), tabId, leafId)
+      const shownTab = paneTab()
+      const wasActive = shownTab?.type === 'terminal' && shownTab.isActive === true
       // Before stillCurrent (the last awaited check) and the stop, whose exit clears the hook rows:
       // a failed replacement still resumes from it.
       const resumeRecord = await this.sleepResumeRecords
@@ -108,16 +110,15 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
       if (seedCapture.busy) {
         return refuse(manual ? 'history_unavailable' : 'busy')
       }
-      if (
-        !(await Promise.resolve()
-          .then(stillCurrent)
-          .catch(() => false))
-      ) {
-        return refuse(manual ? 'foreground_unverified' : 'busy')
-      }
-      // A conversation started outside Orca holds no claim; it may have appeared during that await.
-      if (await liveElsewhere()) {
-        return refuse(manual ? 'shared_session' : 'busy')
+      // Asked together, so neither answer waits out the other's await; a conversation
+      // started outside Orca holds no claim and may have appeared since the first check.
+      const holderAppeared = this.providerSessionHolderWatch(resumed, ownPaneKey)
+      const [wanted, elsewhere] = await Promise.all([
+        stillCurrentLater(stillCurrent),
+        liveElsewhere()
+      ])
+      if (!wanted || elsewhere) {
+        return refuse(manual ? (wanted ? 'shared_session' : 'foreground_unverified') : 'busy')
       }
       const checkBeforeStop = (): AgentPaneRestartRefusal | null => {
         if (isHostStoppingOrShuttingDown() || this.ptyController !== ptyController) {
@@ -132,13 +133,19 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
         ) {
           return 'not_local'
         }
+        // Asked again at the stop, where only a synchronous refusal counts: a cancel may land during the awaits since.
+        if (stillCurrentNow(stillCurrent) === false) {
+          return manual ? 'foreground_unverified' : 'busy'
+        }
         if (manual && session.agent === 'codex' && !ptyController.prepareCodexAccountRestart) {
           return 'restart_unavailable'
         }
         if (manual && !this.isRestoredPaneBoundTo(paneRef, ptyId)) {
           return 'saved_layout_differs'
         }
+        // A holder that appeared during the concurrent checks was not in their sample.
         return (
+          (holderAppeared() ? (manual ? 'shared_session' : 'busy') : null) ??
           this.restartRefusalBeforeStop(current) ??
           manual?.beforeStop() ??
           (beforeStop(current) ? null : 'busy')
@@ -201,13 +208,11 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
           // Another terminal or a close took the pane meanwhile: nothing is left to resume.
           return refuse('create_failed')
         }
-        const assertCreate = () => {
-          if (manual?.current() === false) {
-            throw new Error('pane_restart_superseded')
-          }
-          worker?.assertCreate()
-        }
+        const assertCreate = paneRestartCreateGuard(manual, worker)
         assertCreate()
+        // A chat stays a chat: the new terminal keeps the pane's view, as changed during the stop if its tab is left.
+        const viewTab = paneTab() ?? shownTab
+        const viewMode = viewTab?.type === 'terminal' ? viewTab.viewMode : undefined
         const prompt = (manual ? !manual.busy : stopResult.keptOldAccount)
           ? undefined
           : session.followupPrompt
@@ -247,6 +252,7 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
             launchRuntime: resume.launchRuntime,
             ...(resumed ? { resumeProviderSession: resumed.providerSession } : {}),
             spawnIntent: 'user-resume',
+            ...(viewMode ? { viewMode } : {}),
             presentation: 'background',
             identity: { tabId, leafId },
             ...(seedCapture.historySeed ? { historySeed: seedCapture.historySeed } : {}),

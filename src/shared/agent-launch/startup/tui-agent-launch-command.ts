@@ -18,6 +18,7 @@ import {
 import type { AgentLaunchProfileSettings } from '../choices/tui-agent-launch-defaults'
 import { readLaunchPermissionChoice } from '../permissions/tui-agent-permission-choice'
 import type { SessionOptionValue } from '../../native-chat/input/native-chat-session-options'
+import { resumeLaunchRecord } from './launch-model-placement'
 import { insertBeforeAgentArgTerminator } from '../../agent-session/options/launch/agent-session-option-agent-args'
 import { getTuiAgentLaunchCommand, TUI_AGENT_CONFIG } from '../catalog/tui-agent-config'
 import {
@@ -74,7 +75,13 @@ export type ResolvedAgentLaunchCommand =
   | {
       ok: true
       command: string
-      resumeLaunch: { agentCommand: string; agentArgs?: string }
+      resumeLaunch: {
+        agentCommand: string
+        agentArgs?: string
+        launchModelArgs?: string
+        launchModelCommand?: string
+        launchModelAgentArgs?: string
+      }
       appliedSessionOptions: Record<string, SessionOptionValue>
       startupEnv?: Readonly<Record<string, string>>
     }
@@ -190,21 +197,19 @@ export function resolveAgentLaunchCommand(args: {
     ...getAgentResumeLaunchModelArgs(args.agent, resolvedOptions.args),
     ...(resolvedOptions.permissionArgs ?? [])
   ]
-  const resumeArgs = render(
-    insertBeforeAgentArgTerminator(args.agent, keptTokens, resumeOptionArgs)
-  )
   return {
     ok: true,
     command: withArgs(render(launchTokens), launchHead),
-    resumeLaunch: {
-      agentCommand: withArgs(resumeArgs),
-      ...(keptTokens.length !== rawTokens.length ||
-      keptTokens.some((token, index) => token !== rawTokens[index]) ||
-      resolvedOptions.permissionArgs ||
-      resumeOptionArgs.length > 0
-        ? { agentArgs: resumeArgs }
-        : {})
-    },
+    resumeLaunch: resumeLaunchRecord({
+      agent: args.agent,
+      keptTokens,
+      raw: { ...trailingTokens, text: args.agentArgs?.trim() ?? '' },
+      resumeOptionArgs,
+      replacesPermission: Boolean(resolvedOptions.permissionArgs),
+      launchArgs: resolvedOptions.args,
+      render,
+      withArgs
+    }),
     appliedSessionOptions: resolvedOptions.appliedValues,
     ...(args.suppressStartupUpdatePrompt && STARTUP_UPDATE_PROMPT_SUPPRESSION_ENV[args.agent]
       ? { startupEnv: STARTUP_UPDATE_PROMPT_SUPPRESSION_ENV[args.agent] }

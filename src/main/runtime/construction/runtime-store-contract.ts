@@ -2,6 +2,8 @@ import type { Store } from '../../persistence/loading-store/store'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
 import type { VoiceSettings } from '../../../shared/speech/speech-types'
 
+type PickedSettingKey = 'nativeChatAgentAutoRestart' | 'terminalAgentExitResumePrompt' | 'theme'
+
 export type RuntimeStore = {
   getRepos: Store['getRepos']
   getSshTargets?: Store['getSshTargets']
@@ -146,7 +148,7 @@ export type RuntimeStore = {
   removeSparsePreset?: Store['removeSparsePreset']
   getMobileClientTabSelections?: Store['getMobileClientTabSelections']
   setMobileClientTabSelections?: Store['setMobileClientTabSelections']
-  getSettings(): {
+  getSettings(): Partial<Pick<GlobalSettings, PickedSettingKey>> & {
     agentCliUpdateMode?: GlobalSettings['agentCliUpdateMode']
     checkAgentCliUpdates?: boolean
     agentCliAutoUpdateDefault?: GlobalSettings['agentCliAutoUpdateDefault']
@@ -219,7 +221,6 @@ export type RuntimeStore = {
     terminalScopeHistoryByWorktree?: GlobalSettings['terminalScopeHistoryByWorktree']
     terminalScrollbackRows?: GlobalSettings['terminalScrollbackRows']
     terminalWordSeparator?: GlobalSettings['terminalWordSeparator']
-    theme?: GlobalSettings['theme']
     terminalThemeDark?: GlobalSettings['terminalThemeDark']
     terminalThemeLight?: GlobalSettings['terminalThemeLight']
     terminalUseSeparateLightTheme?: GlobalSettings['terminalUseSeparateLightTheme']

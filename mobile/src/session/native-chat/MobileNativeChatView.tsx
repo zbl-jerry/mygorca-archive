@@ -115,6 +115,8 @@ export function MobileNativeChatView({
   onMicPressOut,
   inputLockReason,
   hostOutage = null,
+  agentNotice = null,
+  agentExited = false,
   sendErrorMessage,
   onClearSendError,
   onDismissSendError,
@@ -155,8 +157,7 @@ export function MobileNativeChatView({
   const styles = useThemedStyles(stylesSheet)
   const t = useMobileTranslation()
   const insets = useSafeAreaInsets()
-  const bottomPad = keyboardInset > 0 ? keyboardInset + insets.bottom : insets.bottom
-  const rootStyle = [styles.root, { paddingBottom: bottomPad }]
+  const rootStyle = [styles.root, { paddingBottom: insets.bottom + Math.max(0, keyboardInset) }]
   const { fontScale, pinchGesture } = useMobileNativeChatPinchGesture()
   const { font, lineSpacing } = useNativeChatTextSettings()
 
@@ -195,6 +196,7 @@ export function MobileNativeChatView({
   const offlineQueue = useMobileNativeChatOfflineQueue({
     scope: draftKey,
     inputLockReason: inputLockReason ?? null,
+    agentExited,
     held: member || (structuredActivityUi ? status !== 'ready' : waitingOnYou),
     send: onSend,
     readTargetSelection: useCallback(() => pickedTargetSelection, [pickedTargetSelection])
@@ -320,7 +322,7 @@ export function MobileNativeChatView({
       <MobileNativeChatInputLockStatus
         lockReason={offlineQueue.lockReason}
         waitingText={composerPlaceholder}
-        hostOutage={hostOutage}
+        {...{ hostOutage, agentNotice }}
       />
       <MobileNativeChatSendErrorBanner message={banner} onDismiss={onDismissSendError} />
       <MobileNativeChatQueueAbovePromptContext value={promptShown || workerApproval.card !== null}>
@@ -346,10 +348,9 @@ export function MobileNativeChatView({
           {...{ onChangeText: onComposerTextChange, onSend: handleSend }}
           {...{ getSendCompletionGeneration, getComposerEditGeneration, inputRef, sendFollowUp }}
           steerHead={tray.steerHead}
-          {...{ agent, sessionOptions, contextUsage }}
+          {...{ agent, sessionOptions, contextUsage, dictationMode, onMicPressIn, onMicPressOut }}
           {...{ onAttachImage, onPasteImages, attachments, onRemoveAttachment }}
           {...{ isAttaching, onMicPress, micActive, micStarting, micProcessing }}
-          {...{ dictationMode, onMicPressIn, onMicPressOut }}
           {...offlineQueue.composerLock}
           sendDisabled={!structuredActivityUi && hasPrompt}
           placeholder={composerPlaceholder}

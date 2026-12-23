@@ -49,6 +49,7 @@ export type RuntimeClientSettings = Pick<
   | 'terminalScrollOnUserInput'
   | 'terminalScrollbackRows'
   | 'terminalWordSeparator'
+  | 'terminalAgentExitResumePrompt'
   | 'defaultTaskSource'
   | 'defaultTaskViewPreset'
   | 'visibleTaskProviders'
@@ -136,7 +137,7 @@ const HOST_TERMINAL_THEME_SETTING_KEYS: readonly HostTerminalThemeSettingKey[] =
 ]
 
 /** Paired web tabs merge generic settings.update replies into local settings. Only echo bots, themes, and chat naming when edited.
- *  Scroll to Bottom on Input and pinned placement are read-only for paired clients, so update replies never carry them and web tabs keep their own. */
+ *  Scroll to Bottom on Input, the agent exit offer and pinned placement are read-only for paired clients, so update replies never carry them and web tabs keep their own. */
 export type RuntimeClientSettingsUpdateReply = Omit<
   RuntimeClientSettings,
   | HostTerminalThemeSettingKey
@@ -144,6 +145,7 @@ export type RuntimeClientSettingsUpdateReply = Omit<
   | 'antigravityChatNaming'
   | 'chatNaming'
   | 'terminalScrollOnUserInput'
+  | 'terminalAgentExitResumePrompt'
   | 'showPinnedWorktreesInGroups'
   | 'localWindowsRuntimeDefault'
 > &
@@ -172,6 +174,7 @@ export function projectRuntimeClientSettingsUpdateReply(
 ): RuntimeClientSettingsUpdateReply {
   const {
     terminalScrollOnUserInput: _terminalScrollOnUserInput,
+    terminalAgentExitResumePrompt: _terminalAgentExitResumePrompt,
     showPinnedWorktreesInGroups: _showPinnedWorktreesInGroups,
     localWindowsRuntimeDefault: _localWindowsRuntimeDefault,
     botsEnabled,
@@ -234,6 +237,7 @@ export type RuntimeClientSettingsUpdate = Pick<
   | 'nativeChatPermissionMode'
   | 'nativeChatResumeWorkOnRestart'
   | 'botFollowUps'
+  | 'nativeChatAgentAutoRestart'
   | 'nativeChatQueueFollowUps'
   | 'nativeChatCiResultLines'
   | 'prAutoRefresh'

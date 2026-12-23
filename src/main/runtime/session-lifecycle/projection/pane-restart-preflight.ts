@@ -19,6 +19,7 @@ import type { RuntimePtyWorktreeRecord } from '../../terminal/records/runtime-te
 import { OrcaRuntimeWithResumeAgentSessionInWorkspace } from './resume-agent-session-in-workspace'
 import { isLocalLivePty } from '../../terminal/identity/terminal-pane-account-match'
 import type { AgentPaneRestartResult, PaneRestartSession } from './restart-agent-pane-types'
+import { paneRestartLaunchConfig } from '../../../../shared/agent-session/lifecycle/resume/sleeping-agent-launch-config'
 
 export abstract class OrcaRuntimeWithPaneRestartPreflight extends OrcaRuntimeWithResumeAgentSessionInWorkspace {
   protected abstract captureAgentRestartHistorySeed(
@@ -150,17 +151,6 @@ export abstract class OrcaRuntimeWithPaneRestartPreflight extends OrcaRuntimeWit
 
   protected abstract readonly sleepResumeRecords: WorktreeSleepResumeRecorder
 
-  protected paneWasActive(worktreeId: string, tabId: string, leafId: string) {
-    return (
-      this.mobileSessionTabsByWorktree
-        .get(worktreeId)
-        ?.tabs.some(
-          (t) =>
-            t.type === 'terminal' && t.parentTabId === tabId && t.leafId === leafId && t.isActive
-        ) === true
-    )
-  }
-
   // Left as a slept pane is: its next view starts it afresh and resumes the conversation.
   protected async failedPaneStart(
     paneRef: { worktreeId: string; tabId: string; leafId: string },
@@ -277,11 +267,12 @@ export abstract class OrcaRuntimeWithPaneRestartPreflight extends OrcaRuntimeWit
         if (exact && workspace.connectionId) {
           return null
         }
+        const launchConfig = paneRestartLaunchConfig(session, pty)
         return providerSession
           ? this.resolveMobileSessionResumeCommand(workspace, {
               ...session,
               providerSession,
-              launchConfig: pty.launchConfig ?? undefined
+              launchConfig
             })
           : ((this.store &&
               resolveRecordedFreshAntigravityRestartCommand(
@@ -290,7 +281,11 @@ export abstract class OrcaRuntimeWithPaneRestartPreflight extends OrcaRuntimeWit
                 this.store.getSettings().disabledTuiAgents,
                 () => this.resolveAgentLaunchRuntime(workspace, session.agent)
               )) ??
-              this.resolveMobileSessionTerminalCommand(workspace, { agent: session.agent }))
+              this.resolveMobileSessionTerminalCommand(workspace, {
+                agent: session.agent,
+                // A chat's own Start new keeps its recorded command, arguments and env, as the window's does.
+                recordedLaunch: session.keepLaunchModel ? launchConfig : undefined
+              }))
       })
       .then((resume) => {
         if (exact && resume) {

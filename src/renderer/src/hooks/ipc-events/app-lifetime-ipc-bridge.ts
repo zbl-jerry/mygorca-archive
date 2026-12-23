@@ -71,14 +71,8 @@ import { registerQuitAndStopAllSessionsIpcBridge } from './native-app/quit-and-s
 import { registerBackgroundWorkerPausedIpcBridge } from './native-app/background-worker-paused-ipc-bridge'
 import { registerAppRestartRequestIpcBridge } from './native-app/app-restart-request-ipc-bridge'
 import { registerTabLifecycleIpcBridge } from './session-tabs/tab-lifecycle-ipc-bridge'
-import { registerTerminalPresentationIpcBridge } from './terminal/terminal-presentation-ipc-bridge'
-import { registerTerminalTabMountIpcBridge } from './terminal/terminal-tab-mount-ipc-bridge'
-import { registerPtySourceDisownedIpcBridge } from './terminal/pty-source-disowned-ipc-bridge'
-import { registerTerminalRequestIpcBridge } from './terminal/terminal-request-ipc-bridge'
-import { registerAgentLaunchTabIpcBridge } from '../../lib/agent-session/launch/pane/agent-launch-tab-ipc-bridge'
-import { registerTerminalPaneRevealIpcBridge } from './terminal/terminal-pane-reveal-ipc-bridge'
+import { registerTerminalIpcBridges } from './terminal/terminal-ipc-bridges'
 import { registerAgentPaneActivityIpcBridge } from '../../components/activity/paired-clients/agent-pane-activity-ipc-bridge'
-import { registerTerminalUiRoutingIpcBridge } from './terminal/terminal-ui-routing-ipc-bridge'
 import { registerUpdaterStatusIpcBridge } from './native-app/updater-status-ipc-bridge'
 import { createWorktreeEventRuntime } from './workspace-catalog/worktree-event-runtime'
 import { registerWorkspaceShortcutIpcBridge } from '../app-commands/workspace-shortcut-ipc-bridge'
@@ -267,13 +261,7 @@ export function installAppLifetimeIpcEvents(): () => void {
     })
   )
 
-  registerTerminalPresentationIpcBridge(unsubs)
-  registerTerminalTabMountIpcBridge(unsubs)
-  registerTerminalRequestIpcBridge(unsubs)
-  registerAgentLaunchTabIpcBridge(unsubs)
-  registerPtySourceDisownedIpcBridge(unsubs)
-  registerTerminalUiRoutingIpcBridge(unsubs)
-  registerTerminalPaneRevealIpcBridge(unsubs)
+  registerTerminalIpcBridges(unsubs)
   registerAgentPaneActivityIpcBridge(unsubs)
   registerSessionTabIpcBridge(unsubs)
   registerMobileAndTerminalCloseIpcBridge(unsubs, backgroundWakeDispatcher.request)
