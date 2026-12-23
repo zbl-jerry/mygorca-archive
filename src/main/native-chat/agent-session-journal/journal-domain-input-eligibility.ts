@@ -103,7 +103,7 @@ export function selectJournalEligibleQueueCard(
   picks?: JournalQueuePicks,
   takesSendNow = false,
   queueBoundary?: 'drain' | 'hold'
-): JournalDomainQueuePick & { steer: boolean; command: boolean } {
+): JournalDomainQueuePick & { steer: boolean; command: boolean; activeTurnId?: string } {
   const state = resolved ?? journalDomainInputEligibility(scope, authority)
   const none = { kind: 'selected' as const, card: null, steer: false, command: false }
   const steer = state.activeTurnId !== undefined
@@ -135,6 +135,7 @@ export function selectJournalEligibleQueueCard(
       state.context.inputHead
     ),
     steer,
+    activeTurnId: state.activeTurnId,
     command: state.activeTurnId?.startsWith('compact:') === true
   }
 }

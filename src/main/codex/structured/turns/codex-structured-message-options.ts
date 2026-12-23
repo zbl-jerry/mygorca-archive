@@ -1,9 +1,14 @@
+import * as timeout from '../../../../shared/concurrency/promise-timeout-fallback'
+import {
+  isCodexAppServerRequestError,
+  isCodexAppServerUnsupportedError
+} from '../../app-server/codex-app-server-request-error'
+import { readRecord } from '../../app-server/codex-item-field-readers'
 import { pickedSkillsInText } from '../../../../shared/agent-session/requests/structured-agent-session-send-mutation'
 import type { AgentJournalMessageItem } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import type { NativeChatBlock } from '../../../../shared/native-chat/native-chat-types'
 import type { CodexTurnHost } from './codex-structured-turn-contract'
 import { waitForPromiseWithSignal } from '../../../../shared/concurrency/abort-signal-reason'
-import { withTimeout } from '../../../../shared/concurrency/promise-timeout-fallback'
 import {
   StructuredAgentSessionInputNotAdmitted,
   type StructuredAgentSessionAdmitFreshInput
@@ -33,6 +38,107 @@ export async function resolvedCodexMessageOptions(
   return compileCodexMessageOptions(captureCodexMessageCompilerInputs(session), choices)
 }
 
+const TIER_ADMISSION_MS = 3000
+
+export async function updateCodexTurnServiceTier(
+  sessions: ReadonlyMap<string, CodexSession>,
+  input: Parameters<NonNullable<StructuredAgentSessionAdapter['updateTurnServiceTier']>>[0]
+): Promise<false | { rollback: () => Promise<void> }> {
+  const session = sessions.get(input.sessionId)
+  const { turnId, serviceTier } = input
+  if (!session) {
+    return false
+  }
+  const { connection, threadId, runningTier: previous } = session
+  const previousTier =
+    previous?.turnId === turnId
+      ? previous.serviceTier
+      : (session.appliedTurnOptions?.serviceTier ?? session.appliedTurnInputOptions?.serviceTier)
+  const current = () =>
+    sessions.get(input.sessionId) === session &&
+    !session.ended &&
+    session.connection === connection &&
+    !connection.closed &&
+    session.threadId === threadId &&
+    session.fence === input.fence &&
+    session.acquisitionGeneration === input.acquisitionGeneration &&
+    session.activeTurnIds?.size === 1 &&
+    session.activeTurnIds.has(turnId) &&
+    !session.abortedTurnIds?.has(turnId)
+  if (!previousTier || !current()) {
+    return false
+  }
+
+  const apply = async (tier: string) => {
+    try {
+      const params = { threadId, turnId, serviceTier: tier }
+      const reply = await connection.request('turn/settings/update', params)
+      const { status } = readRecord(reply)
+      return status === 'applied' || status === 'targetUnavailable' ? status : 'unknown'
+    } catch (error) {
+      return isCodexAppServerRequestError(error) || isCodexAppServerUnsupportedError(error)
+        ? 'refused'
+        : 'unknown'
+    }
+  }
+
+  const pending = { turnId, serviceTier: null }
+  const applied = { turnId, serviceTier }
+  session.runningTier = pending
+  const stillPending = () => session.runningTier === pending && current()
+  // Once admission has returned there may be no more writes to wake the queue.
+  let background = false
+  const confirmedPrevious = () => {
+    session.runningTier = previous
+    if (background) {
+      input.onTierRestored?.()
+    }
+  }
+  const restore = async () => {
+    if (stillPending() && (await apply(previousTier)) === 'applied' && stillPending()) {
+      confirmedPrevious()
+    }
+  }
+  // Bound admission separately so a late acknowledgement can still trigger compensation.
+  const request = apply(serviceTier).then((status) => {
+    if ((status === 'refused' || status === 'targetUnavailable') && stillPending()) {
+      confirmedPrevious()
+    }
+    return status === 'applied'
+  })
+  const result = await timeout.withTimeoutResult(request, TIER_ADMISSION_MS)
+  if (!result.ok) {
+    background = true
+    void request.then((changed) => (changed ? restore() : undefined))
+    return false
+  }
+  if (!result.value || !stillPending()) {
+    return false
+  }
+  session.runningTier = applied
+  return {
+    rollback: async () => {
+      if (session.runningTier === applied && current()) {
+        session.runningTier = pending
+        background = true
+        await timeout.withTimeoutResult(restore(), TIER_ADMISSION_MS)
+      }
+    }
+  }
+}
+
+function tierUnconfirmed(session: CodexSession): boolean {
+  const tier = session.runningTier
+  return tier?.serviceTier === null && session.activeTurnIds?.has(tier.turnId) === true
+}
+
+function withRunningTier(session: CodexSession, options: AgentSessionExecutionOptions | undefined) {
+  const tier = session.runningTier
+  return tier && tier.serviceTier !== null && session.activeTurnIds?.has(tier.turnId)
+    ? { ...options, serviceTier: tier.serviceTier }
+    : { ...options }
+}
+
 /** Intent belongs to this exact acquisition; catalog/readback differences are not send barriers. */
 export function readCodexAppliedInputOptions(
   session: CodexSession | undefined,
@@ -48,11 +154,12 @@ export function readCodexAppliedInputOptions(
     session.connection.closed ||
     session.fence !== input.fence ||
     session.acquisitionGeneration !== input.acquisitionGeneration ||
-    !session.appliedTurnInputOptions
+    !session.appliedTurnInputOptions ||
+    tierUnconfirmed(session)
   ) {
     return null
   }
-  const active = session.appliedTurnInputOptions
+  const active = withRunningTier(session, session.appliedTurnInputOptions)
   const requested = input.next ?? Object.fromEntries(session.options)
   return { active, next: codexMessageInputOptions(requested, active, session.appliedTurnOptions) }
 }
@@ -72,6 +179,9 @@ export function readCodexMessageSteeringInputs(
   ) {
     return { kind: 'codex-unavailable' }
   }
+  if (tierUnconfirmed(session)) {
+    return { kind: 'codex-tier-unknown' }
+  }
   const defaults: Record<string, string> = {}
   for (const key of [...CODEX_MESSAGE_CONTROL_KEYS, 'fastMode']) {
     const value = session.options.get(key)
@@ -83,8 +193,8 @@ export function readCodexMessageSteeringInputs(
     kind: 'codex',
     compiler: {
       defaults,
-      active: { ...session.appliedTurnOptions },
-      activeInput: { ...session.appliedTurnInputOptions }
+      active: withRunningTier(session, session.appliedTurnOptions),
+      activeInput: withRunningTier(session, session.appliedTurnInputOptions)
     }
   }
 }
@@ -133,7 +243,7 @@ function withPickedSkillRefresh(
       input.signal?.throwIfAborted()
       const start = performance.now()
       await waitForPromiseWithSignal(
-        withTimeout(skillReport.refresh(), budget, undefined),
+        timeout.withTimeout(skillReport.refresh(), budget, undefined),
         input.signal
       )
       budget -= performance.now() - start
