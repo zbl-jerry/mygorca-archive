@@ -1,3 +1,4 @@
+import type { JournalSendContextRetained } from './journal-domain-send-context-retained'
 import type { CodexHistoryJournalView } from '../../codex/history/journal-views/codex-history-journal-view'
 import type { CodexHistoryRead } from './journal-domain-codex-history'
 import type { ClaudeHistoryHead } from '../../claude/transcripts/claude-transcript-journal-rows'
@@ -113,6 +114,7 @@ export type JournalSqlPointRead = {
     | { kind: 'provider-activity'; fence: number }
     | { kind: 'latest-stop' }
     | { kind: 'accepted-send-unopened' }
+    | { kind: 'send-context-retained'; operationId: string; fence: number }
     | { kind: 'turn-removed'; turnId: string }
     | { kind: 'queue'; operation: JournalSqlQueueRead }
     | JournalSqlItemRead
@@ -184,6 +186,7 @@ export type JournalSqlPointReadResult =
   | { kind: 'provider-activity'; at: number | undefined }
   | { kind: 'latest-stop'; stop: JournalLatestStop | null }
   | { kind: 'accepted-send-unopened'; unopened: boolean }
+  | { kind: 'send-context-retained'; check: JournalSendContextRetained }
   | { kind: 'turn-removed'; removed: boolean }
   | { kind: 'queue'; result: JournalSqlQueueReadResult }
   | JournalSqlItemReadResult
