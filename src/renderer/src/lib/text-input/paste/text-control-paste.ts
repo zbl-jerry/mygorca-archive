@@ -21,6 +21,11 @@ import {
   type TextControlPasteResult
 } from './text-control-paste-model'
 
+const pendingTextControlPastes = new WeakMap<
+  HTMLInputElement | HTMLTextAreaElement,
+  Promise<void>
+>()
+
 export function measureTextControlPasteByteLength(
   text: string,
   options: { stopAfterBytes?: number } = {}
@@ -145,6 +150,26 @@ export async function pasteTextIntoTextControl(
   target: HTMLInputElement | HTMLTextAreaElement,
   text: string,
   options: TextControlPasteOptions = {}
+): Promise<TextControlPasteResult> {
+  const previous = pendingTextControlPastes.get(target)
+  const { promise: tail, resolve } = Promise.withResolvers<void>()
+  pendingTextControlPastes.set(target, tail)
+
+  const run = (): Promise<TextControlPasteResult> => executeTextControlPaste(target, text, options)
+  try {
+    return await (previous ? previous.then(run, run) : run())
+  } finally {
+    if (pendingTextControlPastes.get(target) === tail) {
+      pendingTextControlPastes.delete(target)
+    }
+    resolve()
+  }
+}
+
+async function executeTextControlPaste(
+  target: HTMLInputElement | HTMLTextAreaElement,
+  text: string,
+  options: TextControlPasteOptions
 ): Promise<TextControlPasteResult> {
   const source = getTextControlPasteSource(options.source)
   const now = options.now ?? defaultNow
