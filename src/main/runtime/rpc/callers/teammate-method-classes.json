@@ -1182,6 +1182,7 @@
     "orchestration.workerRead",
     "orchestration.workerRelease",
     "orchestration.workerRetain",
+    "orchestration.workerSettle",
     "orchestration.workerShow",
     "orchestration.workerStop",
     "orchestration.workerTranscript",
