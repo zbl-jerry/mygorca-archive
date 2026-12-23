@@ -49,6 +49,39 @@ Only Developer ID builds exercise the helper path in practice. A local ad hoc bu
 requirement is a cdhash, which the helper (a different binary) cannot match, so it falls back to the
 fork.
 
+## Bun AOT runtime
+
+When the Bun AOT rollout resolver returns the runtime bundled with this app, launchd runs the daemon
+on it instead of Node. Everything else on this page applies to both.
+
+- `config/scripts/macos/terminal-host-bundle/macos-bun-aot-host-bundle.cjs` puts the installer's only
+  copy of the runtime inside a second `Orca Agents.app` at `Contents/Resources/runtime/bun-aot/`, with
+  the same identifier, name, entitlements and designated requirement as the Node helper.
+  `orca-runtime` and `orca-runtime.libsqlite3.dylib` beside it are links into that bundle, so other
+  Bun helpers and the CLI use the same file.
+- Bun rejects compiled code built by a Bun with another `LC_UUID`, so the runtime cannot be given the
+  app's UUID (see [Executable UUID](#executable-uuid)) afterwards. `mac-bun-aot-compiler.mjs` gives it
+  to the pinned Bun first and compiles with that. Packaging fails if the UUID differs from the app's.
+- `macos-stable-daemon-launch.ts` tries Bun first and keeps 30 s of the launch budget for Node. Bun
+  that exits or misses its deadline is stopped (`SIGKILL`, only for this launch's nonce), counted by
+  the Bun AOT circuit breaker and replaced by the Node helper under the same label. Bun reaches the
+  fork only if Node fails too.
+- Copying and verifying the 110 MB helper can outlast Bun's share of the budget on a slow Mac. The
+  launch then uses Node without blaming Bun, and the copy finishes for the next launch. Node's own copy
+  starts alongside after 2.5 s, so that fallback does not begin cold.
+- A new copy of either helper is run once with `--version` before launchd starts it. macOS scans new code
+  on first run, for over a second; inside the daemon that would push its recorded start time past the
+  identity tolerance, and a later update could not replace it.
+- Intel Macs stay on Node: on CI runners, verifying a new Bun copy outlasted its share of the budget.
+- A downloaded runtime is not signed as Orca, so it never runs under launchd.
+- `ORCA_APP_RESOURCES_PATH` and `ORCA_TERMINAL_HOST_BIN` name the userData copy, never the installed
+  app, which an update replaces.
+- Turning Bun off affects the next launch. A running daemon keeps its runtime until something else
+  replaces it, and live handover works in both directions.
+
+The macOS job in `.github/workflows/bun-aot-macos-runtime.yml` checks this with real launchd, codesign
+and TCC, on a self-signed stand-in for Orca.app.
+
 ## Why the helper is `com.stablyai.orca`
 
 TCC records grants against the designated requirement, which for Orca is the identifier plus team.
@@ -150,7 +183,7 @@ unchanged, so file-access grants are unaffected.
 
 ## Rollback
 
-To turn this off, make `launchMacDaemonFromStableBundle` (`macos-daemon-launchd.ts`) return `null`
+To turn this off, make `launchMacDaemonFromStableBundle` (`macos-stable-daemon-launch.ts`) return `null`
 right after its platform checks: every launch then takes the fork path. Copy-launched daemons that
 are still running are adopted as usual. Copies are only deleted by the collection, so keep it running
 there (`retireOtherMacDaemonCopies(root, '')`) until no copy-launched daemon can remain; each copy
