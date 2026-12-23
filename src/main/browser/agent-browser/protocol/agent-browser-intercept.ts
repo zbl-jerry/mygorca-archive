@@ -1,0 +1,277 @@
+import { setImmediate } from 'node:timers/promises'
+import { isRecord } from '../../../../shared/agent-status/child-work/agent-status-child-work-value-guards'
+import { BrowserError } from '../../browser-error'
+import {
+  BATCH_OPTIONS,
+  parseBatchStepTokens
+} from '../observation/agent-browser-passthrough-frame-scope'
+import { readRouteSteps, type InstalledRoutes } from './agent-browser-raw-routes'
+import { unconfirmedBatchStep } from './agent-browser-offline'
+import { assertAgentBrowserOperands } from './agent-browser-operands'
+
+export async function interceptPatterns(
+  patterns: unknown,
+  installed?: InstalledRoutes,
+  pending?: Set<string>
+): Promise<{ patterns: string[]; unique: Set<string> }> {
+  const routes: string[] = Array.isArray(patterns) && patterns.length ? patterns : ['**/*']
+  const unique = new Set<string>()
+  // Validate all operands before the first route is installed.
+  for (let i = 0; i < routes.length; i += 1024) {
+    if (i) {
+      await setImmediate()
+    }
+    const chunk = routes.slice(i, i + 1024)
+    assertAgentBrowserOperands('Intercept patterns', chunk)
+    for (const pattern of chunk) {
+      if (!pattern.isWellFormed()) {
+        throw new BrowserError('invalid_argument', 'Intercept patterns must be valid Unicode.')
+      }
+      installed?.confirmed(pattern, pending)
+      unique.add(pattern)
+    }
+  }
+  return { patterns: routes, unique }
+}
+
+// Bound the helper's input without launching a new process per glob.
+const ROUTES_PER_BATCH = 128
+
+export async function applyInterceptPatterns(
+  action: 'route' | 'unroute',
+  patterns: Iterable<string>,
+  run: (commands: string[][]) => Promise<unknown>,
+  commandError: (message: string) => Error,
+  onConfirmed?: (pattern: string) => void,
+  skip?: (pattern: string) => boolean,
+  unconfirmed?: (patterns: string[]) => void
+): Promise<void> {
+  const batch: string[] = []
+  const flush = async (): Promise<void> => {
+    // Synchronous admission failures cannot change the helper's routes.
+    const pending = run(batch.map((pattern) => ['network', action, pattern]))
+    const steps = await pending.catch((error) => {
+      unconfirmed?.(batch)
+      throw error
+    })
+    for (const [index, pattern] of batch.entries()) {
+      const entry: unknown = Array.isArray(steps) ? steps[index] : undefined
+      const step = isRecord(entry) ? entry : undefined
+      if (step?.success !== true) {
+        if (step?.success !== false) {
+          unconfirmed?.(batch.slice(index))
+        } else if (unconfirmedBatchStep(step)) {
+          unconfirmed?.([pattern])
+        }
+        throw commandError(
+          typeof step?.error === 'string' ? step.error : `Could not ${action} request pattern.`
+        )
+      }
+      onConfirmed?.(pattern)
+    }
+    batch.length = 0
+  }
+  let skipped = 0
+  for (const pattern of patterns) {
+    if (skip?.(pattern)) {
+      if (action === 'route') {
+        onConfirmed?.(pattern)
+      }
+      if (++skipped % 1024 === 0) {
+        await setImmediate()
+      }
+      continue
+    }
+    batch.push(pattern)
+    if (batch.length === ROUTES_PER_BATCH) {
+      await flush()
+    }
+  }
+  return batch.length ? flush() : undefined
+}
+
+async function visitSteps(
+  args: readonly string[],
+  visit: (tokens: readonly string[]) => boolean
+): Promise<boolean> {
+  if (args[0] !== 'batch') {
+    return visit(args)
+  }
+  for (let i = 1; i < args.length; i++) {
+    if (i % 1024 === 0) {
+      await setImmediate()
+    }
+    const step = args[i] ?? ''
+    if (BATCH_OPTIONS.has(step)) {
+      continue
+    }
+    const tokens = parseBatchStepTokens(step)
+    if (tokens.length && !visit(tokens)) {
+      return false
+    }
+  }
+  return true
+}
+
+// Inspection and route repair must still work if a saved route can no longer be installed.
+export function isInterceptRecovery(args: readonly string[]): Promise<boolean> {
+  return visitSteps(
+    args,
+    (tokens) =>
+      ['console', 'errors', 'snapshot', 'screenshot', 'get', 'is'].includes(tokens[0]) ||
+      (tokens[0] === 'cookies' && (tokens[1] === undefined || tokens[1] === 'get')) ||
+      (tokens[0] === 'clipboard' && tokens[1] === 'read') ||
+      (tokens[0] === 'storage' &&
+        (tokens[1] === 'local' || tokens[1] === 'session') &&
+        (tokens[2] === 'get' ||
+          (tokens.length <= 3 && tokens[2] !== 'set' && tokens[2] !== 'clear'))) ||
+      (tokens[0] === 'network' &&
+        (['requests', 'request', 'route', 'unroute'].includes(tokens[1]) ||
+          (tokens[1] === 'har' && tokens[2] === 'stop')))
+  )
+}
+
+// Keep saved routes for replay without removing a raw route that might have landed.
+export async function markLostRoutes(
+  args: readonly string[],
+  raw: InstalledRoutes,
+  active?: Set<string>
+): Promise<void> {
+  await visitSteps(args, ([verb, action, operand]) => {
+    const pattern = verb === 'network' ? operand?.toWellFormed() : undefined
+    if (verb === 'network' && action === 'unroute') {
+      raw.invalidate(pattern)
+      if (pattern === undefined) {
+        active?.clear()
+      } else {
+        active?.delete(pattern)
+      }
+    } else if (action === 'route' && pattern && !raw.has(pattern)) {
+      raw.set(pattern, 0)
+    }
+    return true
+  })
+}
+
+export async function updateRoutesFromExec(
+  args: readonly string[],
+  result: unknown,
+  enabled = new Set<string>(),
+  active: Set<string>,
+  assertCurrent: () => { unconfirmedRoutes?: Set<string> }
+): Promise<{ enabled: Set<string>; active?: Set<string> } | undefined> {
+  const session = assertCurrent()
+  const pending = session.unconfirmedRoutes
+  if (args[0] !== 'network' && args[0] !== 'batch') {
+    return
+  }
+  let cleared = false
+  const removed = new Set<string>()
+  const reinstalled = new Set<string>()
+  const unconfirmed = new Set<string | undefined>()
+  const uncertainRoutes = new Set<string>()
+  // Read backwards so a later plain route protects its earlier unroute in the same batch.
+  const steps = readRouteSteps(args, result)
+  for (let i = steps.length - 1; i >= 0 && (enabled.size || pending?.size); i--) {
+    if ((steps.length - i) % 1024 === 0) {
+      await setImmediate()
+      assertCurrent()
+    }
+    const route = steps.at(i)
+    if (!route) {
+      continue
+    }
+    const { command, uncertain } = route
+    const [verb, action, operand] = command
+    if (verb !== 'network' || (action !== 'route' && action !== 'unroute')) {
+      continue
+    }
+    const pattern = operand?.toWellFormed()
+    if (removed.has(pattern) || (uncertain && reinstalled.has(pattern))) {
+      continue
+    }
+    if (uncertain) {
+      if (action === 'route') {
+        if (pattern && (enabled.has(pattern) || pending?.has(pattern))) {
+          uncertainRoutes.add(pattern)
+        }
+      } else if (pattern === undefined) {
+        unconfirmed.add(undefined)
+        active.clear()
+      } else if (enabled.has(pattern)) {
+        unconfirmed.add(pattern)
+        active.delete(pattern)
+      }
+      continue
+    }
+    pending?.delete(pattern)
+    if (action === 'route' && pattern) {
+      uncertainRoutes.delete(pattern)
+      if (command.length !== 3 || !enabled.has(pattern)) {
+        continue
+      }
+      reinstalled.add(pattern)
+      if (!unconfirmed.has(undefined) && !unconfirmed.has(pattern)) {
+        active.add(pattern)
+      }
+    } else if (action === 'unroute') {
+      if (pattern === undefined) {
+        // A later route may have landed even though its reply was lost.
+        session.unconfirmedRoutes = uncertainRoutes
+        cleared = true
+        break
+      }
+      if (uncertainRoutes.has(pattern)) {
+        session.unconfirmedRoutes ??= new Set()
+        session.unconfirmedRoutes.add(pattern)
+      }
+      if (enabled.has(pattern) && !reinstalled.has(pattern)) {
+        removed.add(pattern)
+      }
+    }
+  }
+  if (cleared && !reinstalled.size) {
+    return { enabled: reinstalled }
+  }
+  // Do not yield with a half-pruned page. A guest swap can replay the saved routes at any yield.
+  if (!cleared && removed.size <= 1024) {
+    for (const pattern of removed) {
+      enabled.delete(pattern)
+      active.delete(pattern)
+    }
+    return enabled.size ? undefined : { enabled }
+  }
+  const keep = new Set<string>()
+  const installed = new Set<string>()
+  let visited = 0
+  for (const pattern of enabled) {
+    if (++visited % 1024 === 0) {
+      await setImmediate()
+      assertCurrent()
+    }
+    if (!removed.has(pattern) && (!cleared || reinstalled.has(pattern))) {
+      keep.add(pattern)
+      if (active.has(pattern)) {
+        installed.add(pattern)
+      }
+    }
+  }
+  return { enabled: keep, active: installed }
+}
+
+export async function toInterceptList(output: unknown): Promise<{ requests: unknown[] }> {
+  if (!isRecord(output) || !Array.isArray(output.requests)) {
+    throw new BrowserError('browser_error', 'Expected a list of browser requests.')
+  }
+  // The helper reply is private to this command. Avoid copying a large log and its headers.
+  const requests: unknown[] = output.requests
+  for (const [index, request] of requests.entries()) {
+    if (index > 0 && index % 1024 === 0) {
+      await setImmediate()
+    }
+    if (request && typeof request === 'object' && 'requestId' in request && !('id' in request)) {
+      Object.assign(request, { id: request.requestId })
+    }
+  }
+  return { requests }
+}

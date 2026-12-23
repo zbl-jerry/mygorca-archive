@@ -1,3 +1,8 @@
+import { throwIfSignalAborted } from '../../../../shared/concurrency/abort-signal-reason'
+import { classifyErrorCode } from '../helper-process/agent-browser-command-errors'
+import { agentBrowserBatchInput } from '../protocol/agent-browser-batch-command'
+import { syncPageRoutes } from '../protocol/agent-browser-page-routes'
+import type { SessionState } from './agent-browser-session-state'
 import { CdpWsProxy } from '../../cdp/transport/cdp-ws-proxy'
 import { BrowserError } from '../../browser-error'
 import { ORCA_TAB_SESSION_PREFIX } from './agent-browser-session-name'
@@ -31,19 +36,61 @@ export abstract class AgentBrowserBridgeLifecycle extends AgentBrowserBridgeRawP
     // Routes outlive a freed guest but not a closed page.
     this.retargetRouting(browserPageId, null)
     const sessionName = `${ORCA_TAB_SESSION_PREFIX}${browserPageId}`
+    this.pageInterceptPatterns.delete(sessionName)
     await this.destroySession(sessionName)
-    this.pendingInterceptRestore.delete(sessionName)
   }
 
   /** The agent routed requests or is capturing HAR on this page; freeing the page would drop both. */
   holdsPageNetworkState(browserPageId: string): boolean {
     const sessionName = `${ORCA_TAB_SESSION_PREFIX}${browserPageId}`
     const session = this.sessions.get(sessionName)
-    return (
-      session?.activeCapture === true ||
-      (session?.activeInterceptPatterns.length ?? 0) > 0 ||
-      this.pendingInterceptRestore.has(sessionName)
-    )
+    return session?.activeCapture === true || this.pageInterceptPatterns.has(sessionName)
+  }
+
+  protected async syncRoutes(key: string, next?: Set<string>, signal?: AbortSignal): Promise<void> {
+    const session = this.requireLiveSession(key)
+    const assertCurrent = () => this.requireLiveSession(key, session)
+    const enabled = this.pageInterceptPatterns.get(key) ?? new Set<string>()
+    const entry = this.processingQueues.get(key)
+    const run = (commands: string[][], rollback = false): Promise<unknown> => {
+      assertCurrent()
+      throwIfSignalAborted(signal)
+      this.assertNotInterrupted(rollback ? undefined : entry)
+      return this.execAgentBrowser(key, ['batch', '--bail'], {
+        cliArgv: true,
+        signal,
+        interceptStep: rollback ? 'rollback' : 'sync',
+        stdinText: agentBrowserBatchInput(...commands)
+      })
+    }
+    const prefix = 'Routes may be incomplete. Retry or run orca intercept disable. '
+    const commandError = (message: string) =>
+      this.createCommandError(key, prefix + message, classifyErrorCode(message))
+    await syncPageRoutes(session, enabled, next, run, commandError)
+    assertCurrent()
+    if (next) {
+      this.pageInterceptPatterns.set(key, next)
+    }
+  }
+
+  protected replaceRoutes(
+    name: string,
+    session: SessionState,
+    { enabled, active }: { enabled: Set<string>; active?: Set<string> },
+    source?: Set<string>
+  ): void {
+    // Publish the whole replacement at once so a guest swap never sees a partially pruned set.
+    this.requireLiveSession(name, session)
+    session.activeInterceptPatterns =
+      active && session.activeInterceptPatterns === source ? active : new Set()
+    if (enabled.size) {
+      this.pageInterceptPatterns.set(name, enabled)
+    } else {
+      if (!source) {
+        session.unconfirmedRoutes = undefined
+      }
+      this.pageInterceptPatterns.delete(name)
+    }
   }
 
   async onProcessSwap(
@@ -53,11 +100,7 @@ export abstract class AgentBrowserBridgeLifecycle extends AgentBrowserBridgeRawP
   ): Promise<void> {
     // Process swaps preserve page IDs, and so routes, but replace the guest and its session.
     const sessionName = `${ORCA_TAB_SESSION_PREFIX}${browserPageId}`
-    const session = this.sessions.get(sessionName)
     const owningWorktreeId = this.browserManager.getWorktreeIdForTab(browserPageId)
-    if (session && session.activeInterceptPatterns.length > 0) {
-      this.pendingInterceptRestore.set(sessionName, [...session.activeInterceptPatterns])
-    }
     await this.destroySession(sessionName)
     this.options.onTabsChanged?.(owningWorktreeId ?? undefined)
   }
@@ -145,18 +188,17 @@ export abstract class AgentBrowserBridgeLifecycle extends AgentBrowserBridgeRawP
             ? this.browserManager.holdPaintForScreenshot(webContentsId)
             : this.browserManager.holdPaintForCapture(webContentsId),
         () => this.browserManager.guardUserFocusForAgentInput(webContentsId),
-        (input) => this.browserManager.showAgentPointer(wc, input)
+        (input) => this.browserManager.showAgentPointer(wc, input),
+        (used) => used && this.forgetHelperState(sessionName, proxy)
       )
       const cdpEndpoint = await proxy.start()
 
       this.sessions.set(sessionName, {
         proxy,
         cdpEndpoint,
-        initialized: false,
         consecutiveTimeouts: 0,
-        activeInterceptPatterns: [],
+        activeInterceptPatterns: new Set(),
         activeCapture: false,
-        lastCommandAt: Date.now(),
         webContentsId,
         activeProcess: null
       })
@@ -204,10 +246,6 @@ export abstract class AgentBrowserBridgeLifecycle extends AgentBrowserBridgeRawP
     this.sessions.delete(sessionName)
     session.clearChildFrameNavListener?.()
     this.pendingSessionCreation.delete(sessionName)
-    // Retirement preserves the live page's routes for its replacement session.
-    if (options.keepQueuedCommands && session.activeInterceptPatterns.length > 0) {
-      this.pendingInterceptRestore.set(sessionName, [...session.activeInterceptPatterns])
-    }
 
     if (!options.keepQueuedCommands) {
       this.rejectQueuedCommandsForClosedSession(sessionName)

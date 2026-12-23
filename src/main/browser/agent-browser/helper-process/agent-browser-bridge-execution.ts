@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process'
+import { InstalledRoutes } from '../protocol/agent-browser-raw-routes'
+import { markLostRoutes, isInterceptRecovery } from '../protocol/agent-browser-intercept'
 import type { WebContents } from 'electron'
 import { BrowserError } from '../../browser-error'
 import { assertTeamAllowsBrowserUse } from '../../browser-team-policy'
@@ -11,6 +13,7 @@ import {
 } from './agent-browser-command-errors'
 import {
   agentBrowserOfflineChange,
+  unconfirmedAgentBrowserReply,
   unconfirmedOfflineWrite
 } from '../protocol/agent-browser-offline'
 import { translateResult } from '../protocol/agent-browser-bridge-result'
@@ -39,6 +42,12 @@ import type { ResolvedBrowserCommandTarget } from '../session-routing/agent-brow
 const ELEMENT_COMMANDS_WITHOUT_POINTER = new Set(['check', 'uncheck', 'select', 'focus'])
 
 export abstract class AgentBrowserBridgeExecution extends AgentBrowserBridgeTabs {
+  protected abstract syncRoutes(
+    name: string,
+    routes?: Set<string>,
+    signal?: AbortSignal
+  ): Promise<void>
+
   protected abstract destroySession(
     sessionName: string,
     options?: AgentBrowserCleanupOptions
@@ -65,18 +74,6 @@ export abstract class AgentBrowserBridgeExecution extends AgentBrowserBridgeTabs
     return inFlightUrl === null ? [wc.getURL()] : [wc.getURL(), inFlightUrl]
   }
 
-  /** Idle retirement loses daemon routes and the delta baseline; restore routes when its replacement connects. */
-  protected reinitializeIfDaemonIdledOut(sessionName: string, session: SessionState): void {
-    if (!this.isDaemonIdledOut(session)) {
-      return
-    }
-    session.initialized = false
-    session.hasDeltaBaseline = false
-    if (session.activeInterceptPatterns.length > 0) {
-      this.pendingInterceptRestore.set(sessionName, [...session.activeInterceptPatterns])
-    }
-  }
-
   protected assertCommandAdmission(): void {
     if (this.shutdownStarted) {
       throw new BrowserError('browser_owner_unavailable', 'Browser runtime is shutting down')
@@ -86,14 +83,33 @@ export abstract class AgentBrowserBridgeExecution extends AgentBrowserBridgeTabs
     }
   }
 
+  protected requireLiveSession(sessionName: string, expected?: SessionState): SessionState {
+    const session = this.sessions.get(sessionName)
+    if (!session || (expected && expected !== session)) {
+      throw this.createPageUnavailableError(sessionName)
+    }
+    return session
+  }
+
   protected async execAgentBrowser(
     sessionName: string,
     commandArgs: string[],
     execOptions?: AgentBrowserExecOptions
   ): Promise<unknown> {
-    const session = this.sessions.get(sessionName)
-    if (!session) {
-      throw this.createPageUnavailableError(sessionName)
+    const session = this.requireLiveSession(sessionName)
+
+    const entry = this.processingQueues.get(sessionName)
+    const savedCount = this.pageInterceptPatterns.get(sessionName)?.size ?? 0
+    if (
+      !execOptions?.interceptStep &&
+      (session.unconfirmedRoutes?.size || session.activeInterceptPatterns.size < savedCount)
+    ) {
+      const recovery = await isInterceptRecovery(commandArgs)
+      this.requireLiveSession(sessionName, session)
+      if (!recovery) {
+        await this.syncRoutes(sessionName)
+        this.requireLiveSession(sessionName, session)
+      }
     }
 
     // The target may disappear while the command waits in the queue.
@@ -102,21 +118,20 @@ export abstract class AgentBrowserBridgeExecution extends AgentBrowserBridgeTabs
       throw this.createPageUnavailableError(sessionName)
     }
 
+    this.assertNotInterrupted(execOptions?.interceptStep === 'rollback' ? undefined : entry)
     // Recheck revocation before each helper spawn within a command.
     assertRemoteCliBrowserAccess(session.webContentsId)
     assertExpectedPageUrlForStep()
-    this.reinitializeIfDaemonIdledOut(sessionName, session)
-    session.lastCommandAt = Date.now()
-
-    const managesInterceptRoutes =
-      commandArgs[0] === 'network' && (commandArgs[1] === 'route' || commandArgs[1] === 'unroute')
-
-    const needsInit = !session.initialized
 
     const pointAtTarget = ELEMENT_COMMANDS_WITHOUT_POINTER.has(commandArgs[0] ?? '')
     if (pointAtTarget) {
       session.proxy.pointAtNextNode(true)
     }
+    const active = session.activeInterceptPatterns
+    const rawRoutes =
+      !execOptions?.interceptStep && (commandArgs[0] === 'batch' || commandArgs[0] === 'network')
+        ? (session.rawRoutes ??= new InstalledRoutes())
+        : undefined
     let translated: ReturnType<typeof translateResult>
     try {
       const stdout = await this.runAgentBrowserCommand(
@@ -127,6 +142,9 @@ export abstract class AgentBrowserBridgeExecution extends AgentBrowserBridgeTabs
       )
       translated = translateResult(stdout, execOptions)
     } catch (error) {
+      if (rawRoutes && (execOptions?.signal?.aborted || unconfirmedAgentBrowserReply(error))) {
+        await markLostRoutes(commandArgs, rawRoutes, session.activeInterceptPatterns)
+      }
       if (await unconfirmedOfflineWrite(commandArgs, error)) {
         session.offline = 'unknown'
       }
@@ -146,31 +164,18 @@ export abstract class AgentBrowserBridgeExecution extends AgentBrowserBridgeTabs
       )
     }
 
+    if (rawRoutes) {
+      await rawRoutes.record(commandArgs, translated.result)
+      if (active !== session.activeInterceptPatterns) {
+        rawRoutes.invalidate()
+      }
+    }
     session.offline =
       (await agentBrowserOfflineChange(commandArgs, translated.result)) ?? session.offline
     if (agentBrowserResultMintsRefs(translated.result)) {
       const browserPageId = this.resolveTabIdSafe(session.webContentsId)
       if (browserPageId) {
         this.recordRefPage(browserPageId)
-      }
-    }
-
-    if (needsInit) {
-      session.initialized = true
-
-      // Restore routes lost on process swap unless this command reconfigures them.
-      const pendingPatterns = managesInterceptRoutes
-        ? undefined
-        : this.pendingInterceptRestore.get(sessionName)
-      if (pendingPatterns && pendingPatterns.length > 0) {
-        this.pendingInterceptRestore.delete(sessionName)
-        try {
-          const urlPattern = pendingPatterns[0] ?? '**/*'
-          await this.runAgentBrowserCommand(sessionName, session, ['network', 'route', urlPattern])
-          session.activeInterceptPatterns = pendingPatterns
-        } catch {
-          // Route restoration must not fail an otherwise successful command.
-        }
       }
     }
 

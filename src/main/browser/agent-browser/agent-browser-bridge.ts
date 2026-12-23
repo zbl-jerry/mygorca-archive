@@ -23,6 +23,11 @@ import {
   resolveCallerPassthroughPaths,
   type AgentBrowserPassthroughCaller
 } from './protocol/agent-browser-passthrough-paths'
+import {
+  updateRoutesFromExec,
+  interceptPatterns,
+  toInterceptList
+} from './protocol/agent-browser-intercept'
 import { agentBrowserCookieSetArguments } from './protocol/agent-browser-cookie-set-arguments'
 import { AgentBrowserBridgeInteractionCommands } from './commands/agent-browser-bridge-interaction-commands'
 import { sendGuestCdpCommand } from '../cdp/debugger/guest-cdp-command'
@@ -147,18 +152,11 @@ export class AgentBrowserBridge extends AgentBrowserBridgeInteractionCommands {
     browserPageId?: string
   ): Promise<BrowserInterceptEnableResult> {
     return this.enqueueTargetedCommand(worktreeId, browserPageId, async (sessionName) => {
-      const urlPattern = patterns?.[0] ?? '**/*'
-      const args = ['network', 'route', urlPattern]
-      const result = (await this.execAgentBrowser(
-        sessionName,
-        args
-      )) as BrowserInterceptEnableResult
-      const session = this.sessions.get(sessionName)
-      if (session) {
-        this.pendingInterceptRestore.delete(sessionName)
-        session.activeInterceptPatterns = patterns?.length ? patterns : ['*']
-      }
-      return result
+      const session = this.requireLiveSession(sessionName)
+      const globs = await interceptPatterns(patterns, session.rawRoutes, session.unconfirmedRoutes)
+      this.requireLiveSession(sessionName, session)
+      await this.syncRoutes(sessionName, globs.unique)
+      return { enabled: true, patterns: globs.patterns }
     })
   }
 
@@ -167,16 +165,10 @@ export class AgentBrowserBridge extends AgentBrowserBridgeInteractionCommands {
     browserPageId?: string
   ): Promise<BrowserInterceptDisableResult> {
     return this.enqueueTargetedCommand(worktreeId, browserPageId, async (sessionName) => {
-      const result = (await this.execAgentBrowser(sessionName, [
-        'network',
-        'unroute'
-      ])) as BrowserInterceptDisableResult
-      const session = this.sessions.get(sessionName)
-      if (session) {
-        this.pendingInterceptRestore.delete(sessionName)
-        session.activeInterceptPatterns = []
-      }
-      return result
+      const session = this.requireLiveSession(sessionName)
+      await this.execAgentBrowser(sessionName, ['network', 'unroute'])
+      this.replaceRoutes(sessionName, session, { enabled: new Set() })
+      return { disabled: true }
     })
   }
 
@@ -184,11 +176,9 @@ export class AgentBrowserBridge extends AgentBrowserBridgeInteractionCommands {
     worktreeId?: string,
     browserPageId?: string
   ): Promise<{ requests: unknown[] }> {
-    return this.enqueueTargetedCommand(worktreeId, browserPageId, async (sessionName) => {
-      return (await this.execAgentBrowser(sessionName, ['network', 'requests'])) as {
-        requests: unknown[]
-      }
-    })
+    return this.enqueueTargetedCommand(worktreeId, browserPageId, async (sessionName) =>
+      toInterceptList(await this.execAgentBrowser(sessionName, ['network', 'requests']))
+    )
   }
 
   // TODO: Per-request continue/block requires agent-browser support.
@@ -286,8 +276,18 @@ export class AgentBrowserBridge extends AgentBrowserBridgeInteractionCommands {
       browserPageId,
       async (sessionName, target) => {
         try {
+          const session = this.requireLiveSession(sessionName)
+          const active = session.activeInterceptPatterns
           const result = await this.execAgentBrowser(sessionName, args, { cliArgv: true })
           this.notePassthroughFrameScope(sessionName, target.webContentsId, args, result)
+          const routes = this.pageInterceptPatterns.get(sessionName)
+          if (routes || session.unconfirmedRoutes?.size) {
+            const check = () => this.requireLiveSession(sessionName, session)
+            const keep = await updateRoutesFromExec(args, result, routes, active, check)
+            if (keep) {
+              this.replaceRoutes(sessionName, session, keep, active)
+            }
+          }
           return result
         } catch (error) {
           this.notePassthroughFrameScope(sessionName, target.webContentsId, args, undefined, true)
