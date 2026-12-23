@@ -2,6 +2,21 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { useTranslate } from '@/i18n/use-translate'
+import { useNativeChatFileOpen } from '../actions/native-chat-link-click-context'
+import type { NativeChatFileOpener } from '../actions/use-native-chat-file-link-click'
+import {
+  getTerminalFileContext,
+  mapTerminalFilePath,
+  terminalLinkWslDistro
+} from '@/components/terminal-pane/host-files/terminal-file-path-mapping'
+import { terminalFileSourceHost } from '@/components/terminal-pane/links/files/terminal-worktree-path-link'
+import {
+  getConnectionExecutionHostId,
+  isUnresolvedOwnerHostId
+} from '../../../../../../shared/execution-host/execution-host'
+import { selectExecutionHostDisplayLabel } from '@/runtime/hosts/display/execution-host-display-label'
+import { useSharedBotHosts } from '@/runtime/hosts/shared-bot-hosts/shared-bot-host-catalog'
+import { useAppStoreFields } from '@/store/use-app-store-keys'
 import { PreviewLink, PreviewLinkBinding, type PreviewAnchor } from './PreviewLink'
 import { useUrlPeekBody } from './use-url-peek-body'
 import { CARD_OFFSET, sideWithRoom, WINDOW_MARGIN, type PeekSide } from './link-peek-side'
@@ -43,25 +58,118 @@ export function NativeChatLinkPeek({
   children: ReactNode
 }): ReactNode {
   const imageFile = useNativeChatImageLinkFile(imageShown ? undefined : href)
-  const body = useUrlPeekBody(href, { githubFallback, githubFailedFallback })
+  const opener = useNativeChatFileOpen()
+  const filePath = useMemo(() => {
+    const path = href && opener?.resolvePath(href)
+    return path && opener
+      ? mapTerminalFilePath(
+          path,
+          opener.worktreePath,
+          terminalLinkWslDistro(undefined, opener.runtimeEnvironmentId)
+        )
+      : null
+  }, [href, opener])
+  const urlBody = useUrlPeekBody(filePath ? undefined : href, {
+    githubFallback,
+    githubFailedFallback
+  })
+  const body =
+    opener && filePath ? <FileDestinationBody opener={opener} filePath={filePath} /> : urlBody
   if (!body && !imageFile) {
     return children
   }
   return (
-    <LinkPeekCard body={body} imageFile={imageFile} side={side} retryKey={retryKey}>
+    <LinkPeekCard
+      body={body}
+      filePath={filePath}
+      imageFile={imageFile}
+      side={side}
+      retryKey={retryKey}
+    >
       {children}
     </LinkPeekCard>
   )
 }
 
+function visibleFilePath(path: string): ReactNode {
+  const parts: ReactNode[] = []
+  let start = 0
+  for (const match of path.matchAll(/[\p{Cf}\p{Cc}]/gu)) {
+    const value = match[0].codePointAt(0)
+    if (value === undefined) {
+      continue
+    }
+    const codePoint = `U+${value.toString(16).toUpperCase().padStart(4, '0')}`
+    parts.push(
+      path.slice(start, match.index),
+      <span key={match.index} className="rounded-sm bg-muted px-1 font-semibold">
+        {codePoint}
+      </span>
+    )
+    start = match.index + match[0].length
+  }
+  return start === 0 ? path : [...parts, path.slice(start)]
+}
+
+function FileDestinationBody({
+  opener,
+  filePath
+}: {
+  opener: NativeChatFileOpener
+  filePath: string
+}) {
+  const { worktreeId, worktreePath, runtimeEnvironmentId } = opener
+  const t = useTranslate()
+  // The host label can change when a share changes owners without an app store update.
+  useSharedBotHosts()
+  const host = useAppStoreFields(
+    [
+      'settings',
+      'runtimeEnvironments',
+      'runtimeStatusByEnvironmentId',
+      'sshTargetLabels',
+      'removedSshTargetLabels',
+      'sshStateByEnvironment',
+      'repos',
+      'worktreesByRepo',
+      'detectedWorktreesByRepo',
+      'folderWorkspaces',
+      'projectGroups',
+      'restoredRuntimeHostIdByWorkspaceSessionKey',
+      'activeWorktreeId',
+      'activeWorkspaceExecutionHostId',
+      'runtimeEnvironmentCatalogHydrated',
+      'removedRuntimeEnvironmentIds'
+    ],
+    (state) => {
+      const context = getTerminalFileContext(worktreeId, worktreePath, runtimeEnvironmentId)
+      const id =
+        terminalFileSourceHost(state, context) ?? getConnectionExecutionHostId(context.connectionId)
+      return context.sourceHostResolved && !isUnresolvedOwnerHostId(id)
+        ? selectExecutionHostDisplayLabel(state, id, { sshEnvironmentId: runtimeEnvironmentId, t })
+        : null
+    }
+  )
+  return (
+    <div className="flex flex-col gap-1.5">
+      {host ? <span className="text-xs text-muted-foreground">{host}</span> : null}
+      <code dir="ltr" className="text-xs whitespace-break-spaces [overflow-wrap:anywhere]">
+        {visibleFilePath(filePath)}
+      </code>
+    </div>
+  )
+}
+
 function LinkPeekCard({
   body,
+  filePath,
   imageFile,
   side,
   retryKey,
   children
 }: {
   body: ReactNode
+  filePath: string | null
   imageFile: NativeChatImageLinkFile | null
   side: 'top' | 'bottom' | 'left'
   retryKey: string | undefined
@@ -219,6 +327,11 @@ function LinkPeekCard({
         }}
       >
         {children}
+        {filePath ? (
+          <span className="sr-only" aria-live="polite" aria-atomic="true">
+            {open ? visibleFilePath(filePath) : null}
+          </span>
+        ) : null}
         {retryKey ? (
           <span className="sr-only" aria-live="polite">
             {failed
