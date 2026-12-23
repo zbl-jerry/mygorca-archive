@@ -58,12 +58,14 @@ type GitLabLoadingInput = Pick<
   | 'unreachableTaskSourceHostIds'
   | 'unreachableTaskSourceHostKey'
   | 'recheckUnreachableTaskSourceHosts'
->
+> &
+  Partial<Pick<TaskPageProviderMetadataModel, 'sourceConsumedRepos' | 'sourceConsumedReposKey'>>
 
 export function useTaskPageGitLabLoading<Model extends GitLabLoadingInput>(model: Model): Model {
   const {
     selectedRepos,
     selectedReposKey,
+    sourceConsumedReposKey = '',
     taskSource,
     setGitlabItems,
     setGitlabLoading,
@@ -80,11 +82,12 @@ export function useTaskPageGitLabLoading<Model extends GitLabLoadingInput>(model
     recheckUnreachableTaskSourceHosts
   } = model
   const gitlabQuery = appliedGitlabSearch.trim()
+  const routedReposKey = `${selectedReposKey}\0${sourceConsumedReposKey}`
   const currentListQueryKey = gitLabListQueryKey(
     gitlabView,
     activeGitlabFilter,
     gitlabMRInvolvement,
-    selectedReposKey,
+    routedReposKey,
     gitlabQuery
   )
   // Filter chips also bump the nonce; only a bump with the same query is Refresh.
@@ -136,8 +139,10 @@ export function useTaskPageGitLabLoading<Model extends GitLabLoadingInput>(model
       enteredRef.current = false
       return
     }
-    // Exclude folder workspaces without project remotes; read each repo on the host holding its GitLab sign-in.
-    const eligibleRepos = selectedRepos
+    // Let the GitLab source handler consume its matched repos when mixed selections include other forges.
+    const eligibleRepos = Array.isArray(model.sourceConsumedRepos)
+      ? model.sourceConsumedRepos
+      : selectedRepos
     if (eligibleRepos.length === 0) {
       // An entry with nothing to read is spent, so a repo arriving later is no user act.
       enteredRef.current = false
@@ -297,6 +302,7 @@ export function useTaskPageGitLabLoading<Model extends GitLabLoadingInput>(model
     gitlabQuery,
     gitlabRefreshNonce,
     selectedReposKey,
+    sourceConsumedReposKey,
     unreachableTaskSourceHostKey,
     setGitlabError,
     setGitlabItems,

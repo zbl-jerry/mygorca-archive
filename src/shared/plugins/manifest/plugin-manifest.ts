@@ -207,7 +207,17 @@ function buildPluginManifestSchema(enforceEngineFloor: boolean) {
   return z.preprocess(
     upgradePluginManifestV1Names,
     z.discriminatedUnion('manifestVersion', [
-      pluginManifestV1Object.superRefine(validatePluginManifestContributions),
+      pluginManifestV1Object.superRefine((manifest, ctx) => {
+        validatePluginManifestContributions(manifest, ctx)
+        if (manifest.contributes.taskSources.length > 0) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['contributes', 'taskSources'],
+            message:
+              'contributes.taskSources requires manifestVersion 2 and engines.orca >= 1.4.292'
+          })
+        }
+      }),
       pluginManifestV2Object.superRefine((manifest, ctx) => {
         validatePluginManifestContributions(manifest, ctx)
         validatePluginExecutionProfile(manifest, ctx)
@@ -236,6 +246,10 @@ export {
   PLUGIN_PANEL_LIMIT,
   type PluginPanelContribution
 } from '../contributions/plugin-panel-contribution'
+export {
+  PLUGIN_TASK_SOURCE_LIMIT,
+  type PluginTaskSourceContribution
+} from '../contributions/plugin-task-source-contribution'
 export {
   PLUGIN_COMMAND_LIMIT,
   type PluginCommandContribution
@@ -273,7 +287,10 @@ function parseWith(schema: typeof pluginManifestSchema, raw: unknown): PluginMan
     const warnings = [
       ...new Set([
         ...drawable.warnings,
-        ...pluginPanelWhenHiddenWarnings(parsed.data.contributes.panels)
+        ...pluginPanelWhenHiddenWarnings([
+          ...parsed.data.contributes.panels,
+          ...parsed.data.contributes.taskSources
+        ])
       ])
     ]
     return { ok: true, manifest: parsed.data, ...(warnings.length > 0 ? { warnings } : {}) }

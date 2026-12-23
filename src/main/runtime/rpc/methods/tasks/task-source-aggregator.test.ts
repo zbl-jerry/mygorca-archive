@@ -1,0 +1,380 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { Repo } from '../../../../../shared/repository/repo-types'
+import type { PluginTaskListRequest } from '../../../../../shared/work-items/unified-task-item'
+import {
+  listUnifiedTasks,
+  listUnifiedTaskSources,
+  type TaskSourceAggregatorDeps
+} from './task-source-aggregator'
+import type { PluginTaskSourceEntry } from './task-source-queries'
+
+function makeRepo(
+  overrides: Partial<Repo> & { id: string; displayName: string; path: string }
+): Repo {
+  return {
+    kind: 'git',
+    worktreeBasePath: '',
+    badgeColor: '#000000',
+    addedAt: 0,
+    ...overrides
+  }
+}
+
+function createDeps(overrides: Partial<TaskSourceAggregatorDeps> = {}): TaskSourceAggregatorDeps {
+  return {
+    listRepos: () => [],
+    listWorktreeHints: async () => [],
+    getVisibleTaskProviders: () => ['github', 'gitlab', 'linear', 'jira'],
+    listPluginTaskSources: async () => [],
+    listGitHubRepoWorkItems: async () => ({ items: [] }),
+    listGitLabRepoWorkItems: async () => ({ items: [] }),
+    isLinearConnected: async () => false,
+    listLinearIssues: async () => [],
+    isJiraConnected: async () => false,
+    listJiraIssues: async () => [],
+    queryPluginTaskSource: async () => ({ status: 'ok', data: { items: [] } }),
+    ...overrides
+  }
+}
+
+describe('unified task source aggregator', () => {
+  const ghRepo = makeRepo({
+    id: 'repo-gh',
+    displayName: 'orca',
+    path: '/code/orca',
+    gitRemoteIdentity: {
+      remoteName: 'origin',
+      remoteUrl: 'git@github.com:acme/orca.git',
+      canonicalKey: 'github.com/acme/orca'
+    }
+  })
+  const gongfengRepo = makeRepo({
+    id: 'repo-gf',
+    displayName: 'wechat-app',
+    path: '/code/wechat-app',
+    gitRemoteIdentity: {
+      remoteName: 'origin',
+      remoteUrl: 'https://git.woa.com/team/wechat-app.git',
+      canonicalKey: 'git.woa.com/team/wechat-app'
+    }
+  })
+  const gongfengPlugin: PluginTaskSourceEntry = {
+    sourceKey: 'plugin:tencent.gongfeng/gongfeng',
+    pluginKey: 'tencent.gongfeng',
+    pluginSourceId: 'gongfeng',
+    title: 'Gongfeng',
+    repoHosts: ['git.woa.com'],
+    hasWorker: true,
+    hasWorkspaceRead: true
+  }
+  const uiOnlyPlugin: PluginTaskSourceEntry = {
+    sourceKey: 'plugin:acme.board/board',
+    pluginKey: 'acme.board',
+    pluginSourceId: 'board',
+    title: 'Custom Board',
+    hasWorker: false
+  }
+
+  it('routes repos by git remote across built-in and plugin sources and isolates unsupported plugins', async () => {
+    const receivedPluginRequests: PluginTaskListRequest[] = []
+    const ghMock = vi.fn(async (repoId: string) => ({
+      items: [
+        {
+          id: `gh-${repoId}`,
+          type: 'issue' as const,
+          number: 12,
+          title: 'GitHub issue',
+          state: 'open' as const,
+          url: 'https://github.com/acme/orca/issues/12',
+          labels: [],
+          updatedAt: '2026-12-22T10:00:00Z',
+          author: 'alice'
+        }
+      ]
+    }))
+    const deps = createDeps({
+      listRepos: () => [ghRepo, gongfengRepo],
+      listPluginTaskSources: async () => [gongfengPlugin, uiOnlyPlugin],
+      listGitHubRepoWorkItems: ghMock,
+      isLinearConnected: async () => true,
+      listLinearIssues: async () => [
+        {
+          id: 'lin-1',
+          identifier: 'ENG-5',
+          title: 'Linear task',
+          url: 'https://linear.app/acme/issue/ENG-5',
+          state: { name: 'Todo', type: 'unstarted', color: '#888' },
+          team: { id: 't1', name: 'Eng', key: 'ENG' },
+          labels: [],
+          labelIds: [],
+          priority: 1,
+          updatedAt: '2026-12-22T12:00:00Z'
+        }
+      ],
+      queryPluginTaskSource: async (plugin, req) => {
+        receivedPluginRequests.push(req)
+        if (plugin.sourceKey === gongfengPlugin.sourceKey) {
+          return {
+            status: 'ok',
+            data: {
+              items: [
+                {
+                  id: 'mr-7',
+                  key: '!7',
+                  title: 'Gongfeng MR',
+                  kind: 'mr',
+                  state: 'opened',
+                  url: 'https://git.woa.com/team/wechat-app/-/merge_requests/7',
+                  repoId: 'repo-gf',
+                  updatedAt: '2026-12-22T11:00:00Z'
+                }
+              ]
+            }
+          }
+        }
+        return { status: 'unsupported', message: 'No handler' }
+      }
+    })
+
+    const result = await listUnifiedTasks(deps, { allSources: true })
+
+    // GitHub only receives the GitHub repo, never the Gongfeng repo.
+    expect(ghMock).toHaveBeenCalledTimes(1)
+    expect(ghMock).toHaveBeenCalledWith('repo-gh', 50, undefined)
+
+    // Gongfeng plugin only receives the git.woa.com repo with normalized remote metadata.
+    expect(receivedPluginRequests).toHaveLength(1)
+    expect(receivedPluginRequests[0].projects).toEqual([
+      expect.objectContaining({
+        id: 'repo-gf',
+        remoteHost: 'git.woa.com',
+        remoteCanonicalKey: 'git.woa.com/team/wechat-app'
+      })
+    ])
+
+    // Unified output merges and sorts across Linear, Gongfeng plugin, and GitHub.
+    expect(result.items.map((item) => `${item.sourceId}:${item.key}`)).toEqual([
+      'linear:ENG-5',
+      'plugin:tencent.gongfeng/gongfeng:!7',
+      'github:#12'
+    ])
+
+    // UI-only plugin reports unsupported gracefully without failing the command.
+    expect(result.sources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceId: 'github', status: 'ok', itemCount: 1 }),
+        expect.objectContaining({
+          sourceId: 'plugin:tencent.gongfeng/gongfeng',
+          status: 'ok',
+          itemCount: 1
+        }),
+        expect.objectContaining({
+          sourceId: 'plugin:acme.board/board',
+          status: 'unsupported',
+          itemCount: 0
+        }),
+        expect.objectContaining({ sourceId: 'jira', status: 'skipped' })
+      ])
+    )
+  })
+
+  it('auto-scopes to the current worktree repository from cwd and only queries its owning source', async () => {
+    const ghMock = vi.fn(async () => ({ items: [] }))
+    const linearMock = vi.fn(async () => [])
+    const pluginMock = vi.fn(async () => ({
+      status: 'ok' as const,
+      data: {
+        items: [{ id: '1', key: 'T-1', title: 'Scoped Gongfeng task', state: 'open' }]
+      }
+    }))
+    const deps = createDeps({
+      listRepos: () => [ghRepo, gongfengRepo],
+      listWorktreeHints: async () => [
+        { repoId: 'repo-gf', path: '/workspaces/wechat-app/feat-cli' }
+      ],
+      listPluginTaskSources: async () => [gongfengPlugin],
+      listGitHubRepoWorkItems: ghMock,
+      isLinearConnected: async () => true,
+      listLinearIssues: linearMock,
+      queryPluginTaskSource: pluginMock
+    })
+
+    const sources = await listUnifiedTaskSources(deps, {
+      cwd: '/workspaces/wechat-app/feat-cli/src'
+    })
+    expect(sources.scopedRepoId).toBe('repo-gf')
+
+    const tasks = await listUnifiedTasks(deps, {
+      cwd: '/workspaces/wechat-app/feat-cli/src'
+    })
+    expect(ghMock).not.toHaveBeenCalled()
+    expect(linearMock).not.toHaveBeenCalled()
+    expect(pluginMock).toHaveBeenCalledTimes(1)
+    expect(tasks.items).toHaveLength(1)
+    expect(tasks.items[0].sourceId).toBe('plugin:tencent.gongfeng/gongfeng')
+  })
+
+  it('isolates single-source failures and supports querying by short plugin source id', async () => {
+    const deps = createDeps({
+      listRepos: () => [ghRepo, gongfengRepo],
+      listPluginTaskSources: async () => [gongfengPlugin],
+      listGitHubRepoWorkItems: async () => {
+        throw new Error('gh auth expired')
+      },
+      queryPluginTaskSource: async () => ({
+        status: 'ok',
+        data: [{ id: '9', title: 'Healthy plugin task' }]
+      })
+    })
+
+    const all = await listUnifiedTasks(deps, { allSources: true })
+    expect(all.items).toHaveLength(1)
+    expect(all.items[0].title).toBe('Healthy plugin task')
+    expect(all.sources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceId: 'github',
+          status: 'error',
+          message: expect.stringContaining('gh auth expired')
+        }),
+        expect.objectContaining({
+          sourceId: 'plugin:tencent.gongfeng/gongfeng',
+          status: 'ok',
+          itemCount: 1
+        })
+      ])
+    )
+
+    const targeted = await listUnifiedTasks(deps, { source: 'gongfeng' })
+    expect(targeted.sources).toHaveLength(1)
+    expect(targeted.sources[0].sourceId).toBe('plugin:tencent.gongfeng/gongfeng')
+
+    await expect(listUnifiedTasks(deps, { source: 'nonexistent' })).rejects.toThrow(
+      /Unknown task source/
+    )
+  })
+
+  it('rejects malformed plugin payloads, passes state queries to providers, and falls back when a plugin lacks tasks.list', async () => {
+    const ghMock = vi.fn(async (_repoId: string, _limit: number, _query?: string) => ({
+      items: [],
+      errors: { issues: { message: 'GitHub 403 rate limit' } }
+    }))
+    const glMock = vi.fn(async () => ({
+      items: [
+        {
+          id: 'gl-fallback-1',
+          type: 'mr' as const,
+          number: 3,
+          title: 'Fallback GitLab MR',
+          state: 'opened' as const,
+          url: 'https://git.woa.com/team/wechat-app/-/merge_requests/3',
+          author: 'alice',
+          labels: [],
+          updatedAt: '2026-12-22T12:00:00Z'
+        }
+      ]
+    }))
+    const jiraSearchMock = vi.fn(async () => [])
+    const linearListMock = vi.fn(async () => [])
+    const overlappingGithubPlugin: PluginTaskSourceEntry = {
+      sourceKey: 'plugin:acme.gh-mirror/gh',
+      pluginKey: 'acme.gh-mirror',
+      pluginSourceId: 'gh',
+      title: 'GH Mirror',
+      repoHosts: ['github.com'],
+      hasWorker: true,
+      hasWorkspaceRead: true
+    }
+    const deps = createDeps({
+      listRepos: () => [ghRepo, gongfengRepo],
+      listPluginTaskSources: async () => [gongfengPlugin, overlappingGithubPlugin],
+      listGitHubRepoWorkItems: ghMock,
+      listGitLabRepoWorkItems: glMock,
+      isLinearConnected: async () => true,
+      listLinearIssues: linearListMock,
+      isJiraConnected: async () => true,
+      searchJiraIssues: jiraSearchMock,
+      queryPluginTaskSource: async () => ({
+        status: 'unsupported',
+        message: 'No tasks.list handler'
+      })
+    })
+
+    const fallbackRun = await listUnifiedTasks(deps, {
+      allSources: true,
+      state: 'closed',
+      query: 'release'
+    })
+    // Closed GitHub queries include both closed and merged PRs, and overlapping fallback does not double-query repo-gh.
+    const ghCallsForGhRepo = ghMock.mock.calls.filter(([repoId]) => repoId === 'repo-gh')
+    expect(ghCallsForGhRepo).toEqual([
+      ['repo-gh', 50, 'state:closed release'],
+      ['repo-gh', 50, 'state:merged release']
+    ])
+    expect(linearListMock).toHaveBeenCalledWith('closed', 50)
+    expect(jiraSearchMock).toHaveBeenCalledWith(
+      'statusCategory = Done AND text ~ "release" ORDER BY updated DESC',
+      50
+    )
+    expect(glMock).toHaveBeenCalledWith('repo-gf', 'closed', 50, 'release')
+    expect(fallbackRun.items.map((item) => item.key)).toEqual(['!3'])
+    expect(fallbackRun.sources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceId: 'github',
+          status: 'error',
+          message: expect.stringContaining('GitHub 403 rate limit')
+        }),
+        expect.objectContaining({
+          sourceId: 'plugin:tencent.gongfeng/gongfeng',
+          status: 'unsupported'
+        })
+      ])
+    )
+
+    const malformed = await listUnifiedTasks(
+      createDeps({
+        listRepos: () => [gongfengRepo],
+        listPluginTaskSources: async () => [gongfengPlugin],
+        queryPluginTaskSource: async () => ({ status: 'ok', data: { unexpected: true } })
+      }),
+      { source: 'gongfeng' }
+    )
+    expect(malformed.sources[0]).toMatchObject({
+      sourceId: 'plugin:tencent.gongfeng/gongfeng',
+      status: 'error'
+    })
+
+    const allInvalidRows = await listUnifiedTasks(
+      createDeps({
+        listRepos: () => [gongfengRepo],
+        listPluginTaskSources: async () => [gongfengPlugin],
+        queryPluginTaskSource: async () => ({
+          status: 'ok',
+          data: { items: [null, { id: 'bad', title: '   ' }] }
+        })
+      }),
+      { source: 'gongfeng' }
+    )
+    expect(allInvalidRows.sources[0]).toMatchObject({
+      sourceId: 'plugin:tencent.gongfeng/gongfeng',
+      status: 'error'
+    })
+
+    // A plugin without workspace:read must not receive repository paths or remote identities.
+    const noGrantRequests: PluginTaskListRequest[] = []
+    await listUnifiedTasks(
+      createDeps({
+        listRepos: () => [gongfengRepo],
+        listPluginTaskSources: async () => [{ ...gongfengPlugin, hasWorkspaceRead: false }],
+        queryPluginTaskSource: async (_plugin, request) => {
+          noGrantRequests.push(request)
+          return { status: 'ok', data: { items: [] } }
+        }
+      }),
+      { source: 'gongfeng' }
+    )
+    expect(noGrantRequests).toHaveLength(1)
+    expect(noGrantRequests[0].projects).toEqual([])
+  })
+})

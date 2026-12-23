@@ -1317,6 +1317,8 @@
     "ssh.removeTarget",
     "ssh.updateTarget",
     "stats.summary",
+    "tasks.list",
+    "tasks.sources",
     "terminal.getAutoRestoreFit",
     "terminal.setAutoRestoreFit",
     "terminal.subscribeClaudeAgentViews",
