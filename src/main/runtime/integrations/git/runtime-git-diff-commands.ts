@@ -1,6 +1,7 @@
 import type {
   GitBranchCompareResult,
   GitCommitCompareResult,
+  GitCommitDiffArgs,
   GitDiffResult
 } from '../../../../shared/git/diff/git-diff-compare-types'
 import type { GitBlameResult } from '../../../../shared/git/blame/git-blame-types'
@@ -63,12 +64,18 @@ export class RuntimeGitDiffCommands {
   async getRuntimeGitCommitCompare(
     worktreeSelector: string,
     commitId: string,
-    wakeWslDistro = false
+    wakeWslDistro = false,
+    repoSubpath?: string
   ): Promise<GitCommitCompareResult> {
     const target = await this.host.resolveRuntimeGitTarget(worktreeSelector)
     return readRuntimeGitUnlessWslStopped(
       target,
-      () => requireRuntimeGitProvider(target).getCommitCompare(target.worktree.path, commitId),
+      () =>
+        requireRuntimeGitProvider(target).getCommitCompare(
+          target.worktree.path,
+          commitId,
+          repoSubpath
+        ),
       wakeWslDistro
     )
   }
@@ -111,14 +118,18 @@ export class RuntimeGitDiffCommands {
 
   async getRuntimeGitCommitDiff(
     worktreeSelector: string,
-    args: { commitOid: string; parentOid?: string | null; filePath: string; oldPath?: string },
+    args: GitCommitDiffArgs,
     maxContentBytes?: number,
     encoding?: GitDiffEncodingOptions,
     wakeWslDistro = false
   ): Promise<GitDiffResult> {
+    // repoSubpath stays raw (normalizing rewrites a POSIX `\`); getCommitDiff validates it.
     const target = await this.host.resolveRuntimeGitTarget(worktreeSelector)
-    const relativePath = normalizeRuntimeRelativePath(args.filePath)
-    const oldRelativePath = args.oldPath ? normalizeRuntimeRelativePath(args.oldPath) : undefined
+    // The root keeps a POSIX name's literal `\` instead of reading it as a separator.
+    const relativePath = normalizeRuntimeRelativePath(args.filePath, target.worktree.path)
+    const oldRelativePath = args.oldPath
+      ? normalizeRuntimeRelativePath(args.oldPath, target.worktree.path)
+      : undefined
     const diff = await readRuntimeGitUnlessWslStopped(
       target,
       () =>
@@ -128,7 +139,8 @@ export class RuntimeGitDiffCommands {
           commitOid: args.commitOid,
           parentOid: args.parentOid,
           filePath: relativePath,
-          oldPath: oldRelativePath
+          oldPath: oldRelativePath,
+          repoSubpath: args.repoSubpath
         }),
       wakeWslDistro
     )
