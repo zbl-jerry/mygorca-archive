@@ -1,4 +1,5 @@
 import CommentMarkdown from '@/components/comment-markdown/CommentMarkdown'
+import { gitHubEmojiMarkdown } from '@/components/github/github-emoji-shortcodes'
 import type { GitHubRepositoryIdentity as GitHubOwnerRepo } from '../../../../shared/github/repositories/repository-identity'
 import { useTranslate } from '@/i18n/use-translate'
 
@@ -21,6 +22,7 @@ export function GitHubMarkdownComposerPreviewPane({
           content={value}
           variant="document"
           githubRepo={previewGithubRepo}
+          extension={gitHubEmojiMarkdown}
           className="min-w-0 max-w-full overflow-hidden break-words text-[13px] leading-relaxed [&_a]:break-all [&_code]:break-words [&_pre]:max-w-full"
         />
       ) : (
