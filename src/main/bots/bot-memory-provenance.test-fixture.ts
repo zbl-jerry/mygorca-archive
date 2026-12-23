@@ -52,12 +52,17 @@ export function bot(memory: string, turnEndWaitMs?: number, options?: { chats?: 
     [SOUL, 'Be brief.']
   ])
   let beforeReplace = (): void => {}
+  let onReceipt = (): void => {}
+  let onSoulRead = (): void => {}
   let failing = 0
   /** A line another writer adds, and records, while the next MEMORY.md read is under way. */
   let racing: string | null = null
   const fs = {
     readText: async (path: string) => {
       const text = files.get(path) ?? null
+      if (path === SOUL) {
+        onSoulRead()
+      }
       if (path === MEMORY && racing !== null) {
         files.set(MEMORY, `${text ?? ''}${racing}\n`)
         racing = null
@@ -187,6 +192,10 @@ export function bot(memory: string, turnEndWaitMs?: number, options?: { chats?: 
         })
       }
     }
+    const note = async (_id: string, body: { text: string }) => {
+      notes.push(`${sessionId}: ${body.text}`)
+      onReceipt()
+    }
     return {
       /** A turn start: what its agent is sent, now given. */
       started: async () => {
@@ -239,7 +248,7 @@ export function bot(memory: string, turnEndWaitMs?: number, options?: { chats?: 
             await gate
             return { items: journal, openerIds: new Map() }
           },
-          async (_id, body) => void notes.push(`${sessionId}: ${body.text}`)
+          note
         )
       },
       /** Rows the conversation shows, then the end of what ran (one turn or a queued batch). */
@@ -251,7 +260,7 @@ export function bot(memory: string, turnEndWaitMs?: number, options?: { chats?: 
           sessionId,
           turnId,
           async () => ({ items: journal, openerIds: new Map() }),
-          async (_id, body) => void notes.push(`${sessionId}: ${body.text}`)
+          note
         )
         await record.after('bot-1', async () => undefined)
       }
@@ -295,6 +304,8 @@ export function bot(memory: string, turnEndWaitMs?: number, options?: { chats?: 
         record
       }),
     onReplace: (run: () => void) => (beforeReplace = run),
+    onReceipt: (run: () => void) => (onReceipt = run),
+    onSoulRead: (run: () => void) => (onSoulRead = run),
     failReplaces: (count: number) => (failing = count)
   }
 }

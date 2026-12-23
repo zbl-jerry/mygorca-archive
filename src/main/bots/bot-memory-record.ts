@@ -16,6 +16,7 @@ import {
 } from '../../shared/bot-memory-lines'
 import type { BotMemoryAuthor } from '../../shared/bots/bot-memory-history'
 import type { BotHomeFilesystem } from './bot-home'
+import { type memoryAttribution, type SavedMemory, saveBotMemoryMarks } from './bot-memory-writer'
 import {
   type BotMemoryHistory,
   createBotMemoryHistory,
@@ -290,41 +291,66 @@ export function createBotMemoryRecord(
   }
 }
 
-/** A chat's turn end: puts back the facts a write lost since the record's `before` (a fact leaves
- *  only through a change the record makes) and marks those written, onto the file only as it still
- *  is; what it put back. Null when it can't read the file or every try lost to another write, so the
- *  record stays and the next turn end tries again. */
+/** Return the last confirmed file and its protections, or null if no attempt landed. */
 export async function tagBotMemoryFile(
   fs: Pick<BotHomeFilesystem, 'readText' | 'replaceText'>,
   folder: string,
   before: string,
-  /** Read only when the file has a fact `before` lacks: the only line a label marks. */
-  label: () => Promise<string | null>,
+  /** Determine the writer and mark for this attempt's additions, after drop protection. */
+  attribute: ReturnType<typeof memoryAttribution>,
   /** Of the lines the file has that `before` lacks, those to take back out (see readdGuard);
    *  absent while the record doesn't know the file, when every line reads as new. */
   keepOut?: (added: string[]) => Promise<string[]>
-): Promise<{ text: string; kept: BotMemoryChange } | null> {
+): Promise<SavedMemory | null> {
   const path = join(folder, 'MEMORY.md')
+  let corrections = NO_CHANGE
+  let saved: (SavedMemory & { retryWithdrawal?: () => Promise<void> }) | null = null
   for (let attempt = 0; attempt < REWRITE_ATTEMPTS; attempt += 1) {
     const current = await fs.readText(path)
     if (current === null) {
-      return null
+      break
+    }
+    if (current === before) {
+      return { text: current, kept: corrections }
     }
     const lost = botMemoryChange(before, current).removed
     const restored = applyBotMemoryChange(current, { added: lost, removed: [] })
-    const fresh = botMemoryChange(before, restored).added
+    const restoredChange = botMemoryChange(before, restored)
+    const fresh = restoredChange.added
     const out = keepOut && fresh.length > 0 ? await keepOut(fresh.map(({ line }) => line)) : []
     const kept = applyBotMemoryChange(restored, {
       added: [],
       removed: out.map((line) => ({ line, after: null }))
     })
-    const added = fresh.length > out.length
-    const tagged = tagBotMemoryChanges(before, kept, added ? await label() : null)
-    if (tagged === current || (await fs.replaceText(path, current, tagged))) {
-      return { text: tagged, kept: botMemoryChange(current, kept) }
+    const attribution =
+      fresh.length > out.length
+        ? await attribute(kept, out.length ? botMemoryChange(before, kept) : restoredChange)
+        : null
+    const staged = attribution?.staged ?? tagBotMemoryChanges(before, kept, null)
+    const stage = await saveBotMemoryMarks(fs, path, current, staged)
+    if (stage === 'failed') {
+      break
+    }
+    if (stage === 'changed') {
+      continue
+    }
+    // A retry sees the facts already put back or kept out by this save.
+    if (current !== kept) {
+      corrections = mergeBotMemoryChanges(corrections, botMemoryChange(current, kept))
+    }
+    if (!attribution) {
+      return { text: staged, kept: corrections }
+    }
+    // The facts are committed even if a later save prevents publishing the sender.
+    const { retry, ...result } = await attribution.publish(fs, path)
+    saved = { ...result, kept: corrections, confirmWriter: attribution.confirmWriter }
+    if (!retry) {
+      break
     }
   }
-  return null
+  // An I/O error stops normal retries, but a rejected name may still be on disk.
+  await saved?.retryWithdrawal?.()
+  return saved
 }
 
 /** The host's record, with history in Orca's data folder. */

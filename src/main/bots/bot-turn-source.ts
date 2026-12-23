@@ -1,10 +1,12 @@
 // Labels a bot's automation runs carry, and which of its home files a turn's edits wrote.
 
 import { resolve, win32 } from 'node:path'
+import { journalItemHasSideEffects } from '../../shared/agent-session/requests/tool-call-side-effects'
 import {
   botMemoryFactKeys,
   botMemoryLineKey,
-  type BotMemoryChange
+  type BotMemoryChange,
+  type BotMemoryLine
 } from '../../shared/bot-memory-lines'
 import type {
   AgentJournalItemBody,
@@ -13,6 +15,7 @@ import type {
 import type { AutomationRunEvent } from '../../shared/automation-event-triggers'
 import {
   cleanBotMemoryLabel as clean,
+  isOwnerMemoryMessage,
   withBotMemoryLink as withLink
 } from '../../shared/bots/bot-memory-source'
 import { AUTOMATION_EVENT_SOURCE_NAMES } from '../automations/automation-event-prompt'
@@ -136,6 +139,22 @@ function editedPaths(body: AgentJournalItemBody): string[] {
   return body.kind === 'tool-call' ? filePaths(landedEditFiles(body)) : []
 }
 
+/** An opaque command or incomplete patch cannot rule out an owner write to MEMORY.md. */
+export function hasOwnerEdit(rows: readonly AgentJournalRenderItem[], folder: string): boolean {
+  const target = homeTarget(folder, 'MEMORY.md')
+  let owner = true
+  return rows.some(({ body }) => {
+    if (body.kind === 'message' && body.role === 'user') {
+      owner = isOwnerMemoryMessage(body)
+    }
+    if (!owner || !journalItemHasSideEffects(body)) {
+      return false
+    }
+    const paths = body.kind === 'diff' && body.patch.truncated ? [] : editedPaths(body)
+    return paths.length === 0 || paths.some((path) => matchesHomeTarget(folder, path, target))
+  })
+}
+
 function landedEditFiles(body: AgentJournalItemBody) {
   if (body.kind === 'diff') {
     return body.patch.truncated
@@ -173,26 +192,25 @@ const wholeFileDiffRewrite = (
 
 const factKey = (text: string) => botMemoryLineKey({ line: text, after: null })
 
-/** Whether a turn's completed edits proved every added fact, had a truncated MEMORY.md diff, or neither. */
+/** Preserve partial evidence when an overlapping save added lines the turn did not write. */
 export function memoryFactProof(
   turn: readonly AgentJournalRenderItem[],
   folder: string,
   change: BotMemoryChange,
   before = ''
-): 'wrote' | 'truncated' | 'none' {
+): 'wrote' | 'truncated' | 'none' | { partial: ReadonlySet<string> } {
   if (change.removed.length || !change.added.length) {
     return 'none'
   }
   const target = homeTarget(folder, 'MEMORY.md')
   const hadFacts = before !== '' && botMemoryFactKeys(before).size > 0
   // ACP emits companion diff rows before a tool call finishes; require the owning call to complete.
-  const uncompletedCalls = new Set(
-    turn.flatMap(({ body }) =>
-      body.kind === 'tool-call' && body.callId !== undefined && body.state !== 'completed'
-        ? [body.callId]
-        : []
-    )
-  )
+  const uncompletedCalls = new Map<string, 'running' | 'failed'>()
+  for (const { body } of turn) {
+    if (body.kind === 'tool-call' && body.callId !== undefined && body.state !== 'completed') {
+      uncompletedCalls.set(body.callId, body.state)
+    }
+  }
   const added = new Set<string>()
   for (const item of turn) {
     const { body } = item
@@ -200,7 +218,8 @@ export function memoryFactProof(
       continue
     }
     const owner = body.kind === 'diff' ? companionDiffCallIdForItemId(item.itemId) : null
-    if (owner !== null && uncompletedCalls.has(owner)) {
+    const state = owner === null ? undefined : uncompletedCalls.get(owner)
+    if (state === 'failed') {
       continue
     }
     if (
@@ -236,21 +255,24 @@ export function memoryFactProof(
         return 'truncated'
       }
       const keysOf = (kind: 'add' | 'del') =>
-        new Set(file.lines.flatMap((line) => (line.kind === kind ? [factKey(line.text)] : [])))
+        new Set(
+          file.lines.flatMap((line) => (line.kind === kind ? (factKey(line.text) ?? []) : []))
+        )
       const [delKeys, addKeys] = [keysOf('del'), keysOf('add')]
-      for (const key of delKeys) {
-        if (key !== null && !addKeys.has(key)) {
-          added.delete(key)
+      const fresh = addKeys.difference(delKeys)
+      if (state === 'running') {
+        // A pending companion can invalidate a claim, but cannot prove one.
+        if (change.added.some((line) => fresh.has(botMemoryLineKey(line) ?? ''))) {
+          return 'truncated'
         }
+        continue
       }
-      for (const key of addKeys) {
-        if (key !== null && !delKeys.has(key)) {
-          added.add(key)
-        }
-      }
+      delKeys.difference(addKeys).forEach((key) => added.delete(key))
+      fresh.forEach((key) => added.add(key))
     }
   }
-  return change.added.every((line) => added.has(botMemoryLineKey(line) ?? '')) ? 'wrote' : 'none'
+  const has = (line: BotMemoryLine) => added.has(botMemoryLineKey(line) ?? '')
+  return change.added.every(has) ? 'wrote' : change.added.some(has) ? { partial: added } : 'none'
 }
 
 /** An overlapping turn can claim only facts its completed edits actually added to this bot's file. */
