@@ -227,6 +227,28 @@ describe('a bot status to another bot is recorded on its item, not delivered', (
     return handle
   }
 
+  // A worker's would reach the chat that started it as plain mail, without the item.
+  it.each([
+    ["to its bot's other chat", RANGER_CHAT, 'bot:Ranger', 'status'],
+    ['about its own item to another bot', RANGER_THREAD, 'bot:Docs', 'status'],
+    ['from a worker to the chat that started it', null, 'bot:Ranger', 'status'],
+    ['sent without a type', RANGER_CHAT, 'bot:Ranger', undefined]
+  ])('refuses --item with --chat for a status %s', async (_, from, to, type) => {
+    const { uid } = addItem('Fix the install docs')
+    const item = String(items.get(uid)!.number)
+    const params = { to, type, subject: 'FYI', item, chat: RANGER_THREAD }
+    const sent = from
+      ? mail.send(from, params)
+      : harness.call(
+          'orchestration.send',
+          { ...params, from: startWorker() },
+          { runtime: mail.runtime }
+        )
+    await expect(sent).rejects.toThrow('only --type question and --type handoff take the two')
+    expect(comments(uid)).toEqual([])
+    expect(messageCount()).toEqual({ n: 0 })
+  })
+
   it("keeps a worker's status passive while its creator owes a sibling chat a reply", async () => {
     const { uid } = addItem('Fix the install docs')
     await mail.send(RANGER_CHAT, {
