@@ -51,6 +51,10 @@ export class ElectronSecretStore implements SecretStore {
     return app.commandLine.hasSwitch('use-mock-keychain')
   }
 
+  unconfirmedBackend(): boolean {
+    return assessSecretProtection().unconfirmedBackend === true
+  }
+
   describeSealing(): SecretSealing {
     const gap = this.describeProtectionGap()
     // Withheld, unavailable and basic_text all leave secrets readable without the OS keychain.
@@ -69,6 +73,8 @@ export type SecretProtectionAssessment = {
   level: SecretProtectionLevel
   /** Null when protected; otherwise a user-facing remediation message. */
   gap: string | null
+  /** Linux couldn't name the keyring backend: usable as before, never counted as OS sealed. */
+  unconfirmedBackend?: true
 }
 
 export function assessSecretProtection(): SecretProtectionAssessment {
@@ -98,12 +104,17 @@ export function assessSecretProtection(): SecretProtectionAssessment {
     }
   }
   // basic_text uses a built-in password: report the gap without stranding credentials by disabling sealing.
-  return readLinuxBackend() === 'basic_text'
+  const backend = process.platform === 'linux' ? readLinuxBackend() : 'not-linux'
+  return backend === 'basic_text'
     ? {
         level: 'obfuscated',
         gap: 'Secrets are obfuscated with a built-in key, not protected by the OS keyring. Install and unlock gnome-keyring or kwallet, then restart Orca, to seal them properly.'
       }
-    : { level: 'os', gap: null }
+    : {
+        level: 'os',
+        gap: null,
+        ...(backend === null || backend === 'unknown' ? { unconfirmedBackend: true as const } : {})
+      }
 }
 
 function describeDesktop(): string {
