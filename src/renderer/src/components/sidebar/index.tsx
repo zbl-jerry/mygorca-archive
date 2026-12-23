@@ -23,7 +23,6 @@ import HiddenProjectsSection from './hidden-projects/HiddenProjectsSection'
 import SidebarToolbar from './chrome/SidebarToolbar'
 import WorkspaceKanbanDrawer from './workspace-board/surface/WorkspaceKanbanDrawer'
 import type { VirtualizedScrollAnchor } from '@/lib/list-interaction/virtualized-scrolling/useVirtualizedScrollAnchor'
-import { ActivityThreadCollapseContext } from '@/components/activity/thread-list/activity-thread-collapse-context'
 import { useSidebarProjectDrop } from './project-admission/drop/useSidebarProjectDrop'
 import { SidebarProjectDropOverlay } from './project-admission/drop/SidebarProjectDropOverlay'
 import { useWorkspaceBoardPanel } from './workspace-board/surface/useWorkspaceBoardPanel'
@@ -36,7 +35,7 @@ import {
   SidebarBotsSection
 } from './sidebar-lazy-sections'
 import { LoadingMarker, SidebarLoadingBoundary, SidebarLoadingStatus } from './SidebarLoadingStatus'
-import { SidebarActivityBody, ThreadsSection, useActivityFolds } from './sidebar-activity-body'
+import { SidebarActivityBody, ThreadsSection } from './sidebar-activity-body'
 import { LocalGitToolchainScanBanner } from '../repo/toolchain/LocalGitToolchainScanBanner'
 import { SeveredTerminalDaemonBanner } from '../maintenance/terminal-daemon/SeveredTerminalDaemonBanner'
 import { StalledTerminalDaemonBanner } from '../maintenance/terminal-daemon/StalledTerminalDaemonBanner'
@@ -106,7 +105,7 @@ function Sidebar({
   const [agentBadgeTooltipTarget, setAgentBadgeTooltipTarget] =
     React.useState<HTMLSpanElement | null>(null)
   const agentsScrollTopRef = React.useRef(0)
-  const agentsCollapseState = useActivityFolds()
+  // Retain scroll geometry across Agents-list unmounts.
   const statusBarVisible = useAppStoreKey('statusBarVisible')
   const leftSidebarStyle = useMemo(() => resolveLeftSidebarStyleVariables(settings), [settings])
   const { dropOwnerRef, dropHandlers, affordance } = useSidebarProjectDrop()
@@ -223,23 +222,21 @@ function Sidebar({
         </>
       )}
       {projectScoped ? null : (
-        <ActivityThreadCollapseContext.Provider value={agentsCollapseState}>
-          <SidebarActivityBody
-            inbox={activityInbox}
-            active={sidebarBody === 'agents'}
-            readFilter={agentReadFilter}
-            setReadFilter={appStoreActions.setAgentsReadFilter}
-            groupBy={agentGroupBy}
-            setGroupBy={appStoreActions.setAgentsGroupBy}
-            query={agentQuery}
-            setQuery={setAgentQuery}
-            optionsTarget={agentOptionsTarget}
-            countTarget={activityCountTarget}
-            badgeTarget={agentBadgeTarget}
-            badgeTooltipTarget={agentBadgeTooltipTarget}
-            scrollTopRef={agentsScrollTopRef}
-          />
-        </ActivityThreadCollapseContext.Provider>
+        <SidebarActivityBody
+          inbox={activityInbox}
+          active={sidebarBody === 'agents'}
+          readFilter={agentReadFilter}
+          setReadFilter={appStoreActions.setAgentsReadFilter}
+          groupBy={agentGroupBy}
+          setGroupBy={appStoreActions.setAgentsGroupBy}
+          query={agentQuery}
+          setQuery={setAgentQuery}
+          optionsTarget={agentOptionsTarget}
+          countTarget={activityCountTarget}
+          badgeTarget={agentBadgeTarget}
+          badgeTooltipTarget={agentBadgeTooltipTarget}
+          scrollTopRef={agentsScrollTopRef}
+        />
       )}
       {sidebarBody !== 'agents' && (
         <>
