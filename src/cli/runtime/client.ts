@@ -19,7 +19,7 @@ import { projectRemoteAppStatus } from '../../shared/remote-runtime/session-grap
 import { RuntimeRestartWait } from './connection/runtime-restart-wait'
 import { sendLocalRuntimeRequest } from './connection/local-runtime-send'
 import { attachMutationRecovery } from './connection/client-error-recovery'
-import { RuntimeClientError, RuntimeRpcFailureError } from './connection/types'
+import { pinnedRuntimeIdOf, RuntimeClientError, RuntimeRpcFailureError } from './connection/types'
 import type { OrchestrationContractProbe, RuntimeCallOptions } from './connection/types'
 import type { RuntimeRpcSuccess } from '../../shared/remote-runtime/rpc/runtime-rpc-envelope'
 import {
@@ -183,6 +183,7 @@ export class RuntimeClient {
           signal: options?.signal,
           envelope,
           requestSelection: options?.requestSelection,
+          pinnedRuntimeId: pinnedRuntimeIdOf(options),
           relayedStatusProbe: options?.relayedStatusProbe === true
         })
       } catch (error) {
@@ -202,7 +203,7 @@ export class RuntimeClient {
       timeoutMs: effectiveTimeoutMs,
       envelope,
       requestSelection: options?.requestSelection,
-      pinnedRuntimeId: options?.preflightRuntimeId ?? options?.terminalPromptPreflight?.runtimeId,
+      pinnedRuntimeId: pinnedRuntimeIdOf(options),
       recover
     })
     if (response.ok === false) {
