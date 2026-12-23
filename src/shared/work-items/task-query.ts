@@ -1,7 +1,8 @@
 import {
   hasQuoteOpeningApostrophe,
   tokenizeSearchQueryWithRaw,
-  type SearchQueryToken
+  tokenizeTaskSearchQuery,
+  type TaskSearchQueryToken
 } from './search-query-tokens'
 
 export type ParsedTaskQuery = {
@@ -29,16 +30,16 @@ const TASK_SCOPE_QUALIFIERS = new Map<string, 'issue' | 'pr'>([
   ['type:pr', 'pr']
 ])
 
-const isTaskScopeToken = ({ value, raw }: SearchQueryToken): boolean =>
-  !/^["']/.test(raw) && TASK_SCOPE_QUALIFIERS.has(value.toLowerCase())
+const isTaskScopeToken = ({ value, raw, grouped }: TaskSearchQueryToken): boolean =>
+  !grouped && !/^["']/.test(raw) && TASK_SCOPE_QUALIFIERS.has(value.toLowerCase())
 
 export function hasExplicitTaskScope(rawQuery: string): boolean {
-  return tokenizeSearchQueryWithRaw(rawQuery).some(isTaskScopeToken)
+  return tokenizeTaskSearchQuery(rawQuery).some(isTaskScopeToken)
 }
 
-/** Replaces every unquoted type qualifier with one for `scope`; other tokens keep their raw text. */
+/** Replaces unquoted top-level type qualifiers with one for `scope`; other tokens keep their raw text. */
 export function withTaskScope(rawQuery: string, scope: 'issue' | 'pr'): string {
-  const kept = tokenizeSearchQueryWithRaw(rawQuery).filter((token) => !isTaskScopeToken(token))
+  const kept = tokenizeTaskSearchQuery(rawQuery).filter((token) => !isTaskScopeToken(token))
   return [`is:${scope}`, ...kept.map(({ raw }) => raw)].join(' ')
 }
 
@@ -58,8 +59,8 @@ export function parseTaskQuery(rawQuery: string): ParsedTaskQuery {
   const freeTextTokens: string[] = []
   let sawIssueScope = false
   let sawPRScope = false
-  for (const { value: token, raw } of tokenizeSearchQueryWithRaw(rawQuery.trim())) {
-    if (raw.startsWith('"') || raw.startsWith("'")) {
+  for (const { value: token, raw, grouped } of tokenizeTaskSearchQuery(rawQuery.trim())) {
+    if (grouped || raw.startsWith('"') || raw.startsWith("'")) {
       freeTextTokens.push(raw)
       continue
     }
@@ -264,7 +265,11 @@ export function withQualifier(
  * Re-quote whitespace-bearing tokens to preserve phrase/label semantics. */
 export function stripRepoQualifiers(rawQuery: string): string {
   const kept: string[] = []
-  for (const { value: token, raw } of tokenizeSearchQueryWithRaw(rawQuery.trim())) {
+  for (const { value: token, raw, grouped } of tokenizeTaskSearchQuery(rawQuery.trim())) {
+    if (grouped) {
+      kept.push(raw)
+      continue
+    }
     // Why: parseTaskQuery reads quoted tokens as free text, so "is:closed" and "repo:x/y" must stay quoted.
     const quoted = raw.startsWith('"') || raw.startsWith("'")
     if (!quoted && /^repo:[^\s]+$/i.test(token)) {
