@@ -252,6 +252,7 @@ export type RuntimeStore = {
     prAutoRefresh?: GlobalSettings['prAutoRefresh']
     diffShowWhitespace?: GlobalSettings['diffShowWhitespace']
     newTabMenuLayout?: GlobalSettings['newTabMenuLayout']
+    installedAgentOrder?: GlobalSettings['installedAgentOrder']
     floatingTerminalNewTabMenuLayout?: GlobalSettings['floatingTerminalNewTabMenuLayout']
     artifactSharingEnabled?: GlobalSettings['artifactSharingEnabled']
     terminalQuickCommands?: GlobalSettings['terminalQuickCommands']

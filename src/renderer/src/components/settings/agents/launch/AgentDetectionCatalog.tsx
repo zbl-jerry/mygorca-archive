@@ -1,5 +1,23 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors
+} from '@dnd-kit/core'
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy
+} from '@dnd-kit/sortable'
+import { appStoreActions } from '@/store/actions'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
+import { orderInstalledAgents } from '@/lib/agent-catalog/installed-agent-order'
+import { mergeNewTabMenuOrder } from '../../../../../../shared/new-tab-menu/new-tab-menu-layout'
 import type { AgentCatalogEntry } from '@/lib/agent-catalog/agent-catalog'
 import { cn } from '@/lib/class-names'
 import { useTranslate } from '@/i18n/use-translate'
@@ -12,6 +30,9 @@ import type { TuiAgent } from '../../../../../../shared/agent-launch/catalog/tui
 import { SettingsBadge } from '../../form-controls/SettingsFormControls'
 import { SettingsGroup, SettingsGroupScrollRows } from '../../section-layout/SettingsGroup'
 import { AGENTS_INSTALLED_SECTION_ID } from '../agents-search'
+
+const POINTER_OPTIONS = { activationConstraint: { distance: 5 } }
+const KEYBOARD_OPTIONS = { coordinateGetter: sortableKeyboardCoordinates }
 
 export function AgentDetectionCatalog({
   detectedAgents,
@@ -39,12 +60,27 @@ export function AgentDetectionCatalog({
   const availableBody = useRef<HTMLDivElement>(null)
   const [hosts] = useState(() => new Map<TuiAgent, RowHost>())
   const [expandedByAgent, setExpandedByAgent] = useState<Partial<Record<TuiAgent, boolean>>>({})
+  const saved = useAppStoreKey('settings', (settings) => settings?.installedAgentOrder)
+  const [pending, setPending] = useState<string[] | null>(null)
+  const order = pending ?? saved
+  const installedAgents = orderInstalledAgents(detectedAgents, order, (agent) => agent.id)
+  const ids: string[] = installedAgents.map((agent) => agent.id)
+  const sensors = useSensors(
+    useSensor(PointerSensor, POINTER_OPTIONS),
+    useSensor(KeyboardSensor, KEYBOARD_OPTIONS)
+  )
+  const saveOrder = (next: string[]): void => {
+    setPending(next)
+    void appStoreActions.updateSettings({ installedAgentOrder: next }).finally(() => {
+      setPending((current) => (current === next ? null : current))
+    })
+  }
   const sections = [
-    { agents: detectedAgents, installed: true },
+    { agents: installedAgents, installed: true },
     { agents: undetectedAgents, installed: false }
   ]
   const rows = sections.flatMap(({ agents, installed }) =>
-    agents.map((agent) => ({ agent, row: getRowProps(agent, installed) }))
+    agents.map((agent) => ({ agent, installed, row: getRowProps(agent, installed) }))
   )
   const arriving = rows.filter(({ agent }) => !Object.hasOwn(expandedByAgent, agent.id))
   if (arriving.length > 0) {
@@ -164,21 +200,39 @@ export function AgentDetectionCatalog({
           </SettingsGroup>
         ))}
         {/* A stable portal target preserves drafts and pending writes when a row changes cards. */}
-        {rows.map(({ agent, row }) => (
-          <AgentCatalogRowHost
-            key={agent.id}
-            registry={hosts}
-            row={{
-              ...row,
-              expanded: expandedByAgent[agent.id] ?? false,
-              onExpandedChange: (expanded) =>
-                setExpandedByAgent((previous) => ({
-                  ...previous,
-                  [agent.id]: expanded
-                }))
-            }}
-          />
-        ))}
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={({ active, over }) => {
+            if (!over || active.id === over.id) {
+              return
+            }
+            const from = ids.indexOf(String(active.id))
+            const to = ids.indexOf(String(over.id))
+            if (from !== -1 && to !== -1) {
+              saveOrder(mergeNewTabMenuOrder(arrayMove(ids, from, to), order))
+            }
+          }}
+        >
+          <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+            {rows.map(({ agent, installed, row }) => (
+              <AgentCatalogRowHost
+                key={agent.id}
+                registry={hosts}
+                sortable={installed && ids.length > 1}
+                row={{
+                  ...row,
+                  expanded: expandedByAgent[agent.id] ?? false,
+                  onExpandedChange: (expanded) =>
+                    setExpandedByAgent((previous) => ({
+                      ...previous,
+                      [agent.id]: expanded
+                    }))
+                }}
+              />
+            ))}
+          </SortableContext>
+        </DndContext>
       </section>
 
       {detectionPending && !detectionFailed && (

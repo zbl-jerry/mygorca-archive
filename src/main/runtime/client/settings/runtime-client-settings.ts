@@ -40,7 +40,7 @@ import {
   type RuntimeClientSettingsUpdate,
   type RuntimeHostDisplayLabelOverrides
 } from './runtime-client-settings-shape'
-import { normalizeNewTabMenuLayout } from '../../../../shared/new-tab-menu/new-tab-menu-layout'
+import { normalizeNewTabMenuSettings } from '../../../../shared/new-tab-menu/new-tab-menu-layout'
 import { projectSourceControlLaunchRecipes } from './runtime-client-source-control-ai-projection'
 import * as hookReconcile from './runtime-client-settings-hook-reconcile'
 import { projectHostOwnedSettings } from '../../../../shared/settings/host-owned-settings'
@@ -123,10 +123,7 @@ export class RuntimeClientSettingsController {
       prAutoRefresh: normalizePRAutoRefreshCadence(settings.prAutoRefresh),
       diffShowWhitespace: settings.diffShowWhitespace === true,
       // Paired clients render the same + menu customization they can edit.
-      newTabMenuLayout: normalizeNewTabMenuLayout(settings.newTabMenuLayout),
-      floatingTerminalNewTabMenuLayout: normalizeNewTabMenuLayout(
-        settings.floatingTerminalNewTabMenuLayout
-      ),
+      ...normalizeNewTabMenuSettings(settings),
       ...(this.sharingServices?.artifacts() === false
         ? {}
         : {

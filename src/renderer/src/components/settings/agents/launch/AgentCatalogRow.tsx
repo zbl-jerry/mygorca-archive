@@ -78,6 +78,7 @@ export type AgentCatalogRowProps = {
 }
 
 export type AgentCatalogRowViewProps = AgentCatalogRowProps & {
+  orderHandle?: React.ReactNode
   expanded: boolean
   onExpandedChange: (expanded: boolean) => void
 }
@@ -109,6 +110,7 @@ export function AgentCatalogRow({
   reserveOpensAsSlot = false,
   chatRuntime,
   cliUpdate,
+  orderHandle,
   expanded: cmdOpen,
   onExpandedChange: setCmdOpen
 }: AgentCatalogRowViewProps): React.JSX.Element {
@@ -151,6 +153,7 @@ export function AgentCatalogRow({
           }
         }}
       >
+        {orderHandle}
         <div
           className={cn(
             'flex size-7 shrink-0 items-center justify-center rounded-md border border-border/50 bg-background/50',
