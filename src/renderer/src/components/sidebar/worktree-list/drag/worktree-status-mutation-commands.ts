@@ -13,6 +13,7 @@ import {
   buildManualOrderUpdatesForVisibleGroups,
   shouldWriteManualOrderForGroupDrop
 } from './worktree-manual-order'
+import { rankUpdatesForStatusDrop } from './status-drop-rank-updates'
 import { buildWorkspaceKanbanSidebarDropUpdates } from '../../workspace-board/drag/workspace-kanban-sidebar-drop'
 import type { WorkspaceSortBy as SortBy } from '../../../../../../shared/workspace-view/workspace-row-sort'
 import { switchSortToManualAfterDrop } from '../listing/manual-sort-switch-toast'
@@ -113,22 +114,31 @@ export function moveWorktreesToStatusAtIndex(
     getWorkspaceStatusGroupKey(dropArgs.status),
     dropArgs.sourceGroupKey ? getDragGroupHostHeaderKey(dropArgs.sourceGroupKey) : null
   )
+  const now = Date.now()
   const order = buildManualOrderUpdatesForGroupDrop({
     groups: dropArgs.groups,
     targetGroupKey,
+    sourceGroupKey: dropArgs.sourceGroupKey,
     draggedIds: draggedKeys,
     dropIndex: dropArgs.dropIndex,
-    now: Date.now(),
+    now,
     rankByWorktreeId: manualOrderCatalog.rankByKey,
     allWorktreeIds: manualOrderCatalog.orderedKeys
   })
-  const dragged = new Set(draggedKeys)
   const updates = collectDropWrites({
     rowsFor,
     statusIds: dropArgs.worktreeIds,
     status: dropArgs.status,
     workspaceStatuses,
-    orderUpdatesByKey: new Map([...order.updates].filter(([key]) => dragged.has(key)))
+    orderUpdatesByKey: rankUpdatesForStatusDrop({
+      orderedIds: order.orderedIds,
+      draggedIds: draggedKeys,
+      targetGroupIds:
+        dropArgs.groups.find((group) => group.key === targetGroupKey)?.worktreeIds ?? [],
+      rankByWorktreeId: manualOrderCatalog.effectiveRankByKey,
+      now,
+      updates: order.updates
+    })
   })
   if (updates.length === 0) {
     return
@@ -212,7 +222,8 @@ export function dropWorktreesOnWorkspaceBoard(
     sortBy,
     now: Date.now(),
     allWorktreeKeys: manualOrderCatalog.orderedKeys,
-    rankByKey: manualOrderCatalog.rankByKey
+    rankByKey: manualOrderCatalog.rankByKey,
+    effectiveRankByKey: manualOrderCatalog.effectiveRankByKey
   })
   if (result.updates.length === 0) {
     return

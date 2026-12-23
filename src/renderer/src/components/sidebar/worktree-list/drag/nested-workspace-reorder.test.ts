@@ -37,7 +37,7 @@ function rectAt(top: number, height: number): DOMRect {
 }
 
 /** Seeds the store with the tree and builds its sidebar rows with the real row planner. */
-function seed(tree: Tree) {
+function seed(tree: Tree, pinnedIds: ReadonlySet<string> = new Set()) {
   const parsed = tree.map((entry) => {
     const [id, parent] = entry.split('<')
     return { id: id!, parent }
@@ -48,6 +48,7 @@ function seed(tree: Tree) {
       repoId: REPO.id,
       instanceId: `${id}#1`,
       displayName: id,
+      isPinned: pinnedIds.has(id),
       manualOrder: (parsed.length - index) * 1000
     })
   )
@@ -117,9 +118,14 @@ function drag(
   tree: Tree,
   dragged: string,
   pointerY: number,
-  { motion = 'mouse', release = 'mouse', independentPenDown = false }: DragStream = {}
+  {
+    motion = 'mouse',
+    release = 'mouse',
+    independentPenDown = false,
+    pinnedIds
+  }: DragStream & { pinnedIds?: ReadonlySet<string> } = {}
 ) {
-  const { worktrees, lineageById, repoMap, worktreeMap, rows, ...writes } = seed(tree)
+  const { worktrees, lineageById, repoMap, worktreeMap, rows, ...writes } = seed(tree, pinnedIds)
   const projection = buildLineageRowProjection(rows, 'none', false)
   // DOM measurement is the seam: the virtualizer and element rects report a 40px row each.
   const items = rows.map((_, index) => ({
@@ -159,6 +165,7 @@ function drag(
       worktreeMap,
       worktreeLineageById: lineageById,
       getWorktreeDragGroups: session.getWorktreeDragGroups,
+      getSidebarRows: () => rows,
       keepsParent: geometry.keepsParent,
       captureParentRetention: geometry.captureParentRetention
     })
@@ -289,6 +296,26 @@ describe('dragging a nested workspace in the sidebar', () => {
     })
   })
 
+  it('un-nests a nested child dragged out of its parent in the Pinned section', () => {
+    const pinnedIds = new Set(['P'])
+    const tree = ['P', 'C<P', 'W']
+    // Header, P, and C occupy the first three 40px rows; P's card ends at 120.
+    expect(drag(tree, 'C', 100, { pinnedIds })).toEqual({
+      order: 'P C W',
+      unnested: []
+    })
+    expect(drag(tree, 'C', 140, { pinnedIds }).unnested).toEqual(['C'])
+  })
+
+  it('keeps the parent link when a flat Pinned reorder does not show that parent', () => {
+    const pinnedIds = new Set(['C', 'W'])
+    // C and W share the Pinned section; P stays in the natural list, so C's pinned card is flat.
+    expect(drag(['P', 'C<P', 'W'], 'C', 140, { pinnedIds })).toEqual({
+      order: 'P W C',
+      unnested: []
+    })
+  })
+
   it('does not adopt a pen contact that started on its own mid-drag', () => {
     expect(drag(SIBLINGS, 'C', 160, { motion: 'pen', independentPenDown: true })).toEqual({
       order: 'home P A B C D W',
@@ -307,11 +334,38 @@ describe('getReorderUnnestRows', () => {
     ])
     const rows = getReorderUnnestRows({
       pickedCopies: [kept, left],
-      sourceGroupIdentities: [...parentOf.keys()],
+      sourceGroupIdentities: [...parentOf.keys(), 'parent-a', 'parent-b'],
       folderParentOf: () => undefined,
       workspaceParentOf: (identity) => parentOf.get(identity),
       keepsParent: (parent) => parent === 'parent-a'
     })
     expect(rows).toEqual([left])
+  })
+
+  it('keeps the parent link when the dragged occurrence is flat in its source group', () => {
+    const child: Pick<Worktree, 'id' | 'hostId'> = { id: 'C', hostId: 'local' }
+    const identity = getWorktreeHostIdentity(child)
+    const rows = getReorderUnnestRows({
+      pickedCopies: [child],
+      sourceGroupIdentities: [identity],
+      folderParentOf: () => undefined,
+      workspaceParentOf: () => 'parent',
+      keepsParent: () => false
+    })
+    expect(rows).toEqual([])
+  })
+
+  it('returns only nested host-qualified copies for mixed same-ID selections', () => {
+    const flat: Pick<Worktree, 'id' | 'hostId'> = { id: 'C', hostId: 'ssh:a' }
+    const nested: Pick<Worktree, 'id' | 'hostId'> = { id: 'C', hostId: 'ssh:b' }
+    const nestedId = getWorktreeHostIdentity(nested)
+    const rows = getReorderUnnestRows({
+      pickedCopies: [flat, nested],
+      sourceGroupIdentities: [getWorktreeHostIdentity(flat), nestedId, 'parent-b'],
+      folderParentOf: () => undefined,
+      workspaceParentOf: (identity) => (identity === nestedId ? 'parent-b' : undefined),
+      keepsParent: () => false
+    })
+    expect(rows).toEqual([nested])
   })
 })

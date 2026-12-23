@@ -32,6 +32,9 @@ import type { WorktreeSidebarLineageDropTarget } from './row-state'
 import { parseWorkspaceKey } from '../../../../../../shared/workspace/identity/workspace-scope'
 import { readRuntimeStatuses } from '@/store/slices/runtime-status/views/runtime-status-owner'
 import { getDropFolderParentsInState } from '../../workspace-actions/parenting/use-eligible-folder-parents'
+import { folderRenderedInSourceSection, getDragGroupSectionKey } from './groups'
+import { isFolderLaneSectionKey } from '../../../../../../shared/sidebar-list/folders/folder-workspace-occurrences'
+import type { HostSectionRow } from '../../../../../../shared/sidebar-list/hosts/host-section-rows'
 
 export type WorktreeLineageDropCommit = ReturnType<typeof useWorktreeLineageDropCommit>
 
@@ -40,13 +43,21 @@ export function useWorktreeLineageDropCommit(args: {
   worktreeMap: Map<string, Worktree>
   worktreeLineageById: Record<string, WorktreeLineage>
   getWorktreeDragGroups: () => readonly WorktreeDragGroup[]
+  getSidebarRows?: () => readonly HostSectionRow[]
   keepsParent: (identity: string, point: WorktreeReorderDropPoint | undefined) => boolean
   captureParentRetention: (
     point: WorktreeReorderDropPoint | undefined,
     parents: ReadonlySet<string>
   ) => WorktreeReorderDropPoint | undefined
 }) {
-  const { repoMap, worktreeMap, worktreeLineageById, getWorktreeDragGroups, keepsParent } = args
+  const {
+    repoMap,
+    worktreeMap,
+    worktreeLineageById,
+    getWorktreeDragGroups,
+    getSidebarRows,
+    keepsParent
+  } = args
   const worktrees = useAllWorktrees()
   const parentIdentities = useAppStoreWithHostStatuses(selectSidebarLineageParentIdentities)
   const folderParentOf = useCallback(
@@ -78,12 +89,21 @@ export function useWorktreeLineageDropCommit(args: {
       pickedCopies: DraggedWorktreeCopies,
       sourceGroupKey: string
     ) => {
+      const sectionKey = getDragGroupSectionKey(sourceGroupKey)
       const parents = new Set<string>()
       let members: readonly string[] | undefined
+      const folderLane = isFolderLaneSectionKey(sectionKey)
       for (const copy of pickedCopies) {
         const identity = getWorktreeHostIdentity(copy)
         // Why: rows move after the reorder, so measure either parent kind's card before it.
-        const parent = folderParentOf(identity) ?? workspaceParentOf(identity)
+        const folderParent = folderParentOf(identity)
+        const parent =
+          folderParent !== undefined &&
+          (folderLane ||
+            (getSidebarRows !== undefined &&
+              folderRenderedInSourceSection(getSidebarRows(), sourceGroupKey, folderParent)))
+            ? folderParent
+            : workspaceParentOf(identity)
         if (parent) {
           if (members === undefined) {
             members =
@@ -97,7 +117,7 @@ export function useWorktreeLineageDropCommit(args: {
       }
       return captureGeometry(point, parents)
     },
-    [captureGeometry, folderParentOf, getWorktreeDragGroups, workspaceParentOf]
+    [captureGeometry, folderParentOf, getSidebarRows, getWorktreeDragGroups, workspaceParentOf]
   )
 
   /** The picked rows and the parent row, when the picker would offer that parent to every one. */
@@ -213,17 +233,31 @@ export function useWorktreeLineageDropCommit(args: {
       pickedCopies?: DraggedWorktreeCopies
       dropPoint?: WorktreeReorderDropPoint
     }) => {
+      const sectionKey = getDragGroupSectionKey(unnestArgs.sourceGroupKey)
       const sourceGroup = getWorktreeDragGroups().find(
         (group) => group.key === unnestArgs.sourceGroupKey
       )
       if (!sourceGroup) {
         return
       }
+      const folderLane = isFolderLaneSectionKey(sectionKey)
       const rowsByIdentity = getCachedRowsByIdentity(worktrees)
       const rows = getReorderUnnestRows({
         pickedCopies: unnestArgs.pickedCopies ?? [],
         sourceGroupIdentities: sourceGroup.worktreeIds,
-        folderParentOf,
+        folderParentOf: (identity) => {
+          const folder = folderParentOf(identity)
+          if (folder === undefined) {
+            return undefined
+          }
+          if (folderLane) {
+            return folder
+          }
+          return getSidebarRows !== undefined &&
+            folderRenderedInSourceSection(getSidebarRows(), unnestArgs.sourceGroupKey, folder)
+            ? folder
+            : undefined
+        },
         workspaceParentOf,
         keepsParent: (parent) => keepsParent(parent, unnestArgs.dropPoint)
       }).flatMap((copy) => rowsByIdentity.get(getWorktreeHostIdentity(copy)) ?? [])
@@ -233,7 +267,14 @@ export function useWorktreeLineageDropCommit(args: {
         )
       }
     },
-    [keepsParent, folderParentOf, workspaceParentOf, getWorktreeDragGroups, worktrees]
+    [
+      keepsParent,
+      folderParentOf,
+      workspaceParentOf,
+      getSidebarRows,
+      getWorktreeDragGroups,
+      worktrees
+    ]
   )
 
   return {
