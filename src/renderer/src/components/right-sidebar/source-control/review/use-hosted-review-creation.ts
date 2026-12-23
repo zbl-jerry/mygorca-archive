@@ -281,20 +281,19 @@ export function useSourceControlHostedReviewCreation({
     () => setCreatePrIntentNotice(operationStore, null),
     [operationStore]
   )
-  const { handleCreatePullRequest: generateThenCreatePullRequest } =
-    useGenerateBeforeCreatePullRequest({
-      aiGenerationEnabled: prAiGenerationEnabled,
-      canCreate: hostedReviewCreation?.canCreate === true,
-      clearCreateError: clearCreatePrIntentNotice,
-      createPullRequest,
-      fields: { base: prBase, title: prTitle, body: prBody, draft: prDraft },
-      fieldRevisions: prFieldRevisions,
-      fieldsInitialized: pullRequestFieldsInitialized,
-      fieldsAreSeedPlaceholders: prFieldsAreSeedPlaceholders,
-      generatePullRequestFields: handleGeneratePullRequestFields,
-      generationKey: activePullRequestGenerationKey,
-      repo: activeRepo
-    })
+  const generateThenCreatePullRequest = useGenerateBeforeCreatePullRequest({
+    aiGenerationEnabled: prAiGenerationEnabled,
+    canCreate: hostedReviewCreation?.canCreate === true,
+    clearCreateError: clearCreatePrIntentNotice,
+    createPullRequest,
+    fields: { base: prBase, title: prTitle, body: prBody, draft: prDraft },
+    fieldRevisions: prFieldRevisions,
+    fieldsInitialized: pullRequestFieldsInitialized,
+    fieldsAreSeedPlaceholders: prFieldsAreSeedPlaceholders,
+    generatePullRequestFields: handleGeneratePullRequestFields,
+    generationKey: activePullRequestGenerationKey,
+    repo: activeRepo
+  }).handleCreatePullRequest
 
   const handleCreatePullRequest = useCallback(
     async (stacked = false): Promise<void> => {
