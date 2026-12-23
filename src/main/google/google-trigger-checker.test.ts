@@ -411,7 +411,7 @@ describe('Calendar schedule refresh', () => {
     const scheduled: Array<() => unknown> = []
     const delivered: string[] = []
     let state: GoogleTriggerState = { accounts: {}, listeners: {} }
-    const get: GoogleApiClient['get'] = async (_path, _query, read) => {
+    const get: GoogleApi['get'] = async (_path, _query, read) => {
       const value = read({
         items: [
           {

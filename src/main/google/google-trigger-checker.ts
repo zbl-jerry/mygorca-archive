@@ -267,7 +267,7 @@ export class GoogleTriggerChecker {
     const runEvent = calendarRunEvent(target, event)
     // Measured after the reads, so their time comes off the wait instead of making the run late.
     const currentNow = this.deps.now()
-    if (currentNow >= event.startMs) {
+    if (target.rule.minutesBefore > 0 && currentNow >= event.startMs) {
       return
     }
     const wait = dueAt - currentNow
