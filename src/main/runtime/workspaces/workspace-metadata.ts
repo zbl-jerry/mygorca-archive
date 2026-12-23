@@ -22,6 +22,7 @@ import { getRepoIdFromWorktreeId } from '../../../shared/worktree/id'
 import { WORKSPACE_RECORD_DOMAINS } from '../../persistence/profile-save-domains'
 import { countUnreadWorkspaces } from './metadata/unread-workspace-count'
 import { ownsHostReadMarks } from '../../bots/team-share/teammate-rules'
+import { botOwnerOf } from '../../bots/bot-workspace-place'
 import type { RpcCallerScope } from '../rpc/callers/rpc-caller-scope'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../shared/execution-host/execution-host'
 import { getGitCurrentBranchName } from '../../../shared/git/refs/git-current-branch'
@@ -100,6 +101,8 @@ export abstract class RuntimeWorkspaceMetadata extends RuntimeWorktreeReviewBase
       pushTarget?: GitPushTarget | null
       /** Paired Hand to bot owner stamp; verified against this store's installationId. */
       handedOverBotOwner?: WorkspaceBotOwner
+      /** The user releases the bot owner stamp, so the workspace stops listing under its bot. */
+      clearBotOwner?: true
       lineage?: {
         parentWorktree?: string
         matchFolderWorkspaces?: boolean
@@ -114,11 +117,14 @@ export abstract class RuntimeWorkspaceMetadata extends RuntimeWorktreeReviewBase
       throw new Error('runtime_unavailable')
     }
     const updates = ownsHostReadMarks(writer) ? requested : { ...requested, isUnread: undefined }
-    // A folder workspace takes its workspace link and its read state; other fields stay git-only as before.
-    const { lineage, handedOverBotOwner, ...rest } = updates
+    // A folder workspace takes its workspace link, its read state, and an owner release; other fields stay git-only as before.
+    const { lineage, handedOverBotOwner, clearBotOwner, ...rest } = updates
     const { isUnread, ...gitOnly } = rest
     const folder =
-      (lineage?.noParent === true || handedOverBotOwner !== undefined || isUnread !== undefined) &&
+      (lineage?.noParent === true ||
+        handedOverBotOwner !== undefined ||
+        clearBotOwner === true ||
+        isUnread !== undefined) &&
       Object.values(gitOnly).every((value) => value === undefined)
         ? this.resolveFolderWorkspaceSelector(worktreeSelector)
         : null
@@ -136,7 +142,14 @@ export abstract class RuntimeWorkspaceMetadata extends RuntimeWorktreeReviewBase
           this.store.updateFolderWorkspace?.(folder.id, { botOwner: undefined })
         }
       }
-      if (handedOverBotOwner) {
+      if (clearBotOwner) {
+        this.store.updateFolderWorkspace?.(folder.id, { botOwner: undefined })
+        const folderKey = folderWorkspaceKey(folder.id)
+        // A folder the bot still owns through its parent leaves that parent too.
+        if (botOwnerOf(this.store, { workspaceId: folderKey })) {
+          this.store.removeWorkspaceLineage?.((link) => link.childWorkspaceKey === folderKey)
+        }
+      } else if (handedOverBotOwner) {
         this.store.updateFolderWorkspace?.(folder.id, {
           botOwner: {
             installationId: handedOverBotOwner.installationId,
