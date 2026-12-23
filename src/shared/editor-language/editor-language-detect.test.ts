@@ -32,6 +32,13 @@ describe('detectLanguage', () => {
     ['fastlane/Appfile', 'ruby'],
     ['pubspec.lock', 'yaml'],
     ['ios/Podfile.lock', 'yaml'],
+    ['native/Cargo.lock', 'ini'],
+    ['poetry.lock', 'ini'],
+    ['uv.lock', 'ini'],
+    ['Pipfile', 'ini'],
+    ['Pipfile.lock', 'json'],
+    ['composer.lock', 'json'],
+    ['flake.lock', 'json'],
     ['BUILD.bazel', 'python'],
     ['tools/defs.bzl', 'python'],
     ['lib.star', 'python']
