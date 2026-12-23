@@ -93,4 +93,244 @@ describe('ACP compaction context usage', () => {
       ])
     }
   })
+
+  it('classifies agy standalone /compact fallthrough prose as skipped and compaction errors as failed', () => {
+    const skippedLane = new AcpTimelineTranslator({
+      sessionId: SESSION,
+      dialect: ANTIGRAVITY_ACP_DIALECT
+    })
+    skippedLane.openPrompt('compact-1', 4, 'compact:1')
+    const skippedEvents = [
+      ...skippedLane.notification(
+        'session/update',
+        reply('`/compact` came through as a regular message.'),
+        5
+      ),
+      ...skippedLane.notification('session/update', usage(17761), 5),
+      ...skippedLane.promptResult('compact-1', { stopReason: 'end_turn' }, 6)
+    ]
+    expect(skippedEvents.some((event) => event.type === 'context.usage')).toBe(false)
+    expect(skippedEvents).toMatchObject([
+      {
+        type: 'item.close',
+        body: {
+          kind: 'status',
+          tone: 'warning',
+          text: 'Nothing to compact',
+          presentation: 'compaction-skipped'
+        }
+      },
+      { type: 'turn.end', outcome: 'success' }
+    ])
+
+    const failedCases = [
+      ['\u26a0 context summarization: model overloaded', 'context summarization: model overloaded'],
+      ['Agent execution terminated due to error.', 'Agent execution terminated due to error.']
+    ] as const
+    for (const [text, expectedDetail] of failedCases) {
+      const failedLane = new AcpTimelineTranslator({
+        sessionId: SESSION,
+        dialect: ANTIGRAVITY_ACP_DIALECT
+      })
+      failedLane.openPrompt('compact-2', 4, 'compact:2')
+      const failedEvents = [
+        ...failedLane.notification('session/update', reply(text), 5),
+        ...failedLane.notification('session/update', usage(195000), 5),
+        ...failedLane.promptResult('compact-2', { stopReason: 'end_turn' }, 6)
+      ]
+      expect(failedEvents.some((event) => event.type === 'context.usage')).toBe(false)
+      expect(failedEvents).toMatchObject([
+        {
+          type: 'item.close',
+          body: {
+            kind: 'status',
+            tone: 'error',
+            failure: { detail: { text: expectedDetail } }
+          }
+        },
+        { type: 'turn.end', outcome: 'failure' }
+      ])
+    }
+  })
+
+  it('keeps recorded failure and matching cancellation ahead of agy skipped fallback prose', () => {
+    const failedLane = new AcpTimelineTranslator({
+      sessionId: SESSION,
+      dialect: ANTIGRAVITY_ACP_DIALECT
+    })
+    failedLane.openPrompt('compact-1', 4, 'compact:1')
+    const failedEvents = [
+      ...failedLane.notification(
+        'session/update',
+        reply(
+          '\n\u26a0 agent executor error: pre-invocation hook: context summarization: Error 500, Message: Upstream failure, Status: INTERNAL, Details: []\n'
+        ),
+        5
+      ),
+      ...failedLane.notification('session/update', reply('Could not compact right now.'), 5),
+      ...failedLane.notification('session/update', usage(195000), 5),
+      ...failedLane.promptResult('compact-1', { stopReason: 'end_turn' }, 6)
+    ]
+    expect(failedEvents.some((event) => event.type === 'context.usage')).toBe(false)
+    expect(failedEvents).toMatchObject([
+      { type: 'item.close', body: { kind: 'status', tone: 'error' } },
+      { type: 'turn.end', outcome: 'failure' }
+    ])
+
+    const cancelledLane = new AcpTimelineTranslator({
+      sessionId: SESSION,
+      dialect: ANTIGRAVITY_ACP_DIALECT
+    })
+    cancelledLane.openPrompt('compact-2', 4, 'compact:2')
+    const cancelledEvents = [
+      ...cancelledLane.notification(
+        'session/update',
+        update({
+          sessionUpdate: 'compaction_update',
+          compactionId: 'cmp-1',
+          status: 'in_progress'
+        }),
+        5
+      ),
+      ...cancelledLane.notification(
+        'session/update',
+        update({
+          sessionUpdate: 'compaction_update',
+          compactionId: 'cmp-1',
+          status: 'cancelled'
+        }),
+        5
+      ),
+      ...cancelledLane.notification(
+        'session/update',
+        update({
+          sessionUpdate: 'compaction_update',
+          compactionId: 'cmp-old',
+          status: 'cancelled'
+        }),
+        5
+      ),
+      ...cancelledLane.notification('session/update', reply('Compaction interrupted.'), 5),
+      ...cancelledLane.promptResult('compact-2', { stopReason: 'end_turn' }, 6)
+    ]
+    expect(cancelledEvents).toEqual([
+      { type: 'turn.end', at: 6, state: 'interrupted', outcome: 'cancellation' }
+    ])
+  })
+
+  it('keeps matching compaction completion ahead of agy skipped prose while ignoring stale reports', () => {
+    const completedLane = new AcpTimelineTranslator({
+      sessionId: SESSION,
+      dialect: ANTIGRAVITY_ACP_DIALECT
+    })
+    completedLane.openPrompt('compact-1', 4, 'compact:1')
+    const completedEvents = [
+      ...completedLane.notification(
+        'session/update',
+        update({
+          sessionUpdate: 'compaction_update',
+          compactionId: 'cmp-2',
+          status: 'in_progress'
+        }),
+        5
+      ),
+      ...completedLane.notification(
+        'session/update',
+        update({
+          sessionUpdate: 'compaction_update',
+          compactionId: 'cmp-2',
+          status: 'completed'
+        }),
+        5
+      ),
+      ...completedLane.notification(
+        'session/update',
+        update({
+          sessionUpdate: 'compaction_update',
+          compactionId: 'cmp-old',
+          status: 'completed'
+        }),
+        5
+      ),
+      ...completedLane.notification('session/update', reply('Compaction finished.'), 5),
+      ...completedLane.notification('session/update', usage(195000), 5),
+      ...completedLane.promptResult('compact-1', { stopReason: 'end_turn' }, 6)
+    ]
+    expect(completedEvents).toMatchObject([
+      {
+        type: 'item.close',
+        body: {
+          kind: 'status',
+          text: 'Context compacted',
+          presentation: 'compaction'
+        }
+      },
+      { type: 'context.usage', usage: { used: { kind: 'unknown', capturedAt: 6 } } },
+      { type: 'turn.end', outcome: 'success' }
+    ])
+
+    const staleLane = new AcpTimelineTranslator({
+      sessionId: SESSION,
+      dialect: ANTIGRAVITY_ACP_DIALECT
+    })
+    staleLane.openPrompt('compact-2', 4, 'compact:2')
+    const staleEvents = [
+      ...staleLane.notification(
+        'session/update',
+        update({
+          sessionUpdate: 'compaction_update',
+          compactionId: 'cmp-old',
+          status: 'completed'
+        }),
+        5
+      ),
+      ...staleLane.notification('session/update', reply('Nothing here to summarize yet.'), 5),
+      ...staleLane.notification('session/update', usage(17761), 5),
+      ...staleLane.promptResult('compact-2', { stopReason: 'end_turn' }, 6)
+    ]
+    expect(staleEvents.some((event) => event.type === 'context.usage')).toBe(false)
+    expect(staleEvents).toMatchObject([
+      {
+        type: 'item.close',
+        body: {
+          kind: 'status',
+          tone: 'warning',
+          text: 'Nothing to compact',
+          presentation: 'compaction-skipped'
+        }
+      },
+      { type: 'turn.end', outcome: 'success' }
+    ])
+  })
+
+  it('prefers a recorded provider diagnostic over a generic agy error reply', () => {
+    const lane = new AcpTimelineTranslator({
+      sessionId: SESSION,
+      dialect: ANTIGRAVITY_ACP_DIALECT
+    })
+    lane.openPrompt('compact-1', 4, 'compact:1')
+    const events = [
+      ...lane.notification(
+        'session/update',
+        reply(
+          '\n\u26a0 agent executor error: pre-invocation hook: context summarization: Error 500, Message: Upstream failure, Status: INTERNAL, Details: []\n'
+        ),
+        5
+      ),
+      ...lane.notification('session/update', reply('Agent execution terminated due to error.'), 5),
+      ...lane.promptResult('compact-1', { stopReason: 'end_turn' }, 6)
+    ]
+    expect(events.some((event) => event.type === 'context.usage')).toBe(false)
+    expect(events).toMatchObject([
+      {
+        type: 'item.close',
+        body: {
+          kind: 'status',
+          tone: 'error',
+          failure: { detail: { text: 'Google returned an error: Upstream failure' } }
+        }
+      },
+      { type: 'turn.end', outcome: 'failure' }
+    ])
+  })
 })
