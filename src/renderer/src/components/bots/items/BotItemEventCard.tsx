@@ -24,7 +24,8 @@ import {
 import {
   BOT_ITEM_STATUSES,
   type BotItem,
-  type BotItemEvent
+  type BotItemEvent,
+  type BotItemLinkView
 } from '../../../../../shared/bots/bot-items'
 import {
   botItemActorName,
@@ -35,15 +36,13 @@ import { BotItemBotNamesContext, botItemOwnerAssigneeLabel } from './BotItemAssi
 import { botItemStatusName } from './bot-item-status-name'
 import { BotItemActivityCard, BotItemActorAvatar } from './BotItemActivityCard'
 import { BotItemStatusIcon } from './BotItemStatusIcon'
-import { BotItemLinkedRefs } from './BotItemLinkedRefs'
+import { BotItemLinkedSentence } from './BotItemLinkedRefs'
 import { BOT_ITEM_MARKDOWN_MUTED, BotItemMarkdown } from './BotItemMarkdown'
 import { ItemWaitEndedLine, ItemWaitSetLine } from './ItemWaitLines'
 import { formatBotItemSnoozeTime } from './bot-item-snooze-time'
 import { NativeChatMessageTimestamp } from '../../native-chat/messages/rows/NativeChatMessageTimestamp'
 
 export const BOT_ITEM_ACTOR = 'font-medium text-foreground/80'
-// Where a linked event's refs go in its translated sentence.
-const LINKS_SLOT = '\u0000'
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value : ''
@@ -132,11 +131,13 @@ function EventBody({
   bot,
   actorName,
   event,
+  itemLinks,
   statusGlyph = true
 }: {
   bot: Bot
   actorName: string
   event: BotItemEvent
+  itemLinks: readonly BotItemLinkView[]
   /** Off where the row's own icon already shows the destination. */
   statusGlyph?: boolean
 }): React.JSX.Element | null {
@@ -202,17 +203,7 @@ function EventBody({
         return <ItemWaitSetLine by={by} automations={waits} />
       }
       const words = Array.isArray(data.links) ? data.links.map(String) : []
-      // The sentence is translated around its refs, which render with their own break points.
-      const [before = '', after = ''] = t('bots.items.activity.linked', 'linked {{links}}', {
-        links: LINKS_SLOT
-      }).split(LINKS_SLOT)
-      return (
-        <>
-          {by} {before}
-          <BotItemLinkedRefs links={words} />
-          {after}
-        </>
-      )
+      return <BotItemLinkedSentence by={by} links={words} itemLinks={itemLinks} />
     }
     case 'reassigned': {
       const from = isSameBotItemActorAssignee(event.actor, botItemEventAssignee(data.from))
@@ -344,7 +335,15 @@ export function BotItemEventCard({
     at: event.at,
     quiet: true
   }
-  const sentence = <EventBody bot={bot} actorName={name} event={event} statusGlyph={!orca} />
+  const sentence = (
+    <EventBody
+      bot={bot}
+      actorName={name}
+      event={event}
+      itemLinks={item.links}
+      statusGlyph={!orca}
+    />
+  )
   if (orca) {
     return <OrcaEventRow event={event} sentence={sentence} />
   }
