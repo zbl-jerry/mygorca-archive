@@ -45,6 +45,9 @@ export function stripInlineMarkdown(source: string, refDefs?: ReadonlySet<string
   }
   // Soft line breaks arrive as `\n`; only angle link destinations need them (CommonMark forbids them inside).
   const text = source.includes('\n') ? source.split('\n').join(' ') : source
+  if (!/[\\`*_[<~#]/.test(text)) {
+    return text
+  }
   const codeSpans = indexCodeSpans(text)
   const { closeBracket, parenMeta } = precomputeLinks(
     text,
@@ -199,8 +202,12 @@ export function stripInlineMarkdown(source: string, refDefs?: ReadonlySet<string
       index = runEnd
       continue
     }
-    tokens.push(ch)
-    index += 1
+    // Stop at every possible syntax opener, including URLs and drive paths.
+    const start = index++
+    while (index < text.length && !/[\\`*_[!<~#hH]/.test(text[index]) && text[index + 1] !== ':') {
+      index++
+    }
+    tokens.push(text.slice(start, index))
   }
   return resolveDelimiters(tokens)
 }
