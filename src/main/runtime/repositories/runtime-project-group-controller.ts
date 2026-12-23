@@ -35,7 +35,7 @@ import {
   runtimeVisibleProjectGroups
 } from '../workspaces/catalog/runtime-visible-catalog'
 import {
-  assertUniqueIdWhenRequired,
+  assertUniqueIdAndVisibleFolder,
   type FolderWorkspaceMutationOptions
 } from './folder-workspace-unique-id-mutation'
 import type {
@@ -261,7 +261,9 @@ export class RuntimeProjectGroupController {
     if (!store?.updateFolderWorkspace) {
       throw new Error('runtime_unavailable')
     }
-    assertUniqueIdWhenRequired(store, folderWorkspaceId, options)
+    if (!assertUniqueIdAndVisibleFolder(store, folderWorkspaceId, options)) {
+      return null
+    }
     const existing = store.getFolderWorkspaces?.().find((entry) => entry.id === folderWorkspaceId)
     if (
       existing &&
@@ -289,8 +291,10 @@ export class RuntimeProjectGroupController {
         repos: store.getRepos()
       })
       assertFolderWorkspacePathUsable(status)
-      // The path check awaited; a twin added meanwhile must not receive this update.
-      assertUniqueIdWhenRequired(store, folderWorkspaceId, options)
+      // The path check awaited; a twin added or hidden meanwhile must not receive this update.
+      if (!assertUniqueIdAndVisibleFolder(store, folderWorkspaceId, options)) {
+        return null
+      }
     }
     const updated = store.updateFolderWorkspace(folderWorkspaceId, updates)
     if (updated) {

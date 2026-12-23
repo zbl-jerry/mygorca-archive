@@ -32,7 +32,12 @@ import {
   createStoreWorkspaceDirectoryReader,
   type StoreWorkspaceDirectoryReader
 } from './catalog/store-workspace-directory-resolution'
-import { folderCatalogOf, type FolderCatalog } from './catalog/workspace-selector-candidates'
+import {
+  folderCatalogOf,
+  type FolderCatalog,
+  type GitWorktreeSelectorOptions
+} from './catalog/workspace-selector-candidates'
+import { isHiddenOrcadFolderWorkspaceRow } from './catalog/runtime-visible-catalog'
 import { isFloatingWorkspaceSelector } from '../../../shared/workspace/identity/floating-workspace-worktree'
 import { RuntimeMarkdownTabOperations } from '../files/paths/runtime-markdown-tab-operations'
 
@@ -106,12 +111,15 @@ export abstract class RuntimeWorkspaceFileTargets extends RuntimeMarkdownTabOper
   }
 
   // Resolve the worktree's filesystem host; getRepo(id) conflates host twins, runtime targets, unresolved owners and local paths (#11163).
-  async resolveRuntimeFileTarget(worktreeSelector: string): Promise<{
+  async resolveRuntimeFileTarget(
+    worktreeSelector: string,
+    options?: GitWorktreeSelectorOptions
+  ): Promise<{
     checkoutPath?: string
     worktree: ResolvedWorktree
     executionHostId: ExecutionHostId
   }> {
-    return this.resolveRuntimeFileTargetWithBatch(worktreeSelector)
+    return this.resolveRuntimeFileTargetWithBatch(worktreeSelector, undefined, options)
   }
 
   /** Resolve a single workspace's directory (TaskFolder root for multi-repo workspaces). */
@@ -231,7 +239,8 @@ export abstract class RuntimeWorkspaceFileTargets extends RuntimeMarkdownTabOper
 
   private async resolveRuntimeFileTargetWithBatch(
     worktreeSelector: string,
-    batch?: RuntimeFileTargetBatch
+    batch?: RuntimeFileTargetBatch,
+    options?: GitWorktreeSelectorOptions
   ): Promise<{
     checkoutPath?: string
     worktree: ResolvedWorktree
@@ -254,6 +263,12 @@ export abstract class RuntimeWorkspaceFileTargets extends RuntimeMarkdownTabOper
           )
         : null
     if (folderScope?.folderWorkspace) {
+      if (
+        options?.excludeHiddenOrcadSources &&
+        isHiddenOrcadFolderWorkspaceRow(this.store, folderScope.folderWorkspace)
+      ) {
+        throw new Error('selector_not_found')
+      }
       // Folder inference already rejects ambiguity; no repo row or runtime-environment owner can override it.
       return {
         worktree: this.folderWorkspaceToResolvedWorktree(folderScope.folderWorkspace),
@@ -262,7 +277,12 @@ export abstract class RuntimeWorkspaceFileTargets extends RuntimeMarkdownTabOper
     }
 
     const target = this.runtimeFileTargetForWorktree(
-      await this.resolveGitWorktreeSelector(worktreeSelector, undefined, batch?.scopedReads),
+      await this.resolveGitWorktreeSelector(
+        worktreeSelector,
+        undefined,
+        batch?.scopedReads,
+        options
+      ),
       batch?.getHostLookup()
     )
     const { worktree } = target

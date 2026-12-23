@@ -2,6 +2,7 @@ import {
   LOCAL_EXECUTION_HOST_ID,
   type ExecutionHostId
 } from '../../../shared/execution-host/execution-host'
+import type { GitWorktreeSelectorOptions } from '../workspaces/catalog/workspace-selector-candidates'
 import type { GitAdmissionTier } from '../../../shared/rpc-contract/source-control/git-admission-tier-params'
 import type { LocalProjectGhExecOptions } from '../../workspaces/execution-host/project-runtime-git-options'
 import { OrcaRuntimeWithPreservedBranchCleanup } from './runtime-host-services'
@@ -38,7 +39,10 @@ export abstract class OrcaRuntimeWithFileCommands extends OrcaRuntimeWithPreserv
     options?: { force?: boolean }
   ): Set<string>
   abstract notifyMobileSessionTabsChanged(worktreeId: string): void
-  abstract resolveRuntimeFileTarget(worktreeSelector: string): Promise<{
+  abstract resolveRuntimeFileTarget(
+    worktreeSelector: string,
+    options?: GitWorktreeSelectorOptions
+  ): Promise<{
     worktree: ResolvedWorktree
     executionHostId: ExecutionHostId
   }>

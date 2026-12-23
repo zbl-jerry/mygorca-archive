@@ -32,6 +32,7 @@ import {
   reconcileMigratedFolderSessionsAtStartup
 } from './migrated-folder-workspace-rekey'
 import type { NotificationAttentionAcknowledgement } from '../../../../shared/notifications/notification-settings-types'
+import type { GitWorktreeSelectorOptions } from '../../workspaces/catalog/workspace-selector-candidates'
 
 function workspaceIdOfSelector(selector: string): string {
   return selector.startsWith('id:') ? selector.slice('id:'.length) : selector
@@ -71,9 +72,10 @@ export abstract class StructuredSessionWorkspaceScope extends OrcaRuntimeWithStr
   }
 
   async prepareWorkspaceAttentionAcknowledgement(
-    worktreeSelector: string
+    worktreeSelector: string,
+    options?: GitWorktreeSelectorOptions
   ): Promise<NotificationAttentionAcknowledgement> {
-    const worktree = await this.resolveStructuredAgentSessionLocation(worktreeSelector)
+    const worktree = await this.resolveStructuredAgentSessionLocation(worktreeSelector, options)
     const host = getStructuredAgentSessionHost()
     const reads = host
       ? await host.attentionReads.workspace(worktree)
@@ -134,11 +136,12 @@ export abstract class StructuredSessionWorkspaceScope extends OrcaRuntimeWithStr
   }
 
   protected async resolveStructuredAgentSessionLocation(
-    worktreeSelector: string
+    worktreeSelector: string,
+    options?: GitWorktreeSelectorOptions
   ): Promise<AgentSessionExecutionLocation> {
     let target: Awaited<ReturnType<RuntimeWorkspaceFileTargets['resolveRuntimeFileTarget']>>
     try {
-      target = await this.resolveRuntimeFileTarget(worktreeSelector)
+      target = await this.resolveRuntimeFileTarget(worktreeSelector, options)
     } catch (error) {
       // Only what no row resolves: a host twin's same-id workspace keeps resolving to its host.
       const moved = this.rowlessMovedSessionLocation(worktreeSelector)

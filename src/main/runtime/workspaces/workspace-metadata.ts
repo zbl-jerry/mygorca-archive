@@ -29,6 +29,13 @@ import { gitExecFileAsync } from '../../git/command-runner/git-exec-file'
 import { gitReadOptionsForWorktree } from '../../git/command-runner/git-runtime-options'
 import { pushTargetWithLocalBranch } from '../../git/remotes/worktree-push-target-ownership'
 import { assertRuntimeReadWslDistroRunning } from '../integrations/git/runtime-wsl-background-read-gate'
+import {
+  isHiddenOrcadFolderWorkspace,
+  runtimeHiddenOrcadSourceRepos
+} from './catalog/runtime-visible-catalog'
+import { resolveWorktreeHostRouting } from './catalog/worktree-launch-host-repo'
+import { getLocalProjectWorktreeGitOptions } from '../../workspaces/execution-host/project-runtime-git-options'
+import type { GitWorktreeSelectorOptions } from './catalog/workspace-selector-candidates'
 
 function writesWorkspaceRecords(domains: readonly string[] | undefined): boolean {
   return domains === undefined || WORKSPACE_RECORD_DOMAINS.some((d) => domains.includes(d))
@@ -108,7 +115,8 @@ export abstract class RuntimeWorkspaceMetadata extends RuntimeWorktreeReviewBase
         noParent?: boolean
       }
     } & MobileDiffReviewMutation,
-    writer: RpcCallerScope | undefined
+    writer: RpcCallerScope | undefined,
+    options?: GitWorktreeSelectorOptions
   ) {
     if (!this.store) {
       throw new Error('runtime_unavailable')
@@ -117,11 +125,17 @@ export abstract class RuntimeWorkspaceMetadata extends RuntimeWorktreeReviewBase
     // A folder workspace takes its workspace link and its read state; other fields stay git-only as before.
     const { lineage, handedOverBotOwner, ...rest } = updates
     const { isUnread, ...gitOnly } = rest
-    const folder =
+    const rawFolder =
       (lineage?.noParent === true || handedOverBotOwner !== undefined || isUnread !== undefined) &&
       Object.values(gitOnly).every((value) => value === undefined)
         ? this.resolveFolderWorkspaceSelector(worktreeSelector)
         : null
+    const folder =
+      rawFolder &&
+      options?.excludeHiddenOrcadSources &&
+      isHiddenOrcadFolderWorkspace(this.store, rawFolder.id)
+        ? null
+        : rawFolder
     if (folder) {
       if (isUnread !== undefined) {
         this.store.updateFolderWorkspace?.(folder.id, { isUnread })
@@ -147,24 +161,54 @@ export abstract class RuntimeWorkspaceMetadata extends RuntimeWorktreeReviewBase
       }
       this.invalidateResolvedWorktreeCache()
       this.notifyFolderWorkspaceChanged()
-      return this.showManagedWorktree(worktreeSelector)
+      return this.showManagedWorktree(worktreeSelector, undefined, options)
     }
     let nextUpdates = updates
     if (updates.pushTarget && !updates.pushTarget.localBranchName) {
-      const target = await this.resolveRuntimeGitTarget(worktreeSelector).catch(() => null)
+      const targetWorktree = await this.resolveGitWorktreeSelector(
+        worktreeSelector,
+        undefined,
+        undefined,
+        options
+      ).catch(() => null)
+      const routing = targetWorktree
+        ? resolveWorktreeHostRouting(this.store.getRepos(), targetWorktree)
+        : null
+      const executionHostId =
+        routing?.kind === 'resolved'
+          ? routing.hostId
+          : routing?.kind === 'unowned'
+            ? LOCAL_EXECUTION_HOST_ID
+            : null
+      const targetRepo =
+        (routing?.kind === 'resolved' ? routing.repo : null) ??
+        (targetWorktree ? this.store.getRepo(targetWorktree.repoId) : undefined)
+      let localGitOptions: ReturnType<typeof getLocalProjectWorktreeGitOptions> | null = {}
+      if (targetRepo && executionHostId === LOCAL_EXECUTION_HOST_ID) {
+        try {
+          localGitOptions = getLocalProjectWorktreeGitOptions(this.store, targetRepo)
+        } catch {
+          localGitOptions = null
+        }
+      }
       const branch =
-        target?.executionHostId === LOCAL_EXECUTION_HOST_ID
-          ? await assertRuntimeReadWslDistroRunning(target, target.localGitOptions?.wslDistro)
+        targetWorktree && executionHostId === LOCAL_EXECUTION_HOST_ID && localGitOptions !== null
+          ? await assertRuntimeReadWslDistroRunning(
+              { executionHostId, worktree: targetWorktree },
+              localGitOptions.wslDistro
+            )
               .then(() =>
                 getGitCurrentBranchName((args) =>
                   gitExecFileAsync(
                     args,
-                    gitReadOptionsForWorktree(target.worktree.path, target.localGitOptions)
+                    gitReadOptionsForWorktree(targetWorktree.path, localGitOptions)
                   )
                 )
               )
               .catch(() => null)
-          : (target?.worktree.branch ?? null)
+          : executionHostId && localGitOptions !== null
+            ? (targetWorktree?.branch ?? null)
+            : null
       if (branch) {
         nextUpdates = {
           ...updates,
@@ -177,14 +221,22 @@ export abstract class RuntimeWorkspaceMetadata extends RuntimeWorktreeReviewBase
       updates: nextUpdates,
       store: this.store,
       ports: {
-        resolveWorktree: (selector) => this.resolveGitWorktreeSelector(selector),
-        resolveParent: (selector, options) => this.worktreeLineage.resolveParent(selector, options),
+        resolveWorktree: (selector) =>
+          this.resolveGitWorktreeSelector(selector, undefined, undefined, options),
+        resolveParent: (selector, parentOptions) =>
+          this.worktreeLineage.resolveParent(selector, parentOptions),
         validateParent: (worktree, parent) => this.worktreeLineage.validateParent(worktree, parent),
         readStoreInstallationId: () => this.worktreeLineage.readStoreInstallationId(),
         invalidateResolved: () => this.invalidateResolvedWorktreeCache(),
         invalidateScan: (repoId) => this.invalidateWorktreeScanCacheForRepo(repoId),
         notifyChanged: (repoId) => this.notifyWorktreesChanged(repoId),
-        showWorktree: (selector) => this.showManagedWorktree(selector)
+        showWorktree: (selector) => this.showManagedWorktree(selector, undefined, options),
+        ...(options?.excludeHiddenOrcadSources
+          ? {
+              isHidden: (worktree) =>
+                runtimeHiddenOrcadSourceRepos(this.store).hasWorktree(worktree)
+            }
+          : {})
       }
     })
   }
