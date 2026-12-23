@@ -1,3 +1,4 @@
+import type { StructuredAgentSessionHostWorkspaceDeps } from './structured-agent-session-host-workspace-deps'
 import type { ReplayProgress } from '../startup/structured-agent-session-replay-progress'
 import type { ConfiguredPermissionModeReader } from '../operations/structured-agent-session-provider-handoff'
 import type { SupersededRunCheck } from '../recovery/superseded-scheduled-automation-sessions'
@@ -182,7 +183,7 @@ export type StructuredAgentSessionHostSession = {
   restartResume?: NonNullable<AgentSessionStatusSummary['restartResume']> & { operationId: string }
 }
 
-export type StructuredAgentSessionHostDeps = {
+export type StructuredAgentSessionHostDeps = StructuredAgentSessionHostWorkspaceDeps & {
   bindWorkerRuntime?: (id: string) => ((ran?: Record<string, string>) => void) | undefined
   readWorkerDockPresence?: (sessionId: string) => WorkerDockPresence | undefined
   /** The read gate's group membership, as a non-throwing predicate; absent means every session. */
@@ -212,12 +213,7 @@ export type StructuredAgentSessionHostDeps = {
   resolveSwitchAccountHome?: SwitchAccountHomeResolver
   /** Release gate for send-bound agent selections; production uses the shared gate. */
   isProviderSwitchReleased?: () => boolean
-  /** Execution-host path for a new floating session. */
-  resolveWorkspacePath?: (workspaceId: string) => Promise<string>
-  /** Scoped incremental path resolver sharing one repo/folder/metadata lookup across calls. */
-  createWorkspacePathResolver?: () => (workspaceId: string) => Promise<string | null>
-  /** Whether Orca no longer has the workspace a chat ran in; absent: never. */
-  isWorkspaceGone?: (workspaceId: string, hostId: ExecutionHostId) => boolean
+  /** Execution-host workspace lookup and multi-repo launch-directory hooks are on StructuredAgentSessionHostWorkspaceDeps. */
   /** Whether picking another saved Antigravity account moves this usage-limited chat; absent: never. */
   canSwitchAntigravityAccount?: (record: AgentSessionRecord) => Promise<boolean>
   now?: () => number

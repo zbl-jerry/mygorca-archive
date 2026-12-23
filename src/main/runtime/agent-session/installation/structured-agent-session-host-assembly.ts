@@ -114,6 +114,9 @@ export async function installOnJournal(
     probeOwner: createStructuredAgentSessionOwnerProbe(deps.hostId),
     probeOwners: createStructuredAgentSessionOwnerProbes(deps.hostId),
     resolveWorkspacePath: deps.resolveWorkspacePath,
+    ...(deps.resolveProjectAgentLaunchDirectory
+      ? { resolveProjectAgentLaunchDirectory: deps.resolveProjectAgentLaunchDirectory }
+      : {}),
     ...(deps.createWorkspacePathResolver
       ? { createWorkspacePathResolver: deps.createWorkspacePathResolver }
       : {}),
