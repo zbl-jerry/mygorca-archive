@@ -27,6 +27,7 @@ export function usePluginFrameHost(options: {
   /** Changes whenever a new document mounts; null while none is ready. */
   frameKey: string | null
   sessionToken: string | null
+  frameInstanceId: string | null
   editor?: PluginFrameEditorChannel
   declarative?: PluginFrameDeclarativeChannel
   /** Must be stable: a one-shot grant from presses on Orca's own controls. */
@@ -38,12 +39,13 @@ export function usePluginFrameHost(options: {
   onGuestGone?: () => void
   /** False while a kept panel is hidden: no pings, and nothing it sends counts as a user press. */
   visible?: boolean
-}): { onFrameLoad: () => void } {
+}): { onFrameLoad: () => void; frameReady: boolean } {
   const {
     surface,
     frameRef,
     frameKey,
     sessionToken,
+    frameInstanceId,
     editor,
     declarative,
     consumeHostActivation,
@@ -55,11 +57,13 @@ export function usePluginFrameHost(options: {
   const onGuestGoneRef = useRef(options.onGuestGone)
   // Why a ref: main rotates sessions without replacing the document or its in-flight calls.
   const sessionTokenRef = useRef(sessionToken)
+  const frameInstanceIdRef = useRef(frameInstanceId)
   const visibleRef = useRef(visible)
   useLayoutEffect(() => {
     onUnresponsiveRef.current = options.onUnresponsive
     onGuestGoneRef.current = options.onGuestGone
     sessionTokenRef.current = sessionToken
+    frameInstanceIdRef.current = frameInstanceId
     visibleRef.current = visible
   })
   const getFrameWindow = useMemo(() => () => pluginFrameWindowOf(frameRef.current), [frameRef])
@@ -86,6 +90,7 @@ export function usePluginFrameHost(options: {
       surface,
       getFrameWindow,
       getSessionToken: () => sessionTokenRef.current,
+      getFrameInstanceId: () => frameInstanceIdRef.current,
       isActive: () => active,
       onPong: (pingId: number) => watchdog.handlePong(pingId),
       allowsActivation: () => visibleRef.current,
@@ -172,5 +177,8 @@ export function usePluginFrameHost(options: {
     return () => watchdog.stop()
   }, [frameKey, loadedFrameKey, visible, watchdog])
 
-  return { onFrameLoad: () => setLoadedFrameKey(frameKey) }
+  return {
+    onFrameLoad: () => setLoadedFrameKey(frameKey),
+    frameReady: frameKey !== null && loadedFrameKey === frameKey
+  }
 }
