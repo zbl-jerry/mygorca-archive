@@ -27,6 +27,7 @@ import { ClientHostedBrowserHostRowPane } from './client-hosted/client-hosted-br
 import { useViewedTeammateName } from '@/components/bots/people/use-viewed-teammate-name'
 import { useAnyBrowserPageMountAdmission } from '../host-guest/retention/browser-page-mount-admission'
 import { BrowserExtensionSidePanelDock } from '../extension-side-panel/BrowserExtensionSidePanelDock'
+import { useMaximizedGroupId } from '@/store/slices/tabs/use-maximized-group-id'
 import { appStoreActions } from '@/store/actions'
 
 // Why: Electron <webview> destroys its guest on DOM reparent, so BrowserPanes render at worktree level and moving a tab between groups only swaps the overlay's CSS position-anchor.
@@ -176,6 +177,8 @@ const BrowserPaneOverlayLayer = memo(function BrowserPaneOverlayLayer({
     }))
   )
   const focusGroup = appStoreActions.focusGroup
+  // A maximized group covers the worktree, so other groups' guests hide rather than track a dead anchor.
+  const maximizedGroupId = useMaximizedGroupId(worktreeId)
   const isFloatingWorkspace = isFloatingWorkspaceId(worktreeId)
   const knownFocusedGroupId = useMemo(
     () =>
@@ -239,7 +242,12 @@ const BrowserPaneOverlayLayer = memo(function BrowserPaneOverlayLayer({
     <>
       {browserTabs.map((browserTab) => {
         const assignment = assignments.get(browserTab.id)
-        const isActive = Boolean(isWorktreeActive && assignment && assignment.isActiveInGroup)
+        const isActive = Boolean(
+          isWorktreeActive &&
+          assignment &&
+          assignment.isActiveInGroup &&
+          (maximizedGroupId === undefined || assignment.groupId === maximizedGroupId)
+        )
         const inFocusedGroup =
           knownFocusedGroupId !== undefined && assignment?.groupId === knownFocusedGroupId
         const chromeShortcutScope: BrowserChromeShortcutScope = !isActive
@@ -262,7 +270,9 @@ const BrowserPaneOverlayLayer = memo(function BrowserPaneOverlayLayer({
             isWorktreeActive={isWorktreeActive}
             groupId={assignment?.groupId}
             isActive={isActive}
-            unfocusedSplitGroup={groups.length > 1 && !inFocusedGroup}
+            unfocusedSplitGroup={
+              groups.length > 1 && maximizedGroupId === undefined && !inFocusedGroup
+            }
             chromeShortcutScope={chromeShortcutScope}
             onFocusOwningGroup={focusOwningGroup}
           />
@@ -274,6 +284,7 @@ const BrowserPaneOverlayLayer = memo(function BrowserPaneOverlayLayer({
         groups={groups}
         isWorktreeActive={isWorktreeActive}
         focusedGroupId={knownFocusedGroupId}
+        maximizedGroupId={maximizedGroupId}
       />
     </>
   )
@@ -283,12 +294,14 @@ function ClientHostedBrowserRowOverlaySlot({
   worktreeId,
   groups,
   isWorktreeActive,
-  focusedGroupId
+  focusedGroupId,
+  maximizedGroupId
 }: {
   worktreeId: string
   groups: readonly TabGroup[]
   isWorktreeActive: boolean
   focusedGroupId: string | undefined
+  maximizedGroupId: string | undefined
 }): React.JSX.Element | null {
   const rows = useClientHostedBrowserRows(worktreeId)
   const selection = useClientHostedBrowserRowSelection()
@@ -317,7 +330,12 @@ function ClientHostedBrowserRowOverlaySlot({
         : null,
     [anchorName]
   )
-  if (!selectedRow || !style || !isWorktreeActive) {
+  if (
+    !selectedRow ||
+    !style ||
+    !isWorktreeActive ||
+    (maximizedGroupId !== undefined && liveSelection?.groupId !== maximizedGroupId)
+  ) {
     return null
   }
   return (
@@ -326,7 +344,11 @@ function ClientHostedBrowserRowOverlaySlot({
       className="flex min-h-0 flex-col overflow-clip"
       data-client-hosted-browser-host-row-pane={selectedRow.browserPageId}
       data-unfocused-split-group={
-        groups.length > 1 && liveSelection?.groupId !== focusedGroupId ? '' : undefined
+        groups.length > 1 &&
+        maximizedGroupId === undefined &&
+        liveSelection?.groupId !== focusedGroupId
+          ? ''
+          : undefined
       }
       {...paneFrame}
     >

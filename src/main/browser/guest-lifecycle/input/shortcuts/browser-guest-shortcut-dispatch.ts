@@ -12,6 +12,7 @@ import { replayableShortcut } from '../../../../../shared/browser/guest-lifecycl
 import { claimChordForPlugin } from '../../../../plugins/commands/plugin-chord-claims'
 import type { ResolveRenderer } from '../../browser-guest-renderer-target'
 import {
+  matchesGuestTabGroupMaximizeShortcut,
   matchesGuestTabShortcut,
   matchesGuestReboundWorktreeChord
 } from './browser-guest-tab-shortcut'
@@ -155,6 +156,7 @@ export function forwardGuestShortcutInput(
         keybindings,
         isMobileEmulatorEnabled?.() ?? true
       ) ||
+      matchesGuestTabGroupMaximizeShortcut(input, process.platform, keybindings) ||
       matchesGuestReboundWorktreeChord(input, process.platform, keybindings)
     ) {
       event.preventDefault()
@@ -231,6 +233,12 @@ export function forwardGuestShortcutInput(
     keybindingMatchesAction('sidebar.projects.toggleCollapse', input, process.platform, keybindings)
   ) {
     renderer.send('ui:toggleProjectsCollapse')
+  } else if (matchesGuestTabGroupMaximizeShortcut(input, process.platform, keybindings)) {
+    // The renderer owns tab-group layout; name the guest's workspace and browser tab so focus shifts target the invoked split.
+    renderer.send('ui:toggleTabGroupMaximize', {
+      worktreeId: resolveWorktreeId?.(browserTabId) ?? undefined,
+      browserWorkspaceId: page ? resolveWorkspaceId?.(browserTabId) || undefined : undefined
+    })
   } else if (action?.type === 'toggleLeftSidebar') {
     // Why: Orca takes Mod+B over page shortcuts, as it does in terminals and editors.
     renderer.send('ui:toggleLeftSidebar')

@@ -10,6 +10,7 @@ import SidebarToolbar from '../../../sidebar/chrome/SidebarToolbar'
 import { isMacPlatform } from '../../pane/routing/native-chat-shortcut'
 import { useNativeChatSteerChordPreview } from '../controls/use-native-chat-steer-chord-preview'
 import type { NativeChatComposerSendIntent } from '../submit/native-chat-composer-send-intent'
+import { makeTabGroup } from '@/store/slices/tabs/tab-group.test-fixture'
 import { useNativeChatComposerKeyDown } from './use-native-chat-composer-keydown'
 
 beforeEach(() => {
@@ -158,4 +159,62 @@ it('blocks empty-composer steer after Mod+Enter queues a draft until the hold en
   press({ key: 'Enter', ...modFlag })
   press({ key: 'Enter', ...modFlag, repeat: true })
   expect(steerHead).toHaveBeenCalledTimes(1)
+})
+
+it('routes Mod+Shift+Enter to tabGroup.toggleMaximize when steerHead does not consume it', () => {
+  const WT = 'wt-composer-maximize'
+  useAppStore.setState({
+    activeWorktreeId: WT,
+    keybindings: { 'tabGroup.toggleMaximize': ['Mod+Shift+Enter'] },
+    groupsByWorktree: {
+      [WT]: [
+        makeTabGroup({ id: 'left', worktreeId: WT }),
+        makeTabGroup({ id: 'right', worktreeId: WT })
+      ]
+    },
+    layoutByWorktree: {
+      [WT]: {
+        type: 'split',
+        direction: 'horizontal',
+        first: { type: 'leaf', groupId: 'left' },
+        second: { type: 'leaf', groupId: 'right' }
+      }
+    },
+    activeGroupIdByWorktree: { [WT]: 'left' }
+  })
+  let canSteer = true
+  const steerHead = vi.fn(() => canSteer)
+  render(
+    <div data-native-chat-root="">
+      <Composer interrupt={() => {}} steerHead={steerHead} />
+    </div>
+  )
+  const composer = screen.getByRole('textbox', { name: 'Message' })
+  const modFlag = isMacPlatform() ? { metaKey: true } : { ctrlKey: true }
+  const pressZoom = () =>
+    act(() => {
+      composer.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+          ...modFlag
+        })
+      )
+    })
+
+  // Queued card steering keeps priority over maximize.
+  pressZoom()
+  expect(steerHead).toHaveBeenCalledTimes(1)
+  expect(useAppStore.getState().maximizedGroupIdByWorktree[WT]).toBeUndefined()
+
+  // With nothing queued to steer, Mod+Shift+Enter toggles split maximize in place.
+  canSteer = false
+  pressZoom()
+  expect(useAppStore.getState().maximizedGroupIdByWorktree[WT]).toBe('left')
+  pressZoom()
+  expect(useAppStore.getState().maximizedGroupIdByWorktree[WT]).toBeUndefined()
+  useAppStore.setState(useAppStore.getInitialState(), true)
 })
