@@ -14,12 +14,16 @@ import {
   syncDescribeProbeBudgetAfterLeaseRelease
 } from './cdp-describe-probe-budget'
 
+export type DevicePresetResult<T> = { result: T; metrics?: Record<string, unknown> }
+
 export class CdpDebuggerChannel {
   private nativeDebugger: WebContents['debugger'] | null = null
   private debuggerMessageHandler: ((...args: unknown[]) => void) | null = null
   private debuggerDetachHandler: ((...args: unknown[]) => void) | null = null
   private debuggerLease: ElectronDebuggerLease | null = null
   private attached = false
+  private deferredDeviceMetrics?: Record<string, unknown>
+  private devicePresetClient: WebSocket | null = null
   private screencastPaintRelease: (() => void) | null = null
   private readonly describeProbeOwner = Symbol('cdp-debugger-channel')
 
@@ -122,14 +126,34 @@ export class CdpDebuggerChannel {
     }
   }
 
+  async withDevicePreset<T>(run: () => Promise<T>): Promise<DevicePresetResult<T>> {
+    this.devicePresetClient = this.getClient()
+    try {
+      return { result: await run(), metrics: this.deferredDeviceMetrics }
+    } finally {
+      this.deferredDeviceMetrics = undefined
+      this.devicePresetClient = null
+    }
+  }
+
   sendDebuggerCommand(
     method: string,
     params: Record<string, unknown>,
     sessionId?: string
   ): Promise<unknown> {
-    return sessionId
-      ? sendGuestCdpCommand(this.webContents, method, params, sessionId)
-      : sendGuestCdpCommand(this.webContents, method, params)
+    // The browser manager applies the named device once, or defers it for a viewer.
+    if (
+      this.devicePresetClient &&
+      this.getClient() === this.devicePresetClient &&
+      sessionId === undefined &&
+      method === 'Emulation.setDeviceMetricsOverride'
+    ) {
+      this.devicePresetClient = null
+      const { width, height, deviceScaleFactor, mobile } = params
+      this.deferredDeviceMetrics = { width, height, deviceScaleFactor, mobile }
+      return Promise.resolve({})
+    }
+    return sendGuestCdpCommand(this.webContents, method, params, sessionId, { fromDebugger: true })
   }
 
   forwardCommand(
@@ -210,6 +234,7 @@ export class CdpDebuggerChannel {
   }
 
   clearClientState(): void {
+    this.devicePresetClient = null
     this.releaseScreencastPaint()
     this.cancelPendingDescribeProbes()
   }

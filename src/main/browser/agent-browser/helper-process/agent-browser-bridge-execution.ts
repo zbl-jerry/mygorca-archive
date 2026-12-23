@@ -86,15 +86,20 @@ export abstract class AgentBrowserBridgeExecution extends AgentBrowserBridgeTabs
     }
   }
 
+  protected requireLiveSession(sessionName: string): SessionState {
+    const session = this.sessions.get(sessionName)
+    if (!session) {
+      throw this.createPageUnavailableError(sessionName)
+    }
+    return session
+  }
+
   protected async execAgentBrowser(
     sessionName: string,
     commandArgs: string[],
     execOptions?: AgentBrowserExecOptions
   ): Promise<unknown> {
-    const session = this.sessions.get(sessionName)
-    if (!session) {
-      throw this.createPageUnavailableError(sessionName)
-    }
+    const session = this.requireLiveSession(sessionName)
 
     // The target may disappear while the command waits in the queue.
     if (!this.getWebContents(session.webContentsId)) {

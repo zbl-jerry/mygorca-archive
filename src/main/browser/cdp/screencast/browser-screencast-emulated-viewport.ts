@@ -56,10 +56,10 @@ const UNAPPLIED_VIEWPORT: BrowserScreencastViewport = {
 const SCREENCAST_HOST_RELEASE_TIMEOUT_MS = 2_000
 
 function sameHostViewportSize(
-  a: { width: number; height: number } | null,
-  b: { width: number; height: number } | null
+  a: BrowserScreencastGuestViewSize | null | undefined,
+  b: BrowserScreencastGuestViewSize | null
 ): boolean {
-  return a?.width === b?.width && a?.height === b?.height
+  return a !== undefined && a?.width === b?.width && a?.height === b?.height
 }
 
 /** The page's one emulated viewport, which every lane of its stream shows. */
@@ -89,10 +89,12 @@ export function createBrowserScreencastEmulatedViewport(deps: {
   // Seed rollback from initialViewport until the first confirmed apply so a rejected resize never clears initial metrics.
   let rollbackViewport: BrowserScreencastViewport = { ...initialViewport }
   let guestViewSize: BrowserScreencastGuestViewSize | null = null
-  let lastHostViewportSize: { width: number; height: number } | null = null
+  // Undefined means delivery failed, including a failed clear of the previous size.
+  let lastHostViewportSize: BrowserScreencastGuestViewSize | null | undefined = null
   let failedHostViewportSize: { width: number; height: number } | null = null
   let resizingHostViewportCount = 0
   let pendingHostRollback = false
+  // Final debugger detach can drop even a successfully restored transient size.
   let hostViewportTouched = false
   let released = false
   let requestVersion = 0
@@ -109,35 +111,35 @@ export function createBrowserScreencastEmulatedViewport(deps: {
     return changed
   }
 
-  const syncReleasedOrRolledBackHostViewport = (
-    nextSize: { width: number; height: number } | null,
-    forceClear = false,
-    restorePreset = false
+  const syncHostViewport = (
+    nextSize: { width: number; height: number } | null
   ): Promise<void> | void => {
     if (!embedderSizedGuest || !options.setHostViewport) {
       return
     }
-    if (!forceClear && sameHostViewportSize(lastHostViewportSize, nextSize)) {
+    const restorePreset = nextSize === null && hostViewportTouched
+    if (!restorePreset && sameHostViewportSize(lastHostViewportSize, nextSize)) {
       return
     }
     lastHostViewportSize = nextSize
-    if (nextSize === null && restorePreset) {
-      hostViewportTouched = false
-    }
     guestViewSize = null
     return options
       .setHostViewport(nextSize, restorePreset ? { restorePreset: true } : undefined)
-      .then(() => undefined)
-      .catch(() => undefined)
+      .catch(() => false)
+      .then((delivered) => {
+        if (delivered === false && lastHostViewportSize === nextSize) {
+          lastHostViewportSize = undefined
+        }
+      })
   }
 
   const restoreRollbackViewport = (): void => {
     requestedViewport = { ...rollbackViewport }
     if (!released) {
-      if (resizingHostViewportCount > 0) {
-        pendingHostRollback = true
-      } else {
-        syncReleasedOrRolledBackHostViewport(hostViewportSizeFor(rollbackViewport))
+      const size = hostViewportSizeFor(rollbackViewport)
+      pendingHostRollback = resizingHostViewportCount > 0
+      if (resizingHostViewportCount === 0) {
+        syncHostViewport(size)
       }
     }
     // Keep the observed guest-view limit so a timed-out clamp or resize never widens options past the embedder.
@@ -199,7 +201,7 @@ export function createBrowserScreencastEmulatedViewport(deps: {
             lastHostViewportSize = nextHostSize
             if (pendingHostRollback) {
               pendingHostRollback = false
-              syncReleasedOrRolledBackHostViewport(hostViewportSizeFor(rollbackViewport))
+              syncHostViewport(hostViewportSizeFor(rollbackViewport))
               return false
             }
             // Drop stale pre-resize clamps whenever the host box actually grew, including superseded same-size DPR updates.
@@ -218,6 +220,13 @@ export function createBrowserScreencastEmulatedViewport(deps: {
           deviceScaleFactor: options.deviceScaleFactor,
           mobile: options.mobile
         }
+        // An unacknowledged first resize can own metrics even before a sized viewport is confirmed.
+        const clearHost =
+          nextHostSize === null &&
+          hostViewportTouched &&
+          (lastHostViewportSize !== null ||
+            appliedViewport.viewportWidth !== undefined ||
+            deviceMetrics.isOverridden())
         const applied = await deviceMetrics.apply({
           deadlineAt,
           isCancelled: () => opts?.isCancelled?.() === true || version !== requestVersion
@@ -226,9 +235,11 @@ export function createBrowserScreencastEmulatedViewport(deps: {
           if (opts?.isCancelled?.() || version !== requestVersion) {
             return false
           }
-          if (nextHostSize === null && lastHostViewportSize !== null) {
-            syncReleasedOrRolledBackHostViewport(null)
+          if (clearHost) {
+            // An unsized viewer still sees the desktop pane until the stream ends.
+            syncHostViewport(null)
           }
+          pendingHostRollback = false
           rollbackViewport = target
           appliedHostViewportScale = deviceMetrics.hostViewportScale()
           if (!viewportsEqual(appliedViewport, target)) {
@@ -303,7 +314,7 @@ export function createBrowserScreencastEmulatedViewport(deps: {
       pendingHostRollback = false
       failedHostViewportSize = null
       if (lastHostViewportSize !== null || hostViewportTouched) {
-        const pending = syncReleasedOrRolledBackHostViewport(null, true, true)
+        const pending = syncHostViewport(null)
         if (!pending) {
           return undefined
         }

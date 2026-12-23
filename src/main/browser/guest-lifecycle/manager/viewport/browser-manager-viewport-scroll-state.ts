@@ -1,13 +1,36 @@
 import { webContents } from 'electron'
+import type { ViewportAttempt } from '../../../cdp/debugger/guest-cdp-metrics'
 import { BROWSER_AGENT_VIEWPORT_CHANNEL } from '../../../../../shared/browser/automation/browser-agent-activity-contract'
 import type {
   BrowserViewportOverride,
   BrowserViewportScrollState
 } from '../../../../../shared/browser/workspaces/browser-workspace-types'
 
+/** A user pick drops an agent's size, a load keeps it, an agent's holds it, a reset restores the pane's. */
+export type BrowserViewportOverrideSource = 'user' | 'load' | 'agent' | 'reset'
+
+export type BrowserViewportOverrideOptions = {
+  source?: BrowserViewportOverrideSource
+  errors?: string[]
+  /** With source 'agent': keep the page's user agent, as `set device` sets its own. */
+  keepUserAgent?: boolean
+}
+
+export type ApplyViewportOptions = {
+  errors?: string[]
+  keepUserAgent?: boolean
+  metrics?: 'only' | 'preserve'
+  restoreEpoch?: number
+  attempt?: ViewportAttempt
+  rollback?: ViewportAttempt
+  /** Transient sizes leave the held preset's mobile identity unchanged. */
+  identityPreset?: BrowserViewportOverride | null
+}
+
 type ViewportPresetState = {
   guestWebContentsId: number
   requested: BrowserViewportOverride | null
+  deferredReset?: boolean
   /** Metrics Chromium accepted for this guest, independent of the requested preset. */
   applied: BrowserViewportOverride | null
 }
@@ -114,6 +137,63 @@ export abstract class BrowserManagerViewportScrollState {
       canScrollAxis(deltaX, state.scrollLeft, state.maxScrollLeft) ||
       canScrollAxis(deltaY, state.scrollTop, state.maxScrollTop)
     )
+  }
+
+  protected recordViewportRequest(
+    browserTabId: string,
+    guestId: number | undefined,
+    override: BrowserViewportOverride | null,
+    remote: boolean
+  ): void {
+    const previous = this.viewportPresetByTabId.get(browserTabId)
+    // Keep a legacy size until a replacement succeeds. Remote requests also need final authorization.
+    const retainCurrent = remote || this.transientAgentViewportTabIds.has(browserTabId)
+    const prior = previous?.guestWebContentsId === guestId ? previous : undefined
+    const requested = retainCurrent ? (prior?.requested ?? null) : override
+    if (guestId !== undefined) {
+      this.viewportPresetByTabId.set(browserTabId, {
+        guestWebContentsId: guestId,
+        requested,
+        applied: prior?.applied ?? null,
+        deferredReset: prior?.deferredReset
+      })
+    }
+    this.clearChangedScrollBounds(browserTabId, previous?.requested, requested)
+  }
+
+  protected clearChangedScrollBounds(
+    browserTabId: string,
+    previous: BrowserViewportOverride | null | undefined,
+    override: BrowserViewportOverride | null
+  ): void {
+    // Discard stale wheel bounds until the renderer re-reports them; a same-size request never would.
+    if (previous?.width !== override?.width || previous?.height !== override?.height) {
+      this.viewportScrollStateByTabId.delete(browserTabId)
+    }
+  }
+
+  protected recordDeferredReset(
+    browserPageId: string,
+    guestId: number,
+    override: BrowserViewportOverride | null,
+    deferred: boolean | undefined
+  ): void {
+    const preset = this.viewportPresetByTabId.get(browserPageId)
+    if (deferred !== undefined && preset?.guestWebContentsId === guestId) {
+      // A deferred reset needs a confirmed clear even if the viewer has released its owner.
+      preset.deferredReset = deferred && (override === null || !!preset.deferredReset)
+    }
+  }
+
+  protected presetForRestore(
+    browserPageId: string,
+    guestWebContentsId: number
+  ): ViewportPresetState | undefined {
+    const preset = this.viewportPresetByTabId.get(browserPageId)
+    return preset?.guestWebContentsId === guestWebContentsId &&
+      (preset.requested || preset.deferredReset)
+      ? preset
+      : undefined
   }
 
   protected recordAppliedViewportOverride(

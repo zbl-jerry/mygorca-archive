@@ -32,8 +32,8 @@ import {
   type AgentBrowserConsoleOutput,
   type AgentBrowserNetworkOutput
 } from './observation/agent-browser-log-entries'
-import { BrowserWindow } from 'electron'
-import { applyAgentViewport } from './commands/agent-browser-viewport'
+import type { ResolvedBrowserCommandTarget } from './session-routing/agent-browser-command-target'
+import { agentViewportBounds, applyAgentViewport } from './commands/agent-browser-viewport'
 
 export class AgentBrowserBridge extends AgentBrowserBridgeInteractionCommands {
   async cookieGet(
@@ -88,17 +88,18 @@ export class AgentBrowserBridge extends AgentBrowserBridgeInteractionCommands {
     browserPageId?: string,
     hold = false
   ): Promise<BrowserViewportResult> {
-    return this.enqueueTargetedCommand(worktreeId, browserPageId, async (_sessionName, target) => {
-      const wc = this.getWebContents(target.webContentsId)
-      if (!wc) {
-        throw new BrowserError('browser_tab_not_found', 'Tab is no longer available')
-      }
+    const run = async (_sessionName: string, target: ResolvedBrowserCommandTarget) => {
+      const wc = this.requireTargetWebContents(target)
       const override = { width, height, deviceScaleFactor: scale, mobile }
       // The preset path: metrics, touch and the matching user agent, queued with the pane's own writes.
       await applyAgentViewport(this.browserManager, wc, target, override, { hold })
       // Metrics-only resize can leave the compositor at its old size and crop remote screencasts.
       await sendGuestCdpCommand(wc, 'Emulation.setVisibleSize', { width, height }).catch(() => {})
       return override
+    }
+    // Transient sizes and popups outside the pane rely on the helper's debugger lease.
+    return this.enqueueTargetedCommand(worktreeId, browserPageId, run, {
+      ensureSession: hold ? 'popup' : true
     })
   }
 
@@ -107,21 +108,16 @@ export class AgentBrowserBridge extends AgentBrowserBridgeInteractionCommands {
     worktreeId?: string,
     browserPageId?: string
   ): Promise<BrowserViewportResetResult> {
-    return this.enqueueTargetedCommand(worktreeId, browserPageId, async (_sessionName, target) => {
-      const wc = this.getWebContents(target.webContentsId)
-      if (!wc) {
-        throw new BrowserError('browser_tab_not_found', 'Tab is no longer available')
-      }
+    const run = async (_sessionName: string, target: ResolvedBrowserCommandTarget) => {
+      const wc = this.requireTargetWebContents(target)
       await applyAgentViewport(this.browserManager, wc, target, null, { hold: true })
-      // No pane box resizes an offscreen page back, so undo setViewport's visible size here.
-      const [width, height] = wc.isOffscreen()
-        ? (BrowserWindow.fromWebContents(wc)?.getContentSize() ?? [])
-        : []
+      const { width, height } = agentViewportBounds(wc) ?? {}
       if (width && height) {
         await sendGuestCdpCommand(wc, 'Emulation.setVisibleSize', { width, height }).catch(() => {})
       }
-      return { reset: true }
-    })
+    }
+    await this.enqueueTargetedCommand(worktreeId, browserPageId, run, { ensureSession: 'popup' })
+    return { reset: true }
   }
 
   async setGeolocation(
