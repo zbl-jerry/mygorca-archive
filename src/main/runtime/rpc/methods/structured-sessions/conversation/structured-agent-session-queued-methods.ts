@@ -14,7 +14,8 @@ import {
 import { clientReadsStructuredSessionAgent } from '../structured-agent-session-policy'
 import {
   QueuedMessageActionParams,
-  QueuedMessagesResumeParams
+  QueuedMessagesResumeParams,
+  EscalateSteerParams
 } from '../../../../../../shared/rpc-contract/structured-agent-session/structured-agent-session-params'
 import { QueuedMessagesSendAllParams } from '../../../../../../shared/rpc-contract/structured-agent-session/structured-agent-session-core-params'
 import '../../../../../../shared/rpc-contract/structured-agent-session/structured-agent-session-continue-params'
@@ -113,5 +114,13 @@ export const STRUCTURED_AGENT_SESSION_QUEUED_METHODS = [
         callerFor(ctx),
         params
       )
+  }),
+  defineMethod({
+    name: 'agentSession.escalateSteer',
+    permission: 'workspace',
+    share: SHARE_BY_ENVELOPE_SESSION,
+    params: EscalateSteerParams,
+    handler: async (params, ctx) =>
+      requireSessionHost(ctx, params.envelope.sessionId).escalateSteer(params.envelope.sessionId)
   })
 ]

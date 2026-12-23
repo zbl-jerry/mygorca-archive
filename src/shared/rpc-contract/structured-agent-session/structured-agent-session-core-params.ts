@@ -202,6 +202,11 @@ export const QueuedMessagesResumeParams = lazyZodSchema(() =>
   z.object({ envelope: MutationEnvelope }).strict()
 )
 
+/** Escalate a pending steer from next-priority to interrupt the running step immediately. */
+export const EscalateSteerParams = lazyZodSchema(() =>
+  z.object({ envelope: MutationEnvelope }).strict()
+)
+
 export const QueuedMessagesSendAllParams = lazyZodSchema(() =>
   z
     .object({

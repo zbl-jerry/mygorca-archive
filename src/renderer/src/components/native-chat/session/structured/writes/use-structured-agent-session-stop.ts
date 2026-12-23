@@ -6,6 +6,10 @@ import type { StructuredAgentSessionMutate } from './use-structured-agent-sessio
 import { useStructuredAgentSessionStopPress } from './use-structured-agent-session-stop-press'
 import type { useStructuredAgentSessionTransportState } from '../use-structured-agent-session-transport-state'
 
+export function escalateStructuredAgentSessionSteer(mutate: StructuredAgentSessionMutate) {
+  return mutate('agentSession.escalateSteer', 'agentSession.escalateSteer', {})
+}
+
 export function stopStructuredAgentSessionBackgroundTask(
   mutate: StructuredAgentSessionMutate,
   taskId?: string

@@ -16,7 +16,10 @@ type StructuredController = ReturnType<typeof useStructuredAgentSession>
 type RowRewind = { surface: NativeChatRewindSurface | undefined }
 
 export function useStructuredNativeChatSubmitReveal(
-  controller: Pick<StructuredController, 'respond' | 'queuedMessages' | 'capturePresentation'> & {
+  controller: Pick<
+    StructuredController,
+    'respond' | 'queuedMessages' | 'capturePresentation' | 'escalateSteer'
+  > & {
     rewind: RowRewind
   },
   retryLaunch: () => void,
@@ -31,9 +34,10 @@ export function useStructuredNativeChatSubmitReveal(
   retryLaunch: () => void
   respond: StructuredController['respond']
   queuedMessages: StructuredAgentSessionQueuedMessagesController
-  /** What transcript rows act through: rewind, and other agents' waiting mail with its actions. */
+  /** What transcript rows act through: rewind, steer escalation, and other agents' waiting mail with its actions. */
   rows: {
     rewind: RowRewind
+    escalateSteer: StructuredController['escalateSteer']
     waitingAgentMail: NativeChatWaitingAgentMail
     waitingAgentRows: readonly NativeChatMessage[]
   }
@@ -140,9 +144,10 @@ export function useStructuredNativeChatSubmitReveal(
       focusComposer
     ]
   )
+  const { escalateSteer } = controller
   const rows = useMemo(
-    () => ({ rewind, waitingAgentMail, waitingAgentRows: agentMail }),
-    [rewind, waitingAgentMail, agentMail]
+    () => ({ rewind, escalateSteer, waitingAgentMail, waitingAgentRows: agentMail }),
+    [rewind, escalateSteer, waitingAgentMail, agentMail]
   )
   return {
     messageListRef,
