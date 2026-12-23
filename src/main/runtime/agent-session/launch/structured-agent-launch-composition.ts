@@ -15,6 +15,7 @@ import { resolveAgentSessionLaunchDirectory } from './agent-session-launch-direc
 import { admittedRecord } from './structured-agent-launch-record-admission'
 import type { AgentSessionRecordStore } from '../records/agent-session-record-store'
 import type { StructuredAgentAdapterContext } from '../installation/structured-agent-runtime-registration-types'
+import type { StructuredAgentSessionRuntimeDeps } from '../installation/structured-agent-session-runtime-contract'
 import {
   sealStructuredLaunchChildAsync,
   STRUCTURED_CHILD_ENV_TO_DELETE
@@ -33,36 +34,23 @@ export type StructuredAgentLaunchSources = {
   /** The base environment with the user's overlay for `agent` laid over it. */
   resolveAgentEnvironment: (agent: string) => Promise<Record<string, string>>
   resolveAgentLaunchEnv?: (agent: string) => Record<string, string>
-  resolveSessionEnv?: (record: AgentSessionRecord) => Promise<Record<string, string>>
+  resolveSessionEnv?: StructuredAgentSessionRuntimeDeps['resolveSessionEnv']
   /** Selected managed Codex account home for non-Codex chat spawns; null leaves CODEX_HOME untouched. */
   prepareSelectedCodexHomeForChat?: () => Promise<string | null>
   logger?: Pick<StructuredAgentSessionLogger, 'warn'>
   resolveCommandSettings?: () => StructuredAgentCommandSettings
   prepareVisuals?: visuals.PrepareNativeChatVisuals
   /** Standing instructions the agent's own system prompt carries for this session; null adds none. */
-  resolveInstructions?: (
-    record: AgentSessionRecord,
-    launchDirectory: string,
-    /** How to use the linked projects' skills, as `linkedSkillsSection` writes it; null for none. */
-    linkedSkills: string | null,
-    /** See `StructuredAgentDefinition.instructionsEachStart`. */
-    eachStart: boolean
-  ) => Promise<string | null>
+  resolveInstructions?: StructuredAgentSessionRuntimeDeps['resolveSessionInstructions']
   /** Rereads the base environment after a lookup that started at `askedAt` found no program in
    *  it; absent never retries. */
   refreshAfterMissingProgram?: (askedAt: number) => Promise<void>
   /** How a session may only read (a bot's look-around or tidy-up); absent or null: it isn't. */
   readOnlySession?: (sessionId: string) => ReadOnlySessionMode | null
   /** Work every launch of this session waits for, read-only ones too; a rejection stops the launch. */
-  prepareLaunch?: (record: AgentSessionRecord, launchDirectory: string) => Promise<void>
+  prepareLaunch?: StructuredAgentSessionRuntimeDeps['prepareSessionLaunch']
   /** The MCP servers Orca adds to the session: a bot's own, and the host's list; absent adds none. */
-  resolveToolServers?: (
-    record: AgentSessionRecord,
-    launchDirectory: string,
-    /** The launch's agent runs under the terminal daemon, so its tools may reach a daemon front. */
-    relays: boolean,
-    spawnToken?: string
-  ) => Promise<SessionMcpTools>
+  resolveToolServers?: StructuredAgentSessionRuntimeDeps['resolveSessionToolServers']
   /** A bot's linked-skills folder and the projects in it, scanned for this launch; absent: none. */
   resolveLinkedSkills?: (record: AgentSessionRecord) => Promise<LinkedSkills>
   /** A bot's own skill folders (skills/<name> in its home), for an agent to load directly; absent: none. */
@@ -163,7 +151,11 @@ async function composedPart<L>(
   part: StructuredAgentLaunchPartResolver<L>,
   input: Omit<StructuredLaunchRequest, 'spawnToken'> & { spawnToken?: string }
 ): Promise<
-  StructuredAgentLaunchPart<L> & { cwd: string; explicitLaunchEnv: Record<string, string> }
+  StructuredAgentLaunchPart<L> & {
+    cwd: string
+    explicitLaunchEnv: Record<string, string>
+    readOnly: ReadOnlySessionMode | null
+  }
 > {
   const { identity, permissionMode, spawnToken, start, accountFence } = input
   const read = spawnToken === undefined
@@ -180,7 +172,11 @@ async function composedPart<L>(
   })
   let environments = readEnvironments()
   const refresh = sources.refreshAfterMissingProgram
+  const { resolveSessionEnv } = sources
   const readOnly = sources.readOnlySession?.(record.sessionId) ?? null
+  if (readOnly === 'external-a2a' && input.targetAccount) {
+    throw launchAccountFencedError()
+  }
   const toolFree = toolFreeSession(readOnly)
   const basis: StructuredAgentLaunchBasis = {
     record,
@@ -190,7 +186,7 @@ async function composedPart<L>(
     launchDirectory,
     baseEnvironment: () => environments.base(),
     launchEnv,
-    sessionEnv: sources.resolveSessionEnv,
+    sessionEnv: resolveSessionEnv && ((session) => resolveSessionEnv(session, readOnly)),
     environment: () => environments.agent(),
     // A read-only session gets no visuals folder, which is a place it could write.
     visuals: once(async () =>
@@ -206,7 +202,8 @@ async function composedPart<L>(
                 record,
                 await launchDirectory(),
                 linkedSkills,
-                definition.instructionsEachStart
+                definition.instructionsEachStart,
+                readOnly
               )
             : linkedSkills)())
     })(),
@@ -247,14 +244,15 @@ async function composedPart<L>(
   }
   // A launch that resolves no tools leaves no earlier launch's pin behind.
   pin(null)
-  await sources.prepareLaunch?.(record, await launchDirectory())
+  await sources.prepareLaunch?.(record, await launchDirectory(), readOnly)
   const composed = await part(basis, identity)
   return {
     ...composed,
     // Why: applied once here so no agent can opt out of stripping the launching pane's identity.
     inheritedEnvToDelete: [...STRUCTURED_CHILD_ENV_TO_DELETE, ...composed.inheritedEnvToDelete],
     cwd: await basis.launchDirectory(),
-    explicitLaunchEnv: launchEnv()
+    explicitLaunchEnv: launchEnv(),
+    readOnly
   }
 }
 
@@ -275,7 +273,7 @@ export function composeStructuredLaunch<L>(
     const resolved = await composedPart(definition, sources, part, input)
     try {
       const record = admittedRecord(definition, sources.store, identity.sessionId)
-      const sessionEnv = sources.resolveSessionEnv ? await sources.resolveSessionEnv(record) : null
+      const sessionEnv = (await sources.resolveSessionEnv?.(record, resolved.readOnly)) ?? null
       const child = await sealStructuredLaunchChildAsync({
         agent: definition.agent,
         sessionId: identity.sessionId,

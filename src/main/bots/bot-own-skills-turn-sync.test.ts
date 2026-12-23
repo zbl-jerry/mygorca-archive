@@ -130,8 +130,10 @@ describe('mid-chat own-skill copy sync on Windows Antigravity', () => {
       Object.entries(opts.initialSkills ?? {}).map(([n, b]) => writeSkill(home, n, b))
     )
     let bots: Bot[] = [bot]
+    let external = false
     const noop = () => {}
     const wiring = botStructuredSessionWiring({
+      a2a: { isSession: (sid) => external && sid === id, instructions: async () => 'Public' },
       store: () => ({ getBots: () => bots, getRepos: () => [], getSettings: () => ({}) }),
       bots: {
         endFirstRun: async () => {},
@@ -190,12 +192,37 @@ describe('mid-chat own-skill copy sync on Windows Antigravity', () => {
       dispose,
       handOverTurn,
       reply: (turnId: string) => wiring.turnContext.turnReplied?.(id, turnId, emptyReadItems),
+      compact: () => wiring.turnContext.compacted?.(id),
+      generation: () => wiring.turnContext.compactionGeneration?.(id),
+      setExternal: (value: boolean) => (external = value),
       readCopy: (name: string, file = 'SKILL.md') =>
         readFile(join(home, '.agents/skills', name, file), 'utf8'),
       statPath: (rel: string) => lstat(join(home, rel)).catch(() => null),
       deleteBot: () => (bots = [])
     }
   }
+
+  it('forwards ordinary turn state and skill sync while isolating an external session', async () => {
+    watchControl.failAttach = true
+    const s = await setupSession('bot-a2a-boundary')
+    await s.handOverTurn('m1', 'edit skills')
+    await writeSkill(s.home, 'new-skill', '# owner skill')
+    s.compact()
+    expect(s.generation()).toBe(1)
+
+    s.setExternal(true)
+    s.compact()
+    expect(s.generation()).toBe(0)
+    s.reply('external')
+    expect(await s.statPath('.agents/skills/new-skill')).toBeNull()
+
+    s.setExternal(false)
+    expect(s.generation()).toBe(1)
+    s.reply('ordinary')
+    await vi.waitFor(async () => {
+      expect(await s.readCopy('new-skill')).toContain('# owner skill')
+    })
+  })
 
   it('syncs created, edited (including nested files), deleted, and swapped skills/ folders', async () => {
     const s = await setupSession('bot-agy', {

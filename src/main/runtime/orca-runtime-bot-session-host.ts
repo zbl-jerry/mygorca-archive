@@ -1,3 +1,4 @@
+import { botA2aLaunchPolicy } from '../bots/a2a/bot-a2a-launch-policy'
 import type { RestoredMailRedrive } from './orchestration/mailbox/notifications/restored-mail-redrive'
 import { restoredMailNeedsRunningAgent } from './orchestration/mailbox/structured-pointer/restored-mail-admission'
 import { botGroupSessionMembershipCurrent } from '../bots/bot-group-session-access'
@@ -31,6 +32,10 @@ import { OrcaRuntimeWithBots } from './orca-runtime-bots'
 
 /** The bot side of the structured chat host and phone attention, layered on the bots it reads. */
 export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots {
+  abstract getExistingOrchestrationDbForReceipts(): ReturnType<
+    OrcaRuntimeService['getOrchestrationDb']
+  > | null
+
   protected abstract scrubBotToolSecrets(bot: WiredBot, agent?: BotAgent): Promise<void>
 
   protected abstract readonly restoredMailRedrive: RestoredMailRedrive
@@ -85,6 +90,9 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
         this.botItems.owedCommentAttachmentUploads(stateDirectory, root),
       ...wire({
         store,
+        a2a: botA2aLaunchPolicy(this, (sessionId) =>
+          this.getExistingOrchestrationDbForReceipts()?.getBotConversationActsFor(sessionId)
+        ),
         botsAtInstall: this.store?.getBots?.() ?? [],
         bots: this.bots,
         rootOfSession: (sessionId) => createChatOrcaSessionIdResolver()(sessionId),

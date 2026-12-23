@@ -1,3 +1,8 @@
+import {
+  withBotA2aSessionPolicy,
+  type BotA2aSessionPolicy,
+  type BotSessionWiring
+} from './a2a/bot-a2a-session-policy'
 // A host's structured-session wiring for bots: preambles, own tools, the turn context, and look-around turns.
 import type { Bot, BotAgent } from '../../shared/bot-types'
 import {
@@ -6,7 +11,6 @@ import {
 } from './bot-provider-switch-sync'
 import { BoundedMap } from '../../shared/collections/bounded-map'
 import type { KnownPairedBotRoster } from './paired-bot-rosters'
-import type { StructuredAgentSessionRuntimeDeps } from '../runtime/agent-session/installation/structured-agent-session-runtime-contract'
 import { botHomeFolder, localBotHomeFilesystem } from './bot-home'
 import { createBotContextClearedHook } from './bot-home-clear'
 import type { botEffectiveLaunchOptions } from './bot-start-options'
@@ -61,6 +65,7 @@ export type WiredBot = Bot
 
 export function botStructuredSessionWiring(
   deps: BotProviderSwitchSyncOptions & {
+    a2a?: BotA2aSessionPolicy
     /** The host's bots, and its projects, which bots link for skills. */
     store: () => {
       getBots?: () => readonly Bot[]
@@ -96,28 +101,7 @@ export function botStructuredSessionWiring(
     /** Connected iMessage bot id on this host, if paired. */
     imessageBotId?: () => string | null
   }
-): Required<
-  Pick<
-    StructuredAgentSessionRuntimeDeps,
-    | 'resolveSessionInstructions'
-    | 'resolveSessionEnv'
-    | 'resolveSessionToolServers'
-    | 'launchTools'
-    | 'resolveSessionLinkedSkills'
-    | 'resolveSessionOwnSkills'
-    | 'prepareSessionLinkedSkills'
-    | 'reportSessionLinkedSkills'
-    | 'prepareSessionLaunch'
-    | 'onProviderSwitched'
-    | 'onContextCleared'
-    | 'resolveDefaultTargetSelection'
-    | 'configuredPermissionMode'
-    | 'turnContext'
-    | 'readOnlySession'
-    | 'quietTurnEnd'
-    | 'isBotHome'
-  >
-> {
+): BotSessionWiring {
   const lookup = createBotLookupIndex(() => deps.store().getBots?.() ?? [])
   const botById = (botId: string) => lookup.byId(botId)
   const botOfRecord = (r: Pick<AgentSessionRecord, 'location'>) =>
@@ -210,7 +194,7 @@ export function botStructuredSessionWiring(
   }
   const mentions = createBotSessionMentions({ botById, ...deps })
   const baseInstructions = createBotSessionInstructionsResolver(turnContext, deps.imessageBotId)
-  return {
+  const wiring: BotSessionWiring = {
     resolveSessionInstructions: async (record, launchDirectory, linkedSkills, eachStart) => {
       const bot = ownSkills.noteSession(record)
       const base = await baseInstructions(bot, record, launchDirectory, linkedSkills, eachStart)
@@ -324,4 +308,5 @@ export function botStructuredSessionWiring(
       deps.lookAround.lookTurnIsQuiet(id, outcome, usageLimited === true),
     isBotHome: (workspaceId) => lookup.byHome(workspaceId) !== null
   }
+  return withBotA2aSessionPolicy(wiring, deps.a2a, botOfRecord)
 }
