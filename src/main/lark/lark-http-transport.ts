@@ -1,4 +1,5 @@
 // Authenticated fetch transport for Feishu/Lark Open APIs: token cache, 429 backoff, and error ring.
+import { sharedPromiseSettlementWaiters } from '../../shared/concurrency/promise-settlement-waiters'
 import { larkEndpoints, type LarkRegion } from '../../shared/connector-bot-lark-contract'
 import { mainSessionFetch } from '../network/main-session-fetch'
 import {
@@ -147,47 +148,35 @@ export class LarkHttpTransport {
     return [...this.errorRing]
   }
 
-  async getTenantAccessToken(forceRefresh = false): Promise<string> {
+  async getTenantAccessToken(forceRefresh = false, signal?: AbortSignal): Promise<string> {
     if (!forceRefresh && this.tokenCache && this.now() < this.tokenCache.refreshAt) {
       return this.tokenCache.token
     }
-    if (this.inflightToken) {
-      return this.inflightToken
-    }
-    const pending = this.fetchTenantAccessToken()
-    this.inflightToken = pending
-    try {
-      return await pending
-    } finally {
-      if (this.inflightToken === pending) {
-        this.inflightToken = null
-      }
-    }
+    const pending =
+      this.inflightToken ??
+      (this.inflightToken = this.fetchTenantAccessToken().finally(() => {
+        if (this.inflightToken === pending) {
+          this.inflightToken = null
+        }
+      }))
+    return signal ? sharedPromiseSettlementWaiters(pending).wait({ signal }) : pending
   }
 
   authedJson(
     method: string,
     path: string,
     body?: unknown,
-    options?: { maxRateLimitRetries?: number; timeoutMs?: number }
+    options?: { maxRateLimitRetries?: number; timeoutMs?: number; signal?: AbortSignal }
   ): Promise<LarkRawRecord> {
-    return this.executeWithAuthRetry(async (token) => {
+    const json = body !== undefined ? JSON.stringify(body) : undefined
+    return this.executeWithAuthRetry((token) => {
       const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
-      if (body !== undefined) {
+      if (json !== undefined) {
         headers['Content-Type'] = 'application/json; charset=utf-8'
       }
-      const init = {
-        method,
-        headers,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {})
-      }
-      return this.request(
-        path,
-        init,
-        (response) => this.readJsonResponse(path, response),
-        options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : undefined
-      )
-    }, options?.maxRateLimitRetries)
+      const init = json !== undefined ? { method, headers, body: json } : { method, headers }
+      return this.request(path, init, (r) => this.readJsonResponse(path, r), options)
+    }, options)
   }
 
   authedMultipart(path: string, body: FormData): Promise<LarkRawRecord> {
@@ -251,23 +240,28 @@ export class LarkHttpTransport {
 
   private async executeWithAuthRetry<T>(
     work: (token: string) => Promise<T>,
-    maxRateLimitRetries: number = this.maxRateLimitRetries
+    options?: { maxRateLimitRetries?: number; signal?: AbortSignal }
   ): Promise<T> {
+    const maxRetries = options?.maxRateLimitRetries ?? this.maxRateLimitRetries
     let tokenRefreshed = false
     for (let rateAttempt = 0; ; rateAttempt += 1) {
+      options?.signal?.throwIfAborted()
       try {
-        return await this.quota.run(async () => work(await this.getTenantAccessToken()))
+        return await this.quota.run(async () =>
+          work(await this.getTenantAccessToken(false, options?.signal))
+        )
       } catch (error) {
-        if (!tokenRefreshed && isLarkTokenExpiredError(error)) {
+        if (!options?.signal?.aborted && !tokenRefreshed && isLarkTokenExpiredError(error)) {
           this.tokenCache = null
           tokenRefreshed = true
           rateAttempt -= 1
           continue
         }
         if (
+          !options?.signal?.aborted &&
           error instanceof LarkApiError &&
           isLarkRateLimitError(error) &&
-          rateAttempt < maxRateLimitRetries
+          rateAttempt < maxRetries
         ) {
           // A server-sent reset is capped too: a large one would park the send and its caller.
           const waitSec = Math.min(MAX_RATE_LIMIT_WAIT_SEC, error.retryAfterSec ?? 2 ** rateAttempt)
@@ -325,6 +319,11 @@ export class LarkHttpTransport {
     try {
       const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`
       return await read(await this.fetchImpl(url, { ...init, signal }))
+    } catch (error) {
+      if (!(error instanceof LarkApiError) && !options?.signal?.aborted) {
+        this.recordError(path, 0, null)
+      }
+      throw error
     } finally {
       clearTimeout(timer)
     }
