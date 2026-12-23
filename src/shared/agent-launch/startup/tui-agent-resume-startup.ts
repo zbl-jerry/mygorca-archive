@@ -29,7 +29,11 @@ import { buildAiVaultResumeShellCommand } from '../../ai-vault/resume/ai-vault-r
 import { normalizeRuntimePathForComparison } from '../../file-access/cross-platform-path'
 import { parseWslUncPath } from '../../file-access/wsl-paths'
 import { dropRecordedAgentPermissionArgs } from '../permissions/tui-agent-permission-lift'
-import { claudeResumeFolderPrefix, type ClaudeResumeFolder } from './claude-resume-folder'
+import {
+  claudeResumeFolderPrefix,
+  withClaudeAccountDialogOff,
+  type ClaudeResumeFolder
+} from './claude-resume-folder'
 import {
   agentSessionRecordedOnAnotherOs,
   sessionPathUnopenableOnHost
@@ -65,6 +69,9 @@ export function buildAgentResumeStartupPlan(args: {
   agentHostPlatform?: NodeJS.Platform | null
   /** Claude only: the folder this one launch runs in, over the pane's selected account. */
   claudeResumeFolder?: ClaudeResumeFolder
+  /** Claude only: the person let this move onto the selected account continue a chat that another
+   *  account or organization started, so Claude does not stop at "This session belongs to another account". */
+  claudeAllowAccountSwitch?: boolean
   /** The shell typing the launch line, by name (`zsh`, `fish`); unset when unknown. */
   typedLineShell?: string
 }): AgentStartupPlan | null {
@@ -192,7 +199,11 @@ export function buildAgentResumeStartupPlan(args: {
     buildAgentResumeLaunchCommand(args.agent, suppressedCommand, argv, shell),
     args.shell
   )
-  const resumeCommand = `${claudeResumeFolderPrefix(args.claudeResumeFolder, shell, args.typedLineShell)}${agentLaunch}`
+  const claudeLaunch = `${claudeResumeFolderPrefix(args.claudeResumeFolder, shell, args.typedLineShell)}${agentLaunch}`
+  const resumeCommand =
+    args.agent === 'claude' && args.claudeAllowAccountSwitch
+      ? withClaudeAccountDialogOff(claudeLaunch, shell, args.typedLineShell)
+      : claudeLaunch
   const env = suppression.env ? { ...args.agentEnv, ...suppression.env } : args.agentEnv
   const agentCwd = args.providerSession.cwd
   const launchCommand =
