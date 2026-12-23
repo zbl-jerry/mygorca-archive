@@ -7,9 +7,9 @@ import { MAX_TIMER_DELAY_MS } from '../../shared/concurrency/timer-delay'
 import { unrefTimer } from '../../shared/timers/unref-timer'
 import { readNetworkProxySettings } from '../browser/network/execution-routes/browser-network-proxy-settings-source'
 import { REMOTE_RPC_MAX_CONTENT_BYTES } from '../../shared/remote-runtime/rpc/remote-rpc-content-budget'
-import { withImageFetchSlot } from './link-preview-image-fetch-slots'
+import { withImageFetchSlot, withPageFetchSlot } from './link-preview-fetch-slots'
 import { fetchLinkPreviewResource } from './link-preview-page-fetch'
-import { decodeHtmlBody, readLinkPreviewMetadata } from './link-preview-page-metadata'
+import { PAGE_METADATA_TIMEOUT_MS } from '../network/page-metadata/page-metadata-client'
 
 const DEADLINE_MS = 5_000
 // YouTube puts its og tags ~780 KB into the page.
@@ -147,7 +147,7 @@ function evictOldest<T>(cache: Cache<T>, keep: string): void {
 function cachedLoad<T>(
   cache: Cache<T>,
   key: string,
-  load: () => Promise<T>,
+  load: (skipCache: () => void) => Promise<T>,
   size: (value: T) => number | null,
   unavailableTtlMs = UNAVAILABLE_TTL_MS
 ): Promise<T> {
@@ -156,8 +156,18 @@ function cachedLoad<T>(
     return cached.promise
   }
   removeCacheEntry(cache, key)
+  let cacheable = true
+  const skipCache = (): void => {
+    cacheable = false
+  }
   const entry: CacheEntry<T> = {
-    promise: load().then((value) => {
+    promise: load(skipCache).then((value) => {
+      if (!cacheable) {
+        if (cache.entries.get(key) === entry) {
+          removeCacheEntry(cache, key)
+        }
+        return value
+      }
       const bytes = size(value)
       entry.expiresAt = Date.now() + (bytes === null ? unavailableTtlMs : PAGE_TTL_MS)
       if (cache.entries.get(key) === entry) {
@@ -191,7 +201,7 @@ export function getLinkPreview(request: LinkPreviewRequest): Promise<LinkPreview
   return cachedLoad(
     pageCache,
     key,
-    () => loadLinkPreview(key).catch(() => UNAVAILABLE),
+    (skipCache) => loadLinkPreview(key, skipCache).catch(() => UNAVAILABLE),
     (result) => (result.kind === 'page' ? linkPreviewSize(result.preview) : null)
   )
 }
@@ -231,29 +241,47 @@ function cacheKey(raw: string): string | null {
   }
 }
 
-async function loadLinkPreview(url: string): Promise<LinkPreviewResult> {
-  const signal = AbortSignal.timeout(DEADLINE_MS)
-  const page = await fetchLinkPreviewResource(url, {
-    kind: 'page',
-    mimeTypes: PAGE_TYPES,
-    maxBytes: MAX_PAGE_BYTES,
-    signal
+async function loadLinkPreview(url: string, skipCache: () => void): Promise<LinkPreviewResult> {
+  // A full wave of pages can still be parsing after its network deadline.
+  const budget = DEADLINE_MS + PAGE_METADATA_TIMEOUT_MS
+  const load = await withPageFetchSlot(AbortSignal.timeout(budget), async () => {
+    const start = performance.now()
+    const pageSignal = AbortSignal.timeout(DEADLINE_MS)
+    const lateSignal = AbortSignal.timeout(budget)
+    const page = await fetchLinkPreviewResource(url, {
+      kind: 'page',
+      mimeTypes: PAGE_TYPES,
+      maxBytes: MAX_PAGE_BYTES,
+      signal: pageSignal
+    })
+    // Only a late head can use the extra parse allowance for images.
+    const late = performance.now() - start > DEADLINE_MS - PAGE_METADATA_TIMEOUT_MS
+    return { page, signal: late ? lateSignal : pageSignal, timedOut: pageSignal.aborted }
   })
-  if (!page) {
+  if (!load?.page?.metadata) {
+    if (!load || load.page || load.timedOut) {
+      skipCache()
+      return { kind: 'unavailable', retryable: true }
+    }
     return UNAVAILABLE
   }
-  const metadata = readLinkPreviewMetadata(decodeHtmlBody(page.body, page.contentType), page.url)
+  const metadata = load.page.metadata
   if (!metadata.title && !metadata.description) {
     return UNAVAILABLE
   }
+  const { page, signal } = load
   const [imageDataUrl, faviconDataUrl] = await Promise.all([
     metadata.imageUrl
       ? fetchImageDataUrl(metadata.imageUrl, IMAGE_TYPES, MAX_IMAGE_BYTES, signal)
       : null,
     fetchFaviconDataUrl(metadata.iconHref, page.url, signal)
   ])
+  if (signal.aborted) {
+    skipCache()
+  }
   return {
     kind: 'page',
+    ...(signal.aborted ? { retryable: true as const } : {}),
     preview: {
       url: page.url.href,
       title: metadata.title,
