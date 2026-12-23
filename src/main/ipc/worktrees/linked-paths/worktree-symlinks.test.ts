@@ -13,9 +13,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  getRemovalLinkPaths,
+  getWorktreeSharedLinkPathsAsync
+} from '../../../git/worktrees/content-paths/worktree-shared-directories'
+import {
   createWorktreeCopiedPaths,
   createWorktreeSharedPaths,
-  removeWorktreeSymlinks
+  removeWorktreeLinkedPaths
 } from './worktree-symlinks'
 
 const posixIt = process.platform === 'win32' ? it.skip : it
@@ -101,7 +105,7 @@ describe('createWorktreeCopiedPaths', () => {
   })
 })
 
-describe('removeWorktreeSymlinks', () => {
+describe('removeWorktreeLinkedPaths', () => {
   let root: string
   let primary: string
   let worktree: string
@@ -126,7 +130,9 @@ describe('removeWorktreeSymlinks', () => {
     symlinkSync(join(primary, 'node_modules'), join(worktree, 'node_modules'), 'junction')
     writeFileSync(join(worktree, 'notes.txt'), 'local notes\n')
 
-    await removeWorktreeSymlinks(worktree, ['node_modules', 'notes.txt'])
+    await removeWorktreeLinkedPaths(worktree, ['node_modules', 'notes.txt'], {
+      primaryPath: primary
+    })
 
     expect(existsSync(join(worktree, 'node_modules'))).toBe(false)
     expect(statSync(join(primary, 'node_modules')).isDirectory()).toBe(true)
@@ -138,15 +144,46 @@ describe('removeWorktreeSymlinks', () => {
     writeFileSync(join(primary, '.env'), 'SECRET=1\n')
     symlinkSync(join(primary, '.env'), join(worktree, '.env'), 'file')
 
-    await removeWorktreeSymlinks(worktree, ['.env'])
+    await removeWorktreeLinkedPaths(worktree, ['.env'], { primaryPath: primary })
 
     expect(existsSync(join(worktree, '.env'))).toBe(false)
     expect(statSync(join(primary, '.env')).isFile()).toBe(true)
   })
 
-  it('rejects unsafe paths without touching the filesystem', async () => {
-    writeFileSync(join(root, 'outside-file'), 'DO_NOT_DELETE')
-    await removeWorktreeSymlinks(worktree, ['../outside-file'])
-    expect(existsSync(join(root, 'outside-file'))).toBe(true)
+  it('preserves a visible user link when a sibling starts sharing the same directory', async () => {
+    const repo = { path: primary }
+    const sibling = join(root, 'sibling')
+    mkdirSync(sibling)
+    mkdirSync(join(primary, 'cache'))
+    symlinkSync(join(primary, 'cache'), join(worktree, 'cache'), 'junction')
+    await getWorktreeSharedLinkPathsAsync(repo)
+
+    writeFileSync(join(primary, 'orca.yaml'), 'worktree:\n  sharedDirectories: [cache]\n')
+    const shared = await getWorktreeSharedLinkPathsAsync(repo, 'stage')
+    await createWorktreeSharedPaths(primary, sibling, shared)
+    for (const path of [worktree, sibling]) {
+      await removeWorktreeLinkedPaths(path, await getRemovalLinkPaths(repo, path), {
+        primaryPath: primary
+      })
+    }
+
+    expect(lstatSync(join(worktree, 'cache')).isSymbolicLink()).toBe(true)
+    expect(existsSync(join(sibling, 'cache'))).toBe(false)
+  })
+
+  it('keeps unrelated links and never unlinks through a redirected parent', async () => {
+    const external = join(root, 'elsewhere')
+    mkdirSync(external)
+    mkdirSync(join(primary, 'nested', 'cache'), { recursive: true })
+    symlinkSync(external, join(worktree, 'cache'), 'junction')
+    symlinkSync(external, join(worktree, 'nested'), 'junction')
+    symlinkSync(join(primary, 'nested', 'cache'), join(external, 'cache'), 'junction')
+
+    await removeWorktreeLinkedPaths(worktree, ['cache', 'nested/cache', '../elsewhere/cache'], {
+      primaryPath: primary
+    })
+
+    expect(lstatSync(join(worktree, 'cache')).isSymbolicLink()).toBe(true)
+    expect(lstatSync(join(external, 'cache')).isSymbolicLink()).toBe(true)
   })
 })

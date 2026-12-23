@@ -1,13 +1,18 @@
+import { resolveWorktreeHostPath } from '../../../../shared/git/metadata/git-metadata-path'
 import type { GlobalSettings } from '../../../../shared/settings/global-settings-types'
 import type { SourceControlAiSettingsInput } from '../../../../shared/source-control/ai/source-control-ai-operation-resolution'
 import {
+  getRepoExecutionHostId,
   LOCAL_EXECUTION_HOST_ID,
   type ExecutionHostId
 } from '../../../../shared/execution-host/execution-host'
 import type { Repo } from '../../../../shared/repository/repo-types'
 import type { GitPushTarget, GitWorktreeInfo, Worktree } from '../../../../shared/worktree/types'
 import type { GitRuntimeOptions } from '../../../git/command-runner/git-runtime-options'
-import { getWorktreeSharedLinkPaths } from '../../../git/worktrees/content-paths/worktree-shared-directories'
+import {
+  getCheckoutSharedLinkPaths,
+  getWorktreeSharedLinkPathsAsync
+} from '../../../git/worktrees/content-paths/worktree-shared-directories'
 import {
   ExecutionHostNotDispatchableError,
   resolveGitRouteForHost
@@ -92,10 +97,27 @@ export function requireRuntimeGitProvider(
   target: RuntimeGitTarget,
   options?: Pick<LocalGitProviderOptions, 'diffContent'>
 ): LocalGitProvider {
+  const { repo } = target
+  // Relative link settings travel with the project. Never read a foreign host's path locally.
   return requireLocalRuntimeGitRoute(target).createProvider({
     ...localGitOptionsForTarget(target),
     ...options,
-    getSharedLinkPaths: () => (target.repo ? getWorktreeSharedLinkPaths(target.repo) : [])
+    getSharedLinkPaths: async (purpose) => {
+      if (!repo) {
+        return {}
+      }
+      if (getRepoExecutionHostId(repo) === target.executionHostId) {
+        return { sharedLinkPaths: await getWorktreeSharedLinkPathsAsync(repo, purpose) }
+      }
+      const path = resolveWorktreeHostPath(target.worktree.path, localGitOptionsForTarget(target))
+      return {
+        sharedLinkPaths: repo.symlinkPaths,
+        checkoutLinkPaths:
+          path && !target.worktree.git?.isMainWorktree
+            ? await getCheckoutSharedLinkPaths(path, purpose)
+            : undefined
+      }
+    }
   })
 }
 
