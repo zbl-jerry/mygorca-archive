@@ -17,6 +17,7 @@ import type { MarkdownPreviewFoundation } from '../surface/use-markdown-preview-
 import { useMarkdownPreviewScrollViewport } from './use-markdown-preview-scroll-viewport'
 import { addAppKeyListener, removeAppKeyListener } from '@/lib/keyboard/app-keyboard-router'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
+import { useFindNavigationKeys } from '@/lib/text-search/use-find-navigation-keys'
 
 const MAX_INITIAL_ANCHOR_ATTEMPTS = 30
 
@@ -186,6 +187,7 @@ export function useMarkdownPreviewViewport({
   )
 
   useMarkdownPreviewDomSearch(foundation, largePreview)
+  useFindNavigationKeys(rootRef, isSearchOpen ? matchCount : 0, moveToMatch)
 
   useLayoutEffect(() => {
     if (!initialAnchor) {
