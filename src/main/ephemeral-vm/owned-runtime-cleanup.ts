@@ -4,7 +4,11 @@ import {
   updateEphemeralVmRuntimeStatus
 } from '../../shared/remote-runtime/ephemeral-vm-store/ephemeral-vm-runtime-store'
 import type { EphemeralVmRuntimeRecord } from '../../shared/remote-runtime/ephemeral-vm-store/ephemeral-vm-runtimes'
-import { ephemeralVmFailureFromError } from '../../shared/remote-runtime/ephemeral-vm-recipes/ephemeral-vm-failure-copy'
+import {
+  ephemeralVmFailure,
+  ephemeralVmFailureFromError,
+  toCleanupLastErrorFields
+} from '../../shared/remote-runtime/ephemeral-vm-recipes/ephemeral-vm-failure-copy'
 import { getRuntimeRecipeContext } from '../ipc/ephemeral-vm/ephemeral-vm-recipe-context'
 import { invalidateRuntimeEnvironmentTransport } from '../ipc/runtime-environments/runtime-environments'
 import { retireRemovedRuntimeEnvironment } from '../ipc/runtime-environments/catalog/runtime-environment-removal-cleanup'
@@ -14,12 +18,28 @@ import { removeEphemeralVmRuntimeSshTarget } from './runtime-ssh-cleanup'
 import { removeRuntimeOwnedSshTarget } from './runtime-ssh'
 import { isEphemeralVmProvisionLive } from './runtime-provisioning-persistence'
 
+export function assertEphemeralVmCleanupAllowed(runtime: EphemeralVmRuntimeRecord): void {
+  if (runtime.status === 'provisioning' && isEphemeralVmProvisionLive(runtime.id)) {
+    throw new Error(`Ephemeral VM runtime is still provisioning: ${runtime.id}`)
+  }
+}
+
+// Report the stop to Settings without persisting a failed attempt for a destroy that never ran.
+export function stoppedCleanup(runtime: EphemeralVmRuntimeRecord): EphemeralVmRuntimeRecord {
+  return {
+    ...runtime,
+    cleanupStatus: 'failed',
+    ...toCleanupLastErrorFields(ephemeralVmFailure('cleanupStopped'))
+  }
+}
+
 /** Destroys a recorded VM and releases what Orca holds for it. The one path for the desktop's
  *  cleanup and a failed CLI create; concurrent calls share one destroy run. */
 export async function cleanupOwnedEphemeralVmRuntime(
   store: Store,
   userDataPath: string,
-  runtimeId: string
+  runtimeId: string,
+  signal?: AbortSignal
 ): Promise<EphemeralVmRuntimeRecord> {
   const readRuntime = () =>
     listEphemeralVmRuntimes(userDataPath).find((entry) => entry.id === runtimeId)
@@ -27,10 +47,10 @@ export async function cleanupOwnedEphemeralVmRuntime(
   if (!runtime) {
     throw new Error(`Unknown ephemeral VM runtime: ${runtimeId}`)
   }
-  if (runtime.status === 'provisioning' && isEphemeralVmProvisionLive(runtime.id)) {
-    // Why: don't mark a create in flight as cleanup_failed; its own outcome settles the row.
-    throw new Error(`Ephemeral VM runtime is still provisioning: ${runtime.id}`)
+  if (signal?.aborted) {
+    return stoppedCleanup(runtime)
   }
+  assertEphemeralVmCleanupAllowed(runtime)
   let result
   if (runtime.cleanupStatus === 'succeeded') {
     result = { ok: true as const, runtime, skipped: false }
@@ -39,6 +59,9 @@ export async function cleanupOwnedEphemeralVmRuntime(
     try {
       resolved = await getRuntimeRecipeContext(store, userDataPath, runtime.id)
     } catch (error) {
+      if (signal?.aborted) {
+        return stoppedCleanup(runtime)
+      }
       // Preserve a concurrent cleanup that already succeeded while recipe lookup waited.
       const latest = readRuntime()
       if (latest?.status === 'cleaned' || latest?.cleanupStatus === 'succeeded') {
@@ -62,11 +85,15 @@ export async function cleanupOwnedEphemeralVmRuntime(
       }
     }
     if (resolved) {
+      if (signal?.aborted) {
+        return stoppedCleanup(runtime)
+      }
       result = await cleanupEphemeralVmRuntime({
         userDataPath,
         repoPath: resolved.repoPath,
         recipe: resolved.recipe,
-        runtimeId: runtime.id
+        runtimeId: runtime.id,
+        signal
       })
     }
   }
