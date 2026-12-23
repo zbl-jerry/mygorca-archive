@@ -214,6 +214,11 @@ export function buildSearchUrl(
 }
 
 export function looksLikeSearchQuery(input: string): boolean {
+  // Private IPv4 + path matches 127.x and host:port handling; a space must not leak the address to search.
+  const privateIpv4Prefix = /^([\d.]+)[/?#]/.exec(input)
+  if (privateIpv4Prefix && isPrivateIpv4(privateIpv4Prefix[1]!)) {
+    return false
+  }
   return (
     input.includes(' ') ||
     SHORT_DOTTED_NUMBER_PATTERN.test(input) ||
