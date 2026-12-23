@@ -45,7 +45,11 @@ import { isTuiAgentEnabled } from '../../../../shared/agent-launch/catalog/tui-a
 import type { TuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent'
 import {
   chooseInitialContinuationAgent,
-  isContinuationAgentAllowed
+  isContinuationAgentAllowed,
+  isContinuationAgentPickable,
+  isContinuationStartable,
+  resolveContinuationSelectionSurface,
+  resolvePickSurface
 } from './agent-session-continuation-selection'
 import { appStoreActions } from '@/store/actions'
 
@@ -113,7 +117,8 @@ export function AgentSessionContinuationDialog({
   const observation = useAgentMenuObservation(
     workspace ? { workspace, launchCwd: request?.initialCwd } : null,
     open && Boolean(request),
-    detectionTarget
+    detectionTarget,
+    { includeChatOnlyInstalled: true }
   )
   const { detectedIds, detectionFailed } = observation.detection
   const detecting =
@@ -139,11 +144,7 @@ export function AgentSessionContinuationDialog({
   const rows = destinationModel.state === 'settled' ? destinationModel.rows : []
   const pickable = agents
     .map((agent) => agent.id)
-    .filter(
-      (agent) =>
-        offered.includes(agent) &&
-        rows.some((row) => row.agent === agent && row.kind !== 'chat-unavailable')
-    )
+    .filter((agent) => isContinuationAgentPickable(agent, offered, rows))
   // Why: the explanation must read the same host rows the picker shows, before the family filter.
   const openableRows =
     observation.model.state === 'settled'
@@ -184,9 +185,18 @@ export function AgentSessionContinuationDialog({
       availableAgents: pickable,
       automaticAgents: pickable.filter((agent) => detectedIds?.includes(agent)),
       sourceAgent: request?.avoidSourceAgent ? null : (request?.source.sourceAgent ?? null),
-      defaultAgent: settings?.defaultTuiAgent
+      defaultAgent: settings?.defaultTuiAgent,
+      isStartable: (agent) =>
+        isContinuationStartable(observation.selectionFor(agent, undefined), agent, detectedIds)
     })
-  const selection = observation.selectionFor(selectedAgent, currentPick?.surface)
+  const selectionSurface = resolveContinuationSelectionSurface({
+    agent: selectedAgent,
+    detectedIds,
+    rows,
+    explicitlyPicked: currentPick !== null,
+    pickedSurface: currentPick?.surface
+  })
+  const selection = observation.selectionFor(selectedAgent, selectionSurface)
 
   useEffect(() => {
     if (!starting) {
@@ -327,8 +337,14 @@ export function AgentSessionContinuationDialog({
             value={currentPick?.draft}
             defaultAgent={settings?.defaultTuiAgent ?? null}
             onSetDefault={handleSetDefaultAgent}
-            onPick={(agent, draft, entry) =>
-              setPick({ request, agent, surface: draft?.surface, draft, entry })
+            onPick={(agent, draft, entry, surface) =>
+              setPick({
+                request,
+                agent,
+                surface: resolvePickSurface(agent, detectedIds, rows, surface, draft?.surface),
+                draft,
+                entry
+              })
             }
           />
           {agentStatus ? <p className="text-xs text-muted-foreground">{agentStatus}</p> : null}
