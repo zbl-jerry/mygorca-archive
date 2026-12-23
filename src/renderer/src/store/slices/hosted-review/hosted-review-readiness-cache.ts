@@ -72,3 +72,16 @@ export function enrichJoinedBitbucketRead(
     options?.active && !flight.active && needsBitbucketReadiness(review) ? retry() : review
   )
 }
+
+export function staleHostedReviewReferenceState(
+  state: Pick<AppState, 'hostedReviewCache'>,
+  cacheKey: string,
+  cached: Entry
+): Pick<AppState, 'hostedReviewCache'> {
+  return {
+    hostedReviewCache: {
+      ...state.hostedReviewCache,
+      [cacheKey]: { ...cached, stale: true }
+    }
+  }
+}

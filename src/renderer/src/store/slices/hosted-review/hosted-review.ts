@@ -9,6 +9,7 @@ import type {
 import { needsBitbucketReadiness } from './bitbucket-readiness-failure'
 import {
   createHostedReviewReadEntry,
+  staleHostedReviewReferenceState,
   failedBitbucketReadinessState,
   enrichJoinedBitbucketRead
 } from './hosted-review-readiness-cache'
@@ -168,12 +169,7 @@ export const createHostedReviewSlice: StateCreator<AppState, [], [], HostedRevie
       const requestStartedAt = Date.now()
       requestGenerations.set(cacheKey, generation)
       if (options?.exactReviewKey && cached) {
-        set((state) => ({
-          hostedReviewCache: {
-            ...state.hostedReviewCache,
-            [cacheKey]: { ...cached, stale: true }
-          }
-        }))
+        set((state) => staleHostedReviewReferenceState(state, cacheKey, cached))
       }
       const requestStartedEntry = get().hostedReviewCache[cacheKey]
       const request = (async () => {
