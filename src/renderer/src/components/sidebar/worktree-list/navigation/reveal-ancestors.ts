@@ -95,11 +95,18 @@ export function getSidebarRowRevealAncestorKeys(args: {
 
 /** A found row lives in the Projects list, so a folded Projects section is its outermost collapsed
  * ancestor: unfold it the same way, and let the reveal rerun with real geometry. True when it toggled. */
-export function unfoldProjectsSectionForReveal(args: {
-  collapsedGroups: ReadonlySet<string>
-  toggleGroup: (key: string) => void
-}): boolean {
-  if (!args.collapsedGroups.has(PROJECTS_SECTION_GROUP_KEY)) {
+export function unfoldProjectsSectionForReveal(
+  args: {
+    collapsedGroups: ReadonlySet<string>
+    toggleGroup: (key: string) => void
+    scrollRef?: { current: HTMLElement | null }
+  },
+  list = args.scrollRef?.current
+): boolean {
+  if (
+    !args.collapsedGroups.has(PROJECTS_SECTION_GROUP_KEY) ||
+    list?.closest('[data-sidebar-tabs-list]')
+  ) {
     return false
   }
   args.toggleGroup(PROJECTS_SECTION_GROUP_KEY)
