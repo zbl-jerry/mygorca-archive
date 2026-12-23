@@ -12,11 +12,10 @@ import {
 } from '../../native-chat/agent-session-journal/item-lifecycle/journal-prompt-body-bounds'
 import { pendingAcpResolution, type AcpRequestPresentation } from '../acp-dialects/acp-dialect'
 import { AcpRpcError } from '../transport/acp-errors'
+import { OTHER_CHOICE, otherText } from './acp-form-other-choice'
 
 export const ACP_FORM_ELICITATION_METHOD = 'elicitation/create'
 const OTHER_SUFFIXES = ['__other', '_custom', '_other'] as const
-// A choice field listing this value takes its text from `<key>_other` (Droid's AskUser).
-const OTHER_CHOICE = 'other'
 const NOT_SHOWN_ANSWER = `Not shown to the user: Orca shows at most ${MAX_JOURNAL_GROUPED_PROMPT_QUESTIONS} questions at once. Ask again.`
 
 const choiceSchema = lazyZodSchema(() =>
@@ -299,7 +298,10 @@ export function acpFormElicitationPresentation(
           values.push(OTHER_CHOICE)
         }
         if (writeIn && answer.other?.trim()) {
-          values.push(answer.other)
+          // A single choice with no text companion has one value, so a pick and its note join, the
+          // note trimmed.
+          const at = !question.multiSelect && values.length > 0 ? 0 : values.length
+          values[at] = at < values.length ? `${values[at]}, ${answer.other.trim()}` : answer.other
         }
         if (question.multiSelect) {
           content[key] = values
@@ -307,7 +309,7 @@ export function acpFormElicitationPresentation(
           content[key] = properties[key]!.type === 'boolean' ? values[0] === 'true' : values[0]
         }
         if (otherKey && answer.other?.trim()) {
-          content[otherKey] = answer.other
+          Object.assign(content, otherText(question, choices, values, key, otherKey, answer.other))
         }
       }
       for (const key of keys.slice(MAX_JOURNAL_GROUPED_PROMPT_QUESTIONS)) {

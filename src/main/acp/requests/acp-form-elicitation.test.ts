@@ -75,6 +75,165 @@ describe('acpFormElicitationPresentation', () => {
     })
   })
 
+  it('sends a Droid pick alone as its choice, a blank note included', () => {
+    const presentation = acpFormElicitationPresentation(droidForm())
+    expect(
+      presentation.reply({
+        kind: 'answers',
+        answers: [
+          { questionId: 'q1', optionIds: ['o2'] },
+          { questionId: 'q2', optionIds: ['o1'] },
+          { questionId: 'q3', optionIds: ['o1'], other: '  \n' },
+          { questionId: 'q4', optionIds: ['o2'] }
+        ]
+      })
+    ).toEqual({
+      action: 'accept',
+      content: {
+        question_1: 'option_1',
+        question_2: ['option_0'],
+        question_3: 'option_0',
+        question_4: 'option_1'
+      }
+    })
+  })
+
+  it('sends a Droid note alone as the "other" choice with its text as written', () => {
+    const presentation = acpFormElicitationPresentation(droidForm())
+    expect(
+      presentation.reply({
+        kind: 'answers',
+        answers: [
+          { questionId: 'q1', optionIds: [], other: ' Navy\n' },
+          { questionId: 'q2', optionIds: ['o1'] },
+          { questionId: 'q3', optionIds: ['o1'] },
+          { questionId: 'q4', optionIds: ['o1'] }
+        ]
+      })
+    ).toEqual({
+      action: 'accept',
+      content: {
+        question_1: 'other',
+        question_1_other: ' Navy\n',
+        question_2: ['option_0'],
+        question_3: 'option_0',
+        question_4: 'option_0'
+      }
+    })
+  })
+
+  it('sends a Droid pick with a note as "other", the picked label leading the trimmed note', () => {
+    // Droid reads `question_N_other` only for the "other" choice; beside a pick it drops the note.
+    const form = droidForm()
+    const properties = form.requestedSchema.properties as Record<string, Record<string, unknown>>
+    properties.question_1!.default = 'option_1'
+    const presentation = acpFormElicitationPresentation(form)
+    expect(
+      presentation.reply({
+        kind: 'answers',
+        answers: [
+          { questionId: 'q1', optionIds: ['o2'], other: '  but darker\n' },
+          { questionId: 'q2', optionIds: ['o1'] },
+          { questionId: 'q3', optionIds: ['o1'] },
+          { questionId: 'q4', optionIds: ['o1'] }
+        ]
+      })
+    ).toEqual({
+      action: 'accept',
+      content: {
+        question_1: 'other',
+        question_1_other: 'Green, but darker',
+        question_2: ['option_0'],
+        question_3: 'option_0',
+        question_4: 'option_0'
+      }
+    })
+  })
+
+  it('sends Droid multiple picks with a note as the picks, "other" and the note as written', () => {
+    const presentation = acpFormElicitationPresentation(droidForm())
+    expect(
+      presentation.reply({
+        kind: 'answers',
+        answers: [
+          { questionId: 'q1', optionIds: ['o1'] },
+          { questionId: 'q2', optionIds: ['o1', 'o2'], other: ' Teal\n' },
+          { questionId: 'q3', optionIds: ['o1'] },
+          { questionId: 'q4', optionIds: ['o1'] }
+        ]
+      })
+    ).toEqual({
+      action: 'accept',
+      content: {
+        question_1: 'option_0',
+        question_2: ['option_0', 'option_1', 'other'],
+        question_2_other: ' Teal\n',
+        question_3: 'option_0',
+        question_4: 'option_0'
+      }
+    })
+  })
+
+  it('joins a pick and its note when a single-choice field has no text companion', () => {
+    const presentation = acpFormElicitationPresentation(
+      {
+        mode: 'form',
+        message: 'Configure the deploy',
+        requestedSchema: {
+          properties: { region: { type: 'string', title: 'Region', enum: ['us', 'eu'] } },
+          required: ['region']
+        }
+      },
+      { writeIns: true }
+    )
+    expect(
+      presentation.reply({
+        kind: 'answers',
+        answers: [{ questionId: 'q1', optionIds: ['o2'], other: 'closest to users' }]
+      })
+    ).toEqual({ action: 'accept', content: { region: 'eu, closest to users' } })
+  })
+
+  it('trims only the note it joins to a pick, and leaves other typed text as written', () => {
+    const presentation = acpFormElicitationPresentation(
+      {
+        mode: 'form',
+        message: 'Configure the deploy',
+        requestedSchema: {
+          properties: {
+            region: { type: 'string', title: 'Region', enum: ['us', 'eu'] },
+            zone: { type: 'string', title: 'Zone', enum: ['a', 'b'] },
+            colors: { type: 'array', title: 'Colors', items: { anyOf: options } },
+            size: { type: 'string', title: 'Size', enum: ['s', 'l'] },
+            size_other: { type: 'string', title: 'Other size' }
+          },
+          required: ['region']
+        }
+      },
+      { writeIns: true }
+    )
+    expect(
+      presentation.reply({
+        kind: 'answers',
+        answers: [
+          { questionId: 'q1', optionIds: ['o2'], other: '  closest to users\n' },
+          { questionId: 'q2', optionIds: [], other: '  zone c\n' },
+          { questionId: 'q3', optionIds: ['o1'], other: ' Teal\n' },
+          { questionId: 'q4', optionIds: ['o1'], other: ' medium\n' }
+        ]
+      })
+    ).toEqual({
+      action: 'accept',
+      content: {
+        region: 'eu, closest to users',
+        zone: '  zone c\n',
+        colors: ['option_0', ' Teal\n'],
+        size: 's',
+        size_other: ' medium\n'
+      }
+    })
+  })
+
   it('sends write-in text only to the companion field when a choice field has one', () => {
     // Copilot write-ins meet a forwarded MCP form that pairs its choice fields with text companions.
     const presentation = acpFormElicitationPresentation(
