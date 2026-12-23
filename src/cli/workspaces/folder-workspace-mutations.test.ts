@@ -56,3 +56,66 @@ it('prints CLI warnings for archiveHookSkipped when warning text is omitted', ()
     errSpy.mockRestore()
   }
 })
+
+it('forwards and prints folderWorkspace.update status warnings on worktree set (#13620)', async () => {
+  const client = new RuntimeClient(process.cwd())
+  const warning = {
+    code: 'UNKNOWN_WORKSPACE_STATUS',
+    message: 'Unknown workspace status "nonsense".',
+    details: { requestedId: 'nonsense', effectiveId: 'todo', validIds: ['todo', 'in-review'] }
+  }
+  vi.spyOn(client, 'call').mockImplementation(async (method) => {
+    if (method === 'status.get') {
+      return {
+        id: 'call-1',
+        ok: true,
+        result: { capabilities: [FOLDER_WORKSPACE_UNIQUE_ID_MUTATION_RUNTIME_CAPABILITY] },
+        _meta: { runtimeId: 'host' }
+      }
+    }
+    if (method === 'folderWorkspace.update') {
+      return {
+        id: 'call-2',
+        ok: true,
+        result: { folderWorkspace: { id: 'folder-1', name: 'Pinned' }, warnings: [warning] },
+        _meta: { runtimeId: 'host' }
+      }
+    }
+    return {
+      id: 'call-3',
+      ok: true,
+      result: { worktree: { id: 'folder:folder-1', path: '/work/release', displayName: 'Pinned' } },
+      _meta: { runtimeId: 'host' }
+    }
+  })
+  const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await WORKTREE_HANDLERS['worktree set']!({
+      client,
+      cwd: process.cwd(),
+      flags: new Map([
+        ['worktree', 'folder:folder-1'],
+        ['workspace-status', 'nonsense']
+      ]),
+      json: true
+    })
+    expect(JSON.parse(String(logSpy.mock.calls[0]?.[0]))).toMatchObject({
+      result: { warnings: [warning] }
+    })
+    expect(errSpy).not.toHaveBeenCalled()
+
+    await WORKTREE_HANDLERS['worktree set']!({
+      client,
+      cwd: process.cwd(),
+      flags: new Map([
+        ['worktree', 'folder:folder-1'],
+        ['workspace-status', 'nonsense']
+      ]),
+      json: false
+    })
+    expect(errSpy).toHaveBeenCalledWith(`warning: ${warning.message}`)
+  } finally {
+    vi.restoreAllMocks()
+  }
+})

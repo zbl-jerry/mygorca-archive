@@ -15,6 +15,7 @@ import {
   FolderWorkspaceSelector,
   FolderWorkspaceUpdate
 } from '../../../../../shared/rpc-contract/workspaces/folder-workspace-params'
+import { getWorkspaceStatusWarning } from '../../../../../shared/workspace/status/workspace-status-warning'
 
 function assertMobileCanChangeFolder({ runtime, clientKind }: RpcContext, id: string) {
   if (clientKind !== 'mobile') {
@@ -73,13 +74,18 @@ export const FOLDER_WORKSPACE_METHODS = [
       if (folderPath !== undefined || isArchived !== undefined) {
         assertMobileCanChangeFolder(context, params.folderWorkspaceId)
       }
-      return {
-        folderWorkspace: await context.runtime.updateFolderWorkspace(
-          params.folderWorkspaceId,
-          params.updates,
-          { requireUniqueId: params.requireUniqueId }
-        )
-      }
+      const folderWorkspace = await context.runtime.updateFolderWorkspace(
+        params.folderWorkspaceId,
+        params.updates,
+        { requireUniqueId: params.requireUniqueId, excludeHiddenOrcadSources: true }
+      )
+      const warning = folderWorkspace
+        ? getWorkspaceStatusWarning(
+            params.updates.workspaceStatus,
+            () => context.runtime.getUIState().workspaceStatuses
+          )
+        : undefined
+      return { folderWorkspace, ...(warning ? { warnings: [warning] } : {}) }
     }
   }),
   defineMethod({

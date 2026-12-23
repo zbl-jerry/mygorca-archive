@@ -58,6 +58,7 @@ type Ports = {
   invalidateScan: (repoId: string) => void
   notifyChanged: (repoId: string) => void
   showWorktree: (selector: string) => Promise<Worktree>
+  isHidden?: (worktree: Pick<ResolvedWorktree, 'id' | 'repoId' | 'hostId'>) => boolean
 }
 
 export async function updateRuntimeManagedWorktreeMetadata(args: {
@@ -110,7 +111,16 @@ export async function updateRuntimeManagedWorktreeMetadata(args: {
     persisted.pushTarget = undefined
   }
   // Checked just before each write, with no await between, so nothing moves it in between.
+  const assertVisible = (): void => {
+    if (
+      isRemovedFolderWorkspaceInstance(args.store, worktree.id, executionHostId) ||
+      args.ports.isHidden?.({ id: worktree.id, repoId: worktree.repoId, hostId: executionHostId })
+    ) {
+      throw new Error('selector_not_found')
+    }
+  }
   const assertParentUnchanged = (): void => {
+    assertVisible()
     if (
       lineage?.ifParentWorkspace !== undefined &&
       currentParentWorkspaceKey(args.store, worktree.id) !== lineage.ifParentWorkspace
@@ -184,10 +194,8 @@ export async function updateRuntimeManagedWorktreeMetadata(args: {
   } else if (lineage?.noParent === true) {
     metadataUpdates.botOwner = undefined
   }
-  // Recheck removal: an earlier resolution snapshot may still contain this workspace (#22712).
-  if (isRemovedFolderWorkspaceInstance(args.store, worktree.id, executionHostId)) {
-    throw new Error('selector_not_found')
-  }
+  // Recheck removal and visibility: an earlier snapshot may still contain this row (#22712).
+  assertVisible()
   args.store.setWorktreeMeta(target, metadataUpdates)
   // Push explicitly for CLI mutations outside renderer optimistic updates.
   args.ports.invalidateResolved()
@@ -270,17 +278,14 @@ function recordWorktreeParent(
   parent: ResolvedWorktree
 ): unknown {
   args.ports.validateParent(worktree, parent)
-  if (!worktree.instanceId || !parent.instanceId) {
-    throw new RuntimeLineageError(
-      'LINEAGE_PARENT_CONTEXT_MISSING',
-      'Worktree instance identity was unavailable.'
-    )
-  }
-  if (!args.store.setWorktreeLineage) {
-    throw new RuntimeLineageError(
-      'LINEAGE_PARENT_CONTEXT_MISSING',
-      'Worktree lineage storage was unavailable.'
-    )
+  const missing =
+    !worktree.instanceId || !parent.instanceId
+      ? 'Worktree instance identity was unavailable.'
+      : !args.store.setWorktreeLineage
+        ? 'Worktree lineage storage was unavailable.'
+        : null
+  if (missing || !args.store.setWorktreeLineage || !worktree.instanceId || !parent.instanceId) {
+    throw new RuntimeLineageError('LINEAGE_PARENT_CONTEXT_MISSING', missing ?? '')
   }
   return args.store.setWorktreeLineage(target, {
     worktreeId: worktree.id,
@@ -308,14 +313,10 @@ function folderParentKey(selector: string): string | undefined {
 /** The workspace key of a worktree's parent in this store, by whichever record holds it. */
 function currentParentWorkspaceKey(store: RuntimeStore, worktreeId: string): string | null {
   const childKey = worktreeWorkspaceKey(worktreeId)
-  const crossStore = store.getCrossStoreWorkspaceLineage?.(childKey)
-  if (crossStore) {
-    return crossStore.parent.workspaceKey
-  }
-  const folder = store.getWorkspaceLineage?.(childKey)
-  if (folder) {
-    return folder.parentWorkspaceKey
-  }
   const parent = store.getWorktreeLineage?.(worktreeId)?.parentWorktreeId
-  return parent ? worktreeWorkspaceKey(parent) : null
+  return (
+    store.getCrossStoreWorkspaceLineage?.(childKey)?.parent.workspaceKey ??
+    store.getWorkspaceLineage?.(childKey)?.parentWorkspaceKey ??
+    (parent ? worktreeWorkspaceKey(parent) : null)
+  )
 }

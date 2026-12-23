@@ -144,15 +144,20 @@ async function mutateReferences(context: HandlerContext, operation: 'add' | 'rem
       linkedItems,
       linkedItemsSelectionChanged: false
     }
-    await (workspace.kind === 'folder'
-      ? client.call('folderWorkspace.update', {
-          folderWorkspaceId: workspace.id.slice('folder:'.length),
-          updates
-        })
-      : client.call('worktree.set', {
-          worktree: workspaceSelector,
-          ...updates
-        }))
+    if (workspace.kind === 'folder') {
+      const updated = await client.call<{ folderWorkspace: unknown }>('folderWorkspace.update', {
+        folderWorkspaceId: workspace.id.slice('folder:'.length),
+        updates
+      })
+      if (!updated.result?.folderWorkspace) {
+        throw new RuntimeClientError(
+          'selector_not_found',
+          `Workspace not found: ${workspaceSelector}`
+        )
+      }
+    } else {
+      await client.call('worktree.set', { worktree: workspaceSelector, ...updates })
+    }
   }
   const result = await callReference<RuntimeReferenceListResult>(client, 'reference.list', {
     worktree: workspaceSelector

@@ -35,6 +35,10 @@ export type FolderCatalog = QualifiedFolderHostState<FolderWorkspace> & {
   foldersById?: ReadonlyMap<string, readonly FolderWorkspace[]>
 }
 
+export type GitWorktreeSelectorOptions = {
+  excludeHiddenOrcadSources?: boolean
+}
+
 /** `matchFolders` (a request opt-in) lets path: and name: match folders beside repo-backed rows;
  * `anyFolderHost` accepts a folder whose host is underivable, as parents do. */
 export type WorkspaceSelectorOptions = {
@@ -42,6 +46,7 @@ export type WorkspaceSelectorOptions = {
   requiredHostId?: ExecutionHostId
   matchFolders?: boolean
   anyFolderHost?: boolean
+  excludeHiddenOrcadSources?: boolean
 }
 
 export function folderCatalogOf(

@@ -87,7 +87,13 @@ export async function setIfFolderWorkspace(
   if (folderId === undefined) {
     return false
   }
-  printResult(await setFolderWorkspace(client, flags, folderId), json, formatWorktreeShow)
+  const result = await setFolderWorkspace(client, flags, folderId)
+  if (!json) {
+    for (const warning of result.result.warnings ?? []) {
+      console.error(`warning: ${warning.message}`)
+    }
+  }
+  printResult(result, json, formatWorktreeShow)
   return true
 }
 
@@ -120,23 +126,26 @@ async function setFolderWorkspace(
   const workspaceStatus = getOptionalStringFlag(flags, 'workspace-status')
   const { isUnread } = getWorktreeReadFlags(flags)
   await assertUniqueIdMutationSupported(client)
-  const updated = await client.call<{ folderWorkspace: FolderWorkspace | null }>(
-    'folderWorkspace.update',
-    {
-      folderWorkspaceId: folderId,
-      requireUniqueId: true,
-      updates: {
-        ...(displayName !== undefined ? { name: displayName } : {}),
-        ...(comment !== undefined ? { comment } : {}),
-        ...(workspaceStatus !== undefined ? { workspaceStatus } : {}),
-        ...(isUnread !== undefined ? { isUnread } : {})
-      }
+  const updated = await client.call<{
+    folderWorkspace: FolderWorkspace | null
+    warnings?: RuntimeWorktreeSetResult['warnings']
+  }>('folderWorkspace.update', {
+    folderWorkspaceId: folderId,
+    requireUniqueId: true,
+    updates: {
+      ...(displayName !== undefined ? { name: displayName } : {}),
+      ...(comment !== undefined ? { comment } : {}),
+      ...(workspaceStatus !== undefined ? { workspaceStatus } : {}),
+      ...(isUnread !== undefined ? { isUnread } : {})
     }
-  )
+  })
   if (!updated.result.folderWorkspace) {
     throw folderGone(folderId)
   }
-  return showFolderWorkspace(client, folderId)
+  const shown = await showFolderWorkspace(client, folderId)
+  return updated.result.warnings?.length
+    ? { ...shown, result: { ...shown.result, warnings: updated.result.warnings } }
+    : shown
 }
 
 /** `worktree rm` on a folder workspace: Orca forgets it; the folder stays on disk. False for any other selector. */

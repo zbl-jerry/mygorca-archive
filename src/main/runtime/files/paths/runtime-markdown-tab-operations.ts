@@ -5,11 +5,15 @@ import type {
 } from '../../../../shared/editor/markdown/mobile-markdown-document'
 import type { ResolvedWorktree } from '../../workspaces/catalog/runtime-worktree-path-identity'
 import type { ExecutionHostId } from '../../../../shared/execution-host/execution-host'
+import type { GitWorktreeSelectorOptions } from '../../workspaces/catalog/workspace-selector-candidates'
 import type { ListedMarkdownTab, MarkdownTabDiskHost } from './markdown-tab-disk-documents'
 import type { createMarkdownTabDiskHost } from './markdown-tab-disk-host'
 import { RuntimeMobileSessionTabOrder } from '../../session-tabs/layout/mobile-session-tab-order'
 export abstract class RuntimeMarkdownTabOperations extends RuntimeMobileSessionTabOrder {
-  abstract resolveRuntimeFileTarget(worktreeSelector: string): Promise<{
+  abstract resolveRuntimeFileTarget(
+    worktreeSelector: string,
+    options?: GitWorktreeSelectorOptions
+  ): Promise<{
     worktree: ResolvedWorktree
     executionHostId: ExecutionHostId
   }>

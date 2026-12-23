@@ -19,7 +19,11 @@ import {
   type ExecutionHostId
 } from '../../../../shared/execution-host/execution-host'
 import type { ScopedWorktreeReads } from './scoped-worktree-row-resolution'
-import { WORKSPACE_SELECTOR_NOT_FOUND } from './workspace-selector-candidates'
+import {
+  WORKSPACE_SELECTOR_NOT_FOUND,
+  type GitWorktreeSelectorOptions
+} from './workspace-selector-candidates'
+import { filterVisibleOrcadWorktrees } from './runtime-visible-catalog'
 import { outdateRowsMissingCheckout } from './missed-checkout-refresh'
 import {
   blockedWslDistroForPath,
@@ -287,10 +291,11 @@ export abstract class RuntimeWorkspaceRepoScanRefresh extends RuntimeWorkspaceCa
   protected override async resolveGitWorktreeSelector(
     selector: string,
     requiredHostId?: ExecutionHostId,
-    reads?: ScopedWorktreeReads
+    reads?: ScopedWorktreeReads,
+    options?: GitWorktreeSelectorOptions
   ): Promise<ResolvedWorktree> {
     try {
-      return await super.resolveGitWorktreeSelector(selector, requiredHostId, reads)
+      return await super.resolveGitWorktreeSelector(selector, requiredHostId, reads, options)
     } catch (error) {
       if (!(error instanceof Error && error.message === WORKSPACE_SELECTOR_NOT_FOUND)) {
         throw error
@@ -306,7 +311,11 @@ export abstract class RuntimeWorkspaceRepoScanRefresh extends RuntimeWorkspaceCa
       const found =
         worktreeId &&
         (await this.resolveExplicitWorktreeIdScoped(worktreeId, LOCAL_EXECUTION_HOST_ID))
-      if (!found) {
+      if (
+        !found ||
+        (options?.excludeHiddenOrcadSources &&
+          filterVisibleOrcadWorktrees(this.store, [found]).length === 0)
+      ) {
         throw error
       }
       return found

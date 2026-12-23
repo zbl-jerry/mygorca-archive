@@ -12,7 +12,9 @@ export const WORKTREE_SET_METHOD = defineMethod({
     const acknowledgement =
       params.acknowledgeAttention === true && params.isUnread === false
         ? await runtime
-            .prepareWorkspaceAttentionAcknowledgement(params.worktree)
+            .prepareWorkspaceAttentionAcknowledgement(params.worktree, {
+              excludeHiddenOrcadSources: true
+            })
             .catch((error: unknown) => {
               console.warn('[notifications] Could not capture workspace read boundary', error)
               return undefined
@@ -95,7 +97,8 @@ export const WORKTREE_SET_METHOD = defineMethod({
                 }
               : undefined
         },
-        callerScope
+        callerScope,
+        { excludeHiddenOrcadSources: true }
       )
       .catch((error: unknown) => {
         // A moved chat's workspace has no row to write once its retained row is gone; the read still counts.

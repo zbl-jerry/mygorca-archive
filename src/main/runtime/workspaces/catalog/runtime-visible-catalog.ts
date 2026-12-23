@@ -6,6 +6,8 @@ import {
   toSshExecutionHostId,
   type ExecutionHostId
 } from '../../../../shared/execution-host/execution-host'
+import { buildFolderHostGroupIndex } from '../../../../shared/folder-workspaces/folder-host-group-index'
+import { resolveFolderWorkspaceRowHost } from '../../../../shared/folder-workspaces/folder-workspace-execution-host'
 import type { FolderWorkspace } from '../../../../shared/folder-workspaces/folder-workspace-types'
 import type { ProjectGroup } from '../../../../shared/project/groups/project-group-types'
 import type { Repo } from '../../../../shared/repository/repo-types'
@@ -24,6 +26,7 @@ import {
   visibleProjectHostSetups,
   visibleRepos
 } from '../../../persistence/migrating-orcad-catalog/source/catalog/orcad-source-visibility'
+import { repoBelongsToAnyOrcadSource } from '../../../persistence/migrating-orcad-catalog/source/catalog/orcad-source-ownership'
 import { botsRootFolder, isBotsProjectGroup } from '../../../bots/bot-home'
 import type { RuntimeStore } from '../../construction/runtime-store-contract'
 
@@ -123,6 +126,31 @@ const NOTHING_HIDDEN: RuntimeHiddenRepos = {
 
 const repoRowKey = (repoId: string, hostId: ExecutionHostId): string => `${hostId}\0${repoId}`
 
+function buildHiddenReposMatcher(
+  all: readonly Repo[],
+  hiddenKeys: ReadonlySet<string>
+): RuntimeHiddenRepos {
+  if (hiddenKeys.size === 0) {
+    return NOTHING_HIDDEN
+  }
+  const lookup = createRepoRowExecutionHostLookup(all)
+  const hasRepo = (repo: Pick<Repo, 'id' | 'connectionId' | 'executionHostId'>): boolean =>
+    hiddenKeys.has(repoRowKey(repo.id, getRepoExecutionHostId(repo)))
+  return {
+    size: hiddenKeys.size,
+    hasRepo,
+    hasWorktree: (worktree) => {
+      const resolution = resolveWorktreeExecutionHost(lookup, worktree)
+      if (resolution.kind === 'resolved') {
+        return hiddenKeys.has(repoRowKey(worktree.repoId, resolution.hostId))
+      }
+      // No single owning host: hidden only when every row carrying the id is.
+      const rows = all.filter((repo) => repo.id === worktree.repoId)
+      return rows.length > 0 && rows.every(hasRepo)
+    }
+  }
+}
+
 /** Hidden repo rows are host-qualified: the same repo id may remain visible on another host. */
 export function runtimeHiddenRepos(store: CatalogSource | null): RuntimeHiddenRepos {
   if (!store) {
@@ -137,25 +165,117 @@ export function runtimeHiddenRepos(store: CatalogSource | null): RuntimeHiddenRe
     repoRowKey(repo.id, getRepoExecutionHostId(repo))
   const visibleKeys = new Set(visible.map(keyOf))
   const hiddenKeys = new Set(all.map(keyOf).filter((key) => !visibleKeys.has(key)))
-  if (hiddenKeys.size === 0) {
+  return buildHiddenReposMatcher(all, hiddenKeys)
+}
+
+/** Retained orcad-cutover SSH repos only; WSL-moved rows stay handled by wsl-move-scope-guard. */
+export function runtimeHiddenOrcadSourceRepos(store: CatalogSource | null): RuntimeHiddenRepos {
+  if (!store) {
     return NOTHING_HIDDEN
   }
-  const lookup = createRepoRowExecutionHostLookup(all)
-  const hasRepo = (repo: Pick<Repo, 'id' | 'connectionId' | 'executionHostId'>): boolean =>
-    hiddenKeys.has(keyOf(repo))
-  return {
-    size: hiddenKeys.size,
-    hasRepo,
-    hasWorktree: (worktree) => {
-      const resolution = resolveWorktreeExecutionHost(lookup, worktree)
-      if (resolution.kind === 'resolved') {
-        return hiddenKeys.has(repoRowKey(worktree.repoId, resolution.hostId))
-      }
-      // No single owning host: hidden only when every row carrying the id is.
-      const rows = all.filter((repo) => repo.id === worktree.repoId)
-      return rows.length > 0 && rows.every(hasRepo)
+  const hiddenTargets = new Set(runtimeHiddenRetainedSourceTargetIds(store))
+  if (hiddenTargets.size === 0) {
+    return NOTHING_HIDDEN
+  }
+  const all = store.getRepos()
+  const hiddenKeys = new Set(
+    all
+      .filter((repo) => repoBelongsToAnyOrcadSource(repo, hiddenTargets))
+      .map((repo) => repoRowKey(repo.id, getRepoExecutionHostId(repo)))
+  )
+  return buildHiddenReposMatcher(all, hiddenKeys)
+}
+
+export function filterVisibleOrcadWorktrees<T extends { repoId: string; hostId?: string | null }>(
+  store: CatalogSource | null,
+  worktrees: T[]
+): T[] {
+  const hidden = runtimeHiddenOrcadSourceRepos(store)
+  return hidden.size === 0 ? worktrees : worktrees.filter((wt) => !hidden.hasWorktree(wt))
+}
+
+function isOrcadHiddenFolderRow(
+  workspace: FolderWorkspace,
+  hiddenTargets: ReadonlySet<string>,
+  repos: readonly Repo[],
+  groupIndex: ReturnType<typeof buildFolderHostGroupIndex>
+): boolean {
+  if (workspace.connectionId && hiddenTargets.has(workspace.connectionId)) {
+    return true
+  }
+  const directGroups = groupIndex.byId.get(workspace.projectGroupId) ?? []
+  if (
+    !workspace.connectionId &&
+    directGroups.length === 1 &&
+    directGroups[0].connectionId &&
+    hiddenTargets.has(directGroups[0].connectionId)
+  ) {
+    return true
+  }
+  const host = resolveFolderWorkspaceRowHost(
+    { folderWorkspaces: [], projectGroups: groupIndex.groups, repos },
+    workspace,
+    directGroups,
+    groupIndex.children
+  )
+  return host.kind === 'ssh' && hiddenTargets.has(host.targetId)
+}
+
+function findLastFolderById(
+  folderWorkspaces: readonly FolderWorkspace[],
+  folderWorkspaceId: string
+): FolderWorkspace | undefined {
+  for (let i = folderWorkspaces.length - 1; i >= 0; i -= 1) {
+    if (folderWorkspaces[i].id === folderWorkspaceId) {
+      return folderWorkspaces[i]
     }
   }
+  return undefined
+}
+
+export function isHiddenOrcadFolderWorkspaceRow(
+  store: CatalogSource | null,
+  workspace: FolderWorkspace
+): boolean {
+  const hiddenTargets = new Set(runtimeHiddenRetainedSourceTargetIds(store))
+  if (!store || hiddenTargets.size === 0) {
+    return false
+  }
+  const groupIndex = buildFolderHostGroupIndex(store.getProjectGroups?.() ?? [])
+  return isOrcadHiddenFolderRow(workspace, hiddenTargets, store.getRepos(), groupIndex)
+}
+
+export function filterVisibleOrcadFolderWorkspaces(
+  store: CatalogSource | null,
+  folderWorkspaces: readonly FolderWorkspace[]
+): FolderWorkspace[] {
+  const hiddenTargets = new Set(runtimeHiddenRetainedSourceTargetIds(store))
+  if (!store || hiddenTargets.size === 0 || folderWorkspaces.length === 0) {
+    return [...folderWorkspaces]
+  }
+  const repos = store.getRepos()
+  const groupIndex = buildFolderHostGroupIndex(store.getProjectGroups?.() ?? [])
+  return folderWorkspaces.filter(
+    (workspace) => !isOrcadHiddenFolderRow(workspace, hiddenTargets, repos, groupIndex)
+  )
+}
+
+export function isHiddenOrcadFolderWorkspace(
+  store: CatalogSource | null,
+  folderWorkspaceId: string
+): boolean {
+  const hiddenTargets = new Set(runtimeHiddenRetainedSourceTargetIds(store))
+  if (!store || hiddenTargets.size === 0) {
+    return false
+  }
+  const selected =
+    store.getFolderWorkspace?.(folderWorkspaceId) ??
+    findLastFolderById(store.getFolderWorkspaces?.() ?? [], folderWorkspaceId)
+  if (!selected) {
+    return false
+  }
+  const groupIndex = buildFolderHostGroupIndex(store.getProjectGroups?.() ?? [])
+  return isOrcadHiddenFolderRow(selected, hiddenTargets, store.getRepos(), groupIndex)
 }
 
 function folderHostId(folder: FolderWorkspace): ExecutionHostId | null {
