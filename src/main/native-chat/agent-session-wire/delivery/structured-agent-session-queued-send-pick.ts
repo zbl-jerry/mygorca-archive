@@ -44,6 +44,14 @@ export function queuedCardPicksOtherAgent(
   )
 }
 
+/** Whether the chat is taking a turn: one running, or a send entered that opens one. A Send now and
+ *  the steers it hands over ahead of its card read busy alike, so a turn opening keeps their order. */
+export function queuedSendBusy(
+  work: Awaited<ReturnType<typeof contextStructuredAgentSessionCurrentWork>>
+): boolean {
+  return work.activeTurnId() !== null || work.queueState().owedEnteredSubmissions.length > 0
+}
+
 /** A manual Send that can't hand over now stays a card. Work that can't take input yet (starting,
  *  stopping) gets it as a steer, which the drain requeues if its Codex turn opens with other
  *  settings; a card picked for another agent never steers, and switches once the turn ends. */
@@ -55,7 +63,7 @@ async function queuedSendWaits(
   row: QueuedMessageRow,
   picksOtherAgent: boolean
 ): Promise<boolean> {
-  const busy = work.activeTurnId() !== null || work.queueState().owedEnteredSubmissions.length > 0
+  const busy = queuedSendBusy(work)
   if (picksOtherAgent) {
     return busy
   }
@@ -116,7 +124,7 @@ async function queuedSendPickRefusal(
   if (deviceRefusal) {
     return deviceRefusal
   }
-  const busy = work.activeTurnId() !== null || work.queueState().owedEnteredSubmissions.length > 0
+  const busy = queuedSendBusy(work)
   // Check open worker tasks even while busy so manual Send never interrupts a turn for a blocked switch.
   const block = await sessionProviderSwitchOwedWorkBlock(
     context,
@@ -149,7 +157,7 @@ export async function queuedSendAllPickRefusal(
 /** A manual Send's options: a pick's own, filtered for its agent, when Send switches to it;
  *  otherwise the card's turn options, as the queue reads them. A returned card's Retry takes the
  *  session's model and effort together, since a stale effort may not fit the new model. */
-function queuedSendOptions(
+export function queuedSendOptions(
   context: StructuredAgentSessionMutationContext,
   record: AgentSessionRecord | null,
   row: QueuedMessageRow,

@@ -21,6 +21,7 @@ import {
   type AgentSessionExpiredAttachment
 } from './agent-session-expired-attachments'
 import type { TuiAgent } from '../../agent-launch/catalog/tui-agent'
+import { readBotFailure, type BotFailure } from '../../bots/bot-failure-copy'
 import { TUI_AGENT_DISPLAY_NAMES } from '../../agent-launch/catalog/tui-agent-display-names'
 import type {
   AgentSessionOwnerVerdict,
@@ -51,6 +52,8 @@ export const AGENT_SESSION_REFUSAL_REASONS = {
     'handoffInFlight',
     'turnActive',
     'continuationSuperseded',
+    /** A queued card's Send handed the person's earlier steers over, then the card was refused. */
+    'earlierQueuedMessagesSent',
     'promptPending',
     'backgroundTasksRunning',
     'workerTaskOpen',
@@ -206,6 +209,22 @@ export type AgentSessionConversationOwner = { sessionId: string; workspaceId: st
 
 type ConversationOwnerFacts = { owner?: AgentSessionConversationOwner }
 
+/** Why a queued card's Send refused the card itself, named by the reason it is refused with alone;
+ *  `verificationUnavailable`: its bot group guard could not be asked just now; `queuedCardChanged`:
+ *  the card changed underneath the Send. */
+const QUEUED_CARD_REFUSALS = [
+  'continuationSuperseded',
+  'mailOwnerUnconfirmed',
+  'verificationUnavailable',
+  'queuedCardChanged'
+] as const
+
+export type AgentSessionQueuedCardRefusal = (typeof QUEUED_CARD_REFUSALS)[number]
+
+function isAgentSessionQueuedCardRefusal(value: unknown): value is AgentSessionQueuedCardRefusal {
+  return QUEUED_CARD_REFUSALS.some((refusal) => refusal === value)
+}
+
 /** The facts a code carries beside its reason. */
 type AgentSessionRefusalFactsByCode = {
   agent_session_operation_invalid: RewindFacts & {
@@ -220,6 +239,10 @@ type AgentSessionRefusalFactsByCode = {
     codexInstallation?: CodexInstallationProblem
     /** On `attachmentExpired`: which uploads, so a client can name them and mark their chips. */
     expiredAttachments?: readonly AgentSessionExpiredAttachment[]
+    /** On `earlierQueuedMessagesSent`: why the pressed card itself was refused. */
+    queuedCardRefusal?: AgentSessionQueuedCardRefusal
+    /** On `earlierQueuedMessagesSent`: the bot group guard's own refusal of the pressed card. */
+    botFailure?: BotFailure
   }
   agent_session_operation_unknown: RewindFacts
   agent_session_checkpoint_stale: {
@@ -310,6 +333,9 @@ export function readAgentSessionRefusalDetails<C extends AgentSessionWireRefusal
     code === 'agent_session_operation_invalid' && value.reason === 'attachmentExpired'
       ? readAgentSessionExpiredAttachments(value.expiredAttachments)
       : undefined
+  const earlierQueuedSent =
+    code === 'agent_session_operation_invalid' && value.reason === 'earlierQueuedMessagesSent'
+  const botFailure = earlierQueuedSent ? readBotFailure(value.botFailure) : null
   const owner =
     (code === 'agent_session_conflict' || code === 'agent_session_ownership_unknown') &&
     value.reason === 'conversationHeldElsewhere' &&
@@ -345,6 +371,10 @@ export function readAgentSessionRefusalDetails<C extends AgentSessionWireRefusal
     ...(agentInstallation ? { agentInstallation } : {}),
     ...(codexInstallation ? { codexInstallation } : {}),
     ...(expiredAttachments ? { expiredAttachments } : {}),
+    ...(earlierQueuedSent && isAgentSessionQueuedCardRefusal(value.queuedCardRefusal)
+      ? { queuedCardRefusal: value.queuedCardRefusal }
+      : {}),
+    ...(botFailure ? { botFailure } : {}),
     ...(code === 'agent_session_identity_required' &&
     value.reason === 'transcriptUnreadable' &&
     value.otherFolder === true

@@ -15,10 +15,6 @@ import type {
   AgentSessionQueuedMessageDeleteResult,
   AgentSessionQueuedMessagesResumeResult
 } from '../../../../shared/agent-session/requests/agent-session-queued-message-wire'
-import {
-  QueuedMessageNotConsumableError,
-  QueuedMessageNotOwedError
-} from '../../agent-session-journal/queued-messages/queued-message-consume-error'
 import { refusingNewerOrcaJournal } from '../../agent-session-journal/replay/journal-open-failure'
 import {
   journalRowReceiptResult,
@@ -27,8 +23,7 @@ import {
 import type { CommandReceiptResult } from '../../agent-session-journal/writing/command-receipt-schema'
 import { structuredQueueHold } from './structured-agent-session-queued-gate'
 import * as queuedPick from './structured-agent-session-queued-send-pick'
-import { refuse } from '../../../../shared/agent-session/failures/agent-session-wire-refusals'
-import { admitQueuedMessage } from './structured-agent-session-queued-mail'
+import * as steerAhead from './structured-agent-session-queued-steer-ahead'
 import { resumeStructuredQueue } from './structured-agent-session-queued-pause'
 import {
   mutateStructuredAgentSession,
@@ -162,49 +157,31 @@ export async function sendQueuedStructuredAgentMessage(
         }
       }
       const submissionId = operationId
+      let sentAhead = 0
       try {
-        const owed = admitQueuedMessage(context.deps, ctx.sessionId, messageId, row.body)
-        await ctx.journal.appendSubmission(
-          {
-            clientMessageId: submissionId,
-            origin: 'client',
-            payloadFingerprint: row.fingerprint,
-            body: row.body,
-            ...(prepared.options ? { options: prepared.options } : {}),
-            ...(prepared.targetSelection ? { targetSelection: prepared.targetSelection } : {}),
-            fence: ctx.fence,
-            handoverRecorded: true
-          },
-          { messageId, expect: row.state, ...(owed && { owed }) },
+        // A pressed card that would be refused is refused before any steer goes ahead of it.
+        await steerAhead.assertQueuedCardSendable(context, ctx, row, row.state)
+        sentAhead = await steerAhead.handOverSteersAheadOfSend(context, ctx, record, work, row)
+        await steerAhead.handOverQueuedCard(
+          context,
+          ctx,
+          row,
+          row.state,
+          submissionId,
+          prepared,
           ctx.operationReceipt
         )
       } catch (error) {
-        if (error instanceof QueuedMessageNotConsumableError) {
-          return invalid('The queued message changed underneath this Send; try again.')
-        }
-        // Typed reasons, so desktop and phone say what happened: one notice, never this prose.
-        if (error instanceof QueuedMessageNotOwedError) {
-          if (error.owed === 'unavailable') {
-            return {
-              ok: false,
-              // Not only after a restart, so never the restart's words: refused before admission, so
-              // the same Send can be pressed again once the mailbox answers.
-              refusal: refuse(
-                'execution_owner_reconciling',
-                { reason: 'mailOwnerUnconfirmed' },
-                "Orca can't confirm this queued mail is still owed to this chat."
-              )
-            }
-          }
-          await ctx.journal.queuedMessages.withdraw([messageId], undefined, true)
-          return {
-            ok: false,
-            refusal: refuse(
-              'agent_session_operation_invalid',
-              { reason: 'continuationSuperseded' },
-              'This message no longer applies to this chat, so it was removed.'
-            )
-          }
+        const refused = await steerAhead.queuedCardRefusalAnswer(
+          context,
+          ctx,
+          messageId,
+          submissionId,
+          error,
+          sentAhead
+        )
+        if (refused) {
+          return refused
         }
         throw error
       }

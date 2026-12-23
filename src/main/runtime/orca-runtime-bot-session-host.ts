@@ -51,8 +51,13 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
     }
   }
 
-  /** A bot session's gate on a queued message; the runtime overrides it. */
-  protected assertStructuredQueuedMessageAllowed(_sessionId: string, _messageId: string): void {}
+  /** A bot session's gate on a queued message; the runtime overrides it. `quiet`: a refusal records
+   *  no failure. */
+  protected assertStructuredQueuedMessageAllowed(
+    _sessionId: string,
+    _messageId: string,
+    _quiet?: true
+  ): void {}
 
   private readonly wiredBotLookup = createBotLookupIndex(() => this.wiredBots())
 
@@ -102,8 +107,8 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
         scrubToolSecrets: (bot, agent) => this.scrubBotToolSecrets(bot, agent),
         imessageBotId: () => this.imessageHost?.connectedBotId() ?? null
       }),
-      assertQueuedMessageAllowed: (sessionId: string, messageId: string) =>
-        this.assertStructuredQueuedMessageAllowed(sessionId, messageId),
+      assertQueuedMessageAllowed: (sessionId: string, messageId: string, quiet?: true) =>
+        this.assertStructuredQueuedMessageAllowed(sessionId, messageId, quiet),
       restartContinued: () => this.structuredAgentSessionLaunchContinuation.done,
       onMessageAdmitted: (message: AdmittedMessage) => this.onChatMessageAdmitted(message),
       onPermissionPicked: (sessionId: string, callerKey: string) =>
