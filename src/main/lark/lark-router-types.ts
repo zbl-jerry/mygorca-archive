@@ -29,6 +29,8 @@ export type LarkPendingPrompt = {
   kind: 'approval' | 'question'
   title: string
   openMessageId: string
+  chatId?: string
+  isGroup?: boolean
   options?: readonly { id: string; label: string }[]
 }
 
@@ -47,8 +49,14 @@ export type LarkRouterDeps = {
   onPromptAnswer?: (
     prompt: LarkPendingPrompt,
     optionId: string,
-    actorOpenId: string
+    actorOpenId: string,
+    meta?: { role?: 'owner' | 'member'; bindingId?: string }
   ) => Promise<boolean>
+  onStalePromptTap?: (
+    appId: string,
+    externalId: string,
+    promptId: string
+  ) => Promise<{ header?: string; text: string } | null>
   onStopRequested?: (
     appId: string,
     externalId: string,

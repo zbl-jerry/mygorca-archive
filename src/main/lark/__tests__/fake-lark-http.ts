@@ -4,7 +4,8 @@ import type { FakeLarkHttpState } from './fake-lark-http-types'
 import {
   handleFakeHistoryHttp,
   maybeRejectSendMessage,
-  maybeRejectUnknownTag
+  maybeRejectUnknownTag,
+  rejectOversizedLarkUuid
 } from './fake-lark-messages'
 
 export type {
@@ -105,6 +106,9 @@ export function handleFakeLarkHttp(
   }
   if (path === '/open-apis/im/v1/messages' && req.method === 'POST') {
     const data = readFakeRecord(body)
+    if (rejectOversizedLarkUuid(str(data.uuid), res, sendJson)) {
+      return
+    }
     const msgType = str(data.msg_type)
     if (
       maybeRejectSendMessage(app, msgType, res, sendJson) ||
@@ -139,10 +143,13 @@ export function handleFakeLarkHttp(
   }
   const replyMatch = /^\/open-apis\/im\/v1\/messages\/([^/]+)\/reply$/.exec(path)
   if (replyMatch && req.method === 'POST') {
+    const data = readFakeRecord(body)
+    if (rejectOversizedLarkUuid(str(data.uuid), res, sendJson)) {
+      return
+    }
     if (maybeRejectSendMessage(app, undefined, res, sendJson, false)) {
       return
     }
-    const data = readFakeRecord(body)
     if (maybeRejectUnknownTag(app, str(data.content), res, sendJson)) {
       return
     }
