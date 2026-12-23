@@ -33828,6 +33828,7 @@
     },
     "chatFollow": {
       "switch": "Switch chat",
+      "allChats": "All chats",
       "chat": "Chat",
       "alreadyOpen": "This chat is open in the middle.",
       "unavailable": "This chat can't be shown here.",

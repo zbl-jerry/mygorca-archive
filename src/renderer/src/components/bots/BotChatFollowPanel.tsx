@@ -16,8 +16,9 @@ import { useShallow } from '@/store/shallow'
 import { structuredAgentSessionTargetForHost } from '@/runtime/native-chat/session-ownership/structured-agent-session-owner'
 import { structuredAgentSessionTabId } from '../../../../shared/agent-session/view/chat-pane-address'
 import type { AgentType } from '../../../../shared/agent-status/contracts/agent-status-types'
+import type { BotChatTreeChat } from '../../../../shared/bots/bot-chat-tree'
 import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
-import { openBotSession } from './bot-session-open'
+import { openBotSession, openWorkspaceChatRow } from './bot-session-open'
 import { useBotOwnChatTree } from './use-bot-chat-tree'
 import { useBotChatFollow } from './use-bot-chat-follow'
 import { NativeChatComposerEditorOwner } from '../native-chat/composer/editor/native-chat-composer-editor-owner'
@@ -41,6 +42,11 @@ const EMPTY_MOUNT: ChatMount = {
   sessionId: '',
   agent: '',
   owner: ''
+}
+
+// Runs, closed chats and a Home not opened yet need the list's own opener, not a live chat view.
+function opensThroughList(chat: BotChatTreeChat): boolean {
+  return Boolean(chat.run) || chat.closed || (chat.origin === 'home' && !chat.tab)
 }
 
 function sessionIsShown(middleSessionKey: string, sessionId: string): boolean {
@@ -104,6 +110,8 @@ export default function BotChatFollowPanel(): React.JSX.Element | null {
     const tabId = mounted.tabId || structuredAgentSessionTabId(sessionId)
     return {
       tabId,
+      // Without a registered tab, view memory has no lifetime to write to, so the view keeps local state.
+      registered: mounted.tabId !== '',
       groupId: mounted.groupId || undefined,
       sessionId,
       agent,
@@ -123,7 +131,7 @@ export default function BotChatFollowPanel(): React.JSX.Element | null {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2">
-        {bot && chats.length > 1 ? (
+        {bot ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -137,15 +145,20 @@ export default function BotChatFollowPanel(): React.JSX.Element | null {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-56">
+              <DropdownMenuItem onSelect={follow.showList}>
+                <span className="truncate">{t('bots.chatFollow.allChats', 'All chats')}</span>
+              </DropdownMenuItem>
               {chats.map((item) => (
                 <DropdownMenuItem
                   key={item.chatId}
                   onSelect={() =>
-                    follow.pinChat({
-                      hostId: panelChat.hostId,
-                      botId: panelChat.botId,
-                      chatId: item.chatId
-                    })
+                    opensThroughList(item)
+                      ? openWorkspaceChatRow(bot, item)
+                      : follow.pinChat({
+                          hostId: panelChat.hostId,
+                          botId: panelChat.botId,
+                          chatId: item.chatId
+                        })
                   }
                 >
                   <span className="truncate">{item.title}</span>
@@ -160,11 +173,15 @@ export default function BotChatFollowPanel(): React.JSX.Element | null {
       {view ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <NativeChatViewTabContext
-            value={{
-              tabId: view.tabId,
-              worktreeId: view.worktreeId,
-              conversation: view.conversation
-            }}
+            value={
+              view.registered
+                ? {
+                    tabId: view.tabId,
+                    worktreeId: view.worktreeId,
+                    conversation: view.conversation
+                  }
+                : null
+            }
           >
             <NativeChatPaneLifetime isVisible shown conversationKey={view.conversation}>
               <NativeChatHostOutageOwner target={view.target}>
@@ -204,7 +221,9 @@ export default function BotChatFollowPanel(): React.JSX.Element | null {
               variant="outline"
               size="xs"
               className="self-start"
-              onClick={() => openBotSession(bot, sessionId)}
+              onClick={() =>
+                chat ? openWorkspaceChatRow(bot, chat) : openBotSession(bot, sessionId)
+              }
             >
               {t('bots.chatFollow.open', 'Open')}
             </Button>

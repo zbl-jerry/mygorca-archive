@@ -76,6 +76,20 @@ describe('bot chat owning the middle selection', () => {
     ).toEqual(owner(side))
   })
 
+  it('keeps a same-id workspace on another host out of this host’s placement', () => {
+    const tree = catalog({
+      chats: [{ chatId: side, workers: [{ worktreeId: 'wt-twin', hostId: 'runtime:box' }] }],
+      workspaceChats: { 'wt-twin': side },
+      workspaceChatsByHost: { 'runtime:box\u0000wt-twin': side }
+    })
+    expect(
+      botChatOwningSelection(selection({ workspaceId: 'wt-twin', hostId: 'local' }), [tree])
+    ).toBeNull()
+    expect(
+      botChatOwningSelection(selection({ workspaceId: 'wt-twin', hostId: 'runtime:box' }), [tree])
+    ).toEqual(owner(side))
+  })
+
   it('does not treat an unmapped workspace as the home chat', () => {
     expect(
       botChatOwningSelection(selection({ workspaceId: 'wt-stray', contentType: 'terminal' }), [

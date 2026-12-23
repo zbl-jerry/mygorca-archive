@@ -13,6 +13,8 @@ import { useBots } from '@/lib/bot-catalog'
 import { useWorktreeGitCopyHostId } from '@/lib/workspace/ownership/worktree-git-copy'
 import { selectFrontTab } from '@/store/slices/tabs/active-tab-selection'
 import { physicalWorkspaceOf } from '../../../../shared/workspace/identity/person-workspace-key'
+import { normalizeWorkspaceSessionKeyToWorkspaceId } from '../../../../shared/workspace/identity/workspace-scope'
+import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
 import type { Bot } from '../../../../shared/bot-types'
 import {
   botChatOwningSelection,
@@ -40,6 +42,8 @@ export type BotChatFollowValue = {
   onBotHome: boolean
   middleSessionKey: string
   pinChat: (chat: BotChatOwner) => void
+  /** Show the chat list instead of the followed chat until the middle selection changes. */
+  showList: () => void
 }
 
 const BotChatFollowContext = createContext<BotChatFollowValue | null>(null)
@@ -69,10 +73,12 @@ function catalogOf(bot: Bot, tree: ReturnType<typeof useBotOwnChatTree>): BotCha
       ...(chat.liveSessionId ? { liveSessionId: chat.liveSessionId } : {}),
       workers: [...chat.running, ...chat.finished].map((worker) => ({
         ...(worker.worktreeId ? { worktreeId: worker.worktreeId } : {}),
-        ...(worker.paneKey ? { paneKey: worker.paneKey } : {})
+        ...(worker.paneKey ? { paneKey: worker.paneKey } : {}),
+        ...(worker.hostId ? { hostId: worker.hostId } : {})
       }))
     })),
-    workspaceChats: tree.workspaceChats
+    workspaceChats: tree.workspaceChats,
+    ...(tree.workspaceChatsByHost ? { workspaceChatsByHost: tree.workspaceChatsByHost } : {})
   }
 }
 
@@ -93,16 +99,20 @@ export function BotChatFollowProvider({ children }: { children: ReactNode }): Re
       'activeWorktreeId',
       'activeGroupIdByWorktree',
       'groupsByWorktree',
-      'unifiedTabsByWorktree'
+      'unifiedTabsByWorktree',
+      'activeWorkspaceExecutionHostId'
     ],
     (state) => {
       const tab = selectFrontTab(state)
+      const key = state.activeWorkspaceKey ?? state.activeWorktreeId
       return botChatSelectionKey({
-        workspaceId: state.activeWorkspaceKey ?? state.activeWorktreeId,
+        // `worktree:` keys name the bare worktree id that workers and tab maps use.
+        workspaceId: key ? normalizeWorkspaceSessionKeyToWorkspaceId(key) : null,
         contentType: tab?.contentType ?? null,
         entityId: tab?.entityId ?? null,
         tabId: tab?.id ?? null,
-        paneKey: null
+        paneKey: null,
+        hostId: state.activeWorkspaceExecutionHostId ?? LOCAL_EXECUTION_HOST_ID
       })
     }
   )
@@ -115,10 +125,11 @@ export function BotChatFollowProvider({ children }: { children: ReactNode }): Re
       'unifiedTabsByWorktree'
     ],
     (state) => {
-      const workspaceId = state.activeWorkspaceKey ?? state.activeWorktreeId
-      if (!workspaceId || state.activeView !== 'terminal') {
+      const key = state.activeWorkspaceKey ?? state.activeWorktreeId
+      if (!key || state.activeView !== 'terminal') {
         return ''
       }
+      const workspaceId = normalizeWorkspaceSessionKeyToWorkspaceId(key)
       const groups = state.groupsByWorktree[workspaceId]
       const tabs = state.unifiedTabsByWorktree[workspaceId]
       if (!groups || !tabs) {
@@ -178,6 +189,15 @@ export function BotChatFollowProvider({ children }: { children: ReactNode }): Re
     ? sessionShown(middleSessionKey, next.panelChat.chatId, panelRow?.liveSessionId)
     : false
   const onBotHome = useBotForWorkspace(workspaceId) !== null
+  const [listFor, setListFor] = useState<string | null>(null)
+  const showList = useCallback(() => setListFor(selectionKey), [selectionKey])
+  const ownerBotMatches =
+    next.appliedOwner != null &&
+    next.panelChat !== null &&
+    next.panelChat.botId === next.appliedOwner.botId &&
+    next.panelChat.hostId === next.appliedOwner.hostId
+  // Only a chat of the bot this selection belongs to may take over Chats.
+  const showsCompanion = ownerBotMatches && !shownInMiddle && listFor !== selectionKey
   const pinChat = useCallback(
     (chat: BotChatOwner): void => {
       setFollow((current) => reduceBotChatFollow(current, { type: 'manual', chat }))
@@ -189,20 +209,23 @@ export function BotChatFollowProvider({ children }: { children: ReactNode }): Re
       panelChat: next.panelChat,
       followedToken: next.followedToken,
       shownInMiddle,
-      showsCompanion: next.panelChat !== null && !shownInMiddle,
+      showsCompanion,
       appliedOwner: next.appliedOwner ?? null,
       onBotHome,
       middleSessionKey,
-      pinChat
+      pinChat,
+      showList
     }),
     [
       next.panelChat,
       next.followedToken,
       next.appliedOwner,
       shownInMiddle,
+      showsCompanion,
       onBotHome,
       middleSessionKey,
-      pinChat
+      pinChat,
+      showList
     ]
   )
   return <BotChatFollowContext value={value}>{children}</BotChatFollowContext>

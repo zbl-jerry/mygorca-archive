@@ -1,4 +1,5 @@
 // Which bot chat the middle selection belongs to, and when the right-hand chat may follow it.
+import { LOCAL_EXECUTION_HOST_ID } from '../execution-host/execution-host'
 
 export type BotChatOwner = {
   hostId: string
@@ -9,6 +10,8 @@ export type BotChatOwner = {
 export type BotChatFollowWorker = {
   worktreeId?: string
   paneKey?: string
+  /** Absent for a local worker. */
+  hostId?: string
 }
 
 export type BotChatFollowChat = {
@@ -26,6 +29,8 @@ export type BotChatFollowCatalog = {
   chats: readonly BotChatFollowChat[]
   /** Workspaces a Dispatch placed under a chat. Absent keys are not the home chat. */
   workspaceChats: Readonly<Record<string, string>>
+  /** The same placement keyed by `${hostId}\0${worktreeId}`, so same-id twins on two hosts stay apart. */
+  workspaceChatsByHost?: Readonly<Record<string, string>>
 }
 
 export type BotChatSelection = {
@@ -34,6 +39,8 @@ export type BotChatSelection = {
   entityId: string | null
   tabId: string | null
   paneKey: string | null
+  /** The selected workspace's execution host. */
+  hostId?: string | null
 }
 
 export type BotChatFollowState = {
@@ -67,19 +74,21 @@ export function botChatSelectionKey(selection: BotChatSelection): string {
     selection.tabId ?? '',
     selection.contentType ?? '',
     selection.entityId ?? '',
-    selection.paneKey ?? ''
+    selection.paneKey ?? '',
+    selection.hostId ?? ''
   ].join(SEP)
 }
 
 export function botChatSelectionFromKey(key: string): BotChatSelection {
-  const [workspaceId = '', tabId = '', contentType = '', entityId = '', paneKey = ''] =
+  const [workspaceId = '', tabId = '', contentType = '', entityId = '', paneKey = '', hostId = ''] =
     key.split(SEP)
   return {
     workspaceId: workspaceId || null,
     tabId: tabId || null,
     contentType: contentType || null,
     entityId: entityId || null,
-    paneKey: paneKey || null
+    paneKey: paneKey || null,
+    hostId: hostId || null
   }
 }
 
@@ -108,6 +117,26 @@ function chatForSession(catalog: BotChatFollowCatalog, entityId: string): string
     }
   }
   return catalog.homeChatId === entityId ? catalog.homeChatId : null
+}
+
+function placedChat(
+  catalog: BotChatFollowCatalog,
+  workspaceId: string,
+  hostId: string | null | undefined
+): string | undefined {
+  const byHost = catalog.workspaceChatsByHost
+  if (byHost && hostId) {
+    const placed = byHost[`${hostId}${SEP}${workspaceId}`]
+    if (placed) {
+      return placed
+    }
+    // Placed only on another host: the bare id would name that twin's chat.
+    const suffix = `${SEP}${workspaceId}`
+    if (Object.keys(byHost).some((key) => key.endsWith(suffix))) {
+      return undefined
+    }
+  }
+  return catalog.workspaceChats[workspaceId]
 }
 
 function addOwner(
@@ -155,7 +184,7 @@ export function botChatOwningSelection(
   if (selection.workspaceId) {
     const byWorkspace = new Map<string, BotChatOwner>()
     for (const catalog of catalogs) {
-      addOwner(byWorkspace, catalog, catalog.workspaceChats[selection.workspaceId])
+      addOwner(byWorkspace, catalog, placedChat(catalog, selection.workspaceId, selection.hostId))
     }
     if (byWorkspace.size > 0) {
       return onlyOwner(byWorkspace)
@@ -170,7 +199,9 @@ export function botChatOwningSelection(
           (selection.paneKey != null &&
             selection.paneKey.length > 0 &&
             worker.paneKey === selection.paneKey) ||
-          (selection.workspaceId != null && worker.worktreeId === selection.workspaceId)
+          (selection.workspaceId != null &&
+            worker.worktreeId === selection.workspaceId &&
+            (!selection.hostId || (worker.hostId ?? LOCAL_EXECUTION_HOST_ID) === selection.hostId))
       )
       if (matched) {
         addOwner(byWorker, catalog, chat.chatId)
