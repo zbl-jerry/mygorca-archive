@@ -1597,6 +1597,7 @@
       "attachFailed": "そのファイルを添付できませんでした",
       "uploadFailed": "{{name}} をアップロードできませんでした",
       "overLimit": "{{fileName}} は {{max}} MB を超えています",
+      "tooLargeToPick": "{{fileName}} は大きすぎて選択できません",
       "thatFile": "そのファイル"
     },
     "promptSend": {
@@ -4327,7 +4328,8 @@
       "files": "ファイル",
       "photos": "写真",
       "skills": "スキル",
-      "workspaceFile": "ワークスペースファイル"
+      "workspaceFile": "ワークスペースファイル",
+      "videos": "ビデオ"
     },
     "nativeChatCliFork": {
       "continueInTerminal": "ターミナルで続行"
@@ -4933,6 +4935,10 @@
       "hint": "すべてのタブを表示",
       "needYou_other": "{{count}} 件が対応待ち",
       "needYou_one": "{{count}} 件が要確認"
+    },
+    "nativeChatFileAttachments": {
+      "pastedTextTooLarge": "貼り付けたテキストが {{max}} MB を超えているため添付できません",
+      "terminalFileReference": "スマートフォンのファイル。このコンピュータに {{path}} として保存済み"
     },
     "terminalChatContinuation": {
       "busy": "別のチャットまたはターミナルを開いています。しばらく待ってから再試行してください。",
