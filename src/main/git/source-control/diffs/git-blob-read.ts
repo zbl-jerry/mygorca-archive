@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises'
+import { lstat, readFile, readlink } from 'node:fs/promises'
 import { isRasterImagePath } from '../../../../shared/file-preview/file-preview-kind'
 import { isBinaryBuffer } from '../../../../shared/file-preview/binary-buffer'
 import { isMissingGitBlobPath } from '../../../../shared/git/diff/git-blob-absence'
@@ -272,11 +272,20 @@ export async function readWorkingTreeFile(
 ): Promise<GitBlobReadResult> {
   let fileStat
   try {
-    fileStat = await stat(filePath)
+    fileStat = await lstat(filePath)
   } catch (error) {
     // Only ENOENT proves deletion; other stat errors leave presence unknown.
     const missing = (error as NodeJS.ErrnoException)?.code === 'ENOENT'
     return { content: '', isBinary: false, exists: !missing, ...(missing ? {} : { failed: true }) }
+  }
+  if (fileStat.isSymbolicLink()) {
+    // Git tracks symlinks as their target path text rather than the dereferenced file body.
+    try {
+      const linkTarget = await readlink(filePath)
+      return { content: linkTarget, isBinary: false, exists: true }
+    } catch {
+      return { content: '', isBinary: false, exists: true, failed: true }
+    }
   }
   if (!fileStat.isFile()) {
     return { content: '', isBinary: false, exists: false }
