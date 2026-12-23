@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { botItemAskText, botItemQuestionShape } from '../../../../../shared/bots/bot-item-ask'
 import { botItemActorName } from '../../../../../shared/bots/bot-item-actor-name'
@@ -37,7 +38,14 @@ import {
 } from './bot-item-other-drafts'
 import { botItemSkippedLinesScope, writeBotItemSkippedLines } from './use-bot-item-skipped-lines'
 import { useBotItemPendingComments } from './use-bot-item-pending-comments'
-import { useBotItemView } from './use-bot-item-view'
+import { rereadBotItemView, useBotItemView } from './use-bot-item-view'
+import {
+  getLiveItem,
+  getTakenAnswer,
+  liveItemKey,
+  rereadLiveItem,
+  subscribeLiveItem
+} from '../../native-chat/bot-items/bot-item-live-cache'
 
 const host = vi.hoisted(() => ({
   showBotItem: vi.fn(),
@@ -118,6 +126,7 @@ function itemAsking(uid: string, ask: BotItemEvent): BotItem {
 // Item uids differ per test: the views' last-read cache outlives a mount.
 const items = new Map<string, { item: BotItem; events: BotItemEvent[] }>()
 let readFails = false
+const PAGE = 50
 const reads = (uid: string): number =>
   host.showBotItem.mock.calls.filter(([, read]) => read === uid).length
 
@@ -140,7 +149,13 @@ beforeEach(() => {
       }
       const { item, events } = items.get(uid)!
       const after = page.after ? Number(page.after.slice(1)) : -1
-      return { item, events: events.filter(({ id }) => Number(id.slice(1)) >= after) }
+      const later = events.filter(({ id }) => Number(id.slice(1)) > after)
+      const shownNow = page.after ? later.slice(0, PAGE) : later.slice(-PAGE)
+      return {
+        item,
+        events: shownNow,
+        ...(page.after && later.length > PAGE ? { nextCursor: shownNow.at(-1)!.id } : {})
+      }
     }
   )
   host.commentOnBotItem.mockImplementation(
@@ -298,6 +313,164 @@ it('reads the later ask in the same view, and leaves other failures to Retry', a
   hostAsks(uid, askEvent('e3', 'Merge PR #22 and #23?'))
   await act(async () => settle!.refuse('item_changed'))
   await shown(view, (read) => read.item?.waitingAsk === 'e3')
+})
+
+const YES_NO = { body: '', decisions: [{ question: 'Merge PR #22?', replies: [] }] }
+const yesTo = (askId: string) => ({ askId, shape: YES_NO, answers: ['Yes'] })
+
+it("tells the ask's chat row its answer was taken when the item's read shows it before the send returns", async () => {
+  const uid = 'read-before-reply'
+  hostAsks(uid, askEvent('e2', 'Merge PR #22?'))
+  const row = vi.fn()
+  const leave = subscribeLiveItem(bot, uid, row)
+  const item = openItem(uid)
+  await shown(item, (view) => view.eventsRead)
+  act(() => item.result.current.pending.send('Yes', [], 'e2', 'e2', false, [], [], yesTo('e2')))
+  await waitFor(() => expect(host.commentOnBotItem).toHaveBeenCalledTimes(1))
+  row.mockClear()
+
+  const requestId = String(host.commentOnBotItem.mock.calls[0]?.[4])
+  items.get(uid)!.events.push({
+    id: 'e3',
+    kind: 'commented',
+    actor: { kind: 'owner' },
+    data: { text: 'Yes', requestId },
+    at: NOW
+  })
+  act(() => rereadBotItemView(bot, uid))
+  await waitFor(() => expect(item.result.current.pending.shown).toEqual([]))
+  expect(getTakenAnswer(liveItemKey(bot, uid), 'e2')).toBe('Yes')
+  expect(row).toHaveBeenCalled()
+  leave()
+})
+
+const ownerComment = (id: string, requestId?: string): BotItemEvent => ({
+  id,
+  kind: 'commented',
+  actor: { kind: 'owner' },
+  data: { text: 'Yes', ...(requestId ? { requestId } : {}) },
+  at: NOW
+})
+
+// A chat row's answer, posted and waiting for the host's reply, with its line's draft still kept.
+async function answerInFlight(uid: string) {
+  hostAsks(uid, askEvent('e2', 'Merge PR #22?'))
+  const leave = subscribeLiveItem(bot, uid, () => {})
+  await waitFor(() => expect(reads(uid)).toBe(1))
+  const drafts = botItemOtherDraftsScope(bot, uid, 'e2')
+  const type = (words: string): void =>
+    writeNativeChatDraftCache(drafts, writeBotItemLineDrafts(YES_NO, [{ words }]))
+  const draft = (): string =>
+    readBotItemLineDrafts(YES_NO, readNativeChatDraftCache(drafts))[0]?.words ?? ''
+  type('Yes')
+  const row = renderHook(() => useBotItemPendingComments(bot, uid, null))
+  act(() => row.result.current.send('Yes', [], 'e2', 'e2', false, [], [], yesTo('e2')))
+  await waitFor(() => expect(host.commentOnBotItem).toHaveBeenCalledTimes(1))
+  const requestId = String(host.commentOnBotItem.mock.calls[0]?.[4])
+  const hostStores = (...events: BotItemEvent[]): void => {
+    const now = items.get(uid)!
+    now.events.push(...events)
+    now.item = { ...now.item, lastEventId: events.at(-1)!.id }
+  }
+  return { row, leave, type, draft, requestId, hostStores }
+}
+
+it("clears a chat row's answer the host stored though its reply was lost, by the row's own read", async () => {
+  const uid = 'lost-reply'
+  const { row, leave, draft, requestId, hostStores } = await answerInFlight(uid)
+  await act(async () => settle!.refuse('unavailable'))
+  expect(row.result.current.shown[0]?.failed).toBe(true)
+  // Found past the first page too, since the next read starts after all of them.
+  const others = Array.from({ length: PAGE + 5 }, (_, index) => ownerComment(`e${index + 3}`))
+  hostStores(...others, ownerComment(`e${PAGE + 8}`, requestId), ownerComment(`e${PAGE + 9}`))
+  act(() => rereadLiveItem(bot, uid))
+  await waitFor(() => expect(row.result.current.shown).toEqual([]))
+  expect(draft()).toBe('')
+  leave()
+})
+
+it("finds a chat row's lost reply after its item left the cache, though it is off the newest page", async () => {
+  const uid = 'evicted'
+  const { row, leave, requestId, hostStores } = await answerInFlight(uid)
+  await act(async () => settle!.refuse('unavailable'))
+  leave()
+  // Enough other items to push this one out.
+  for (let index = 0; index < 201; index += 1) {
+    const other = `evicts-${index}`
+    hostAsks(other, askEvent('e2', 'Ship it?'))
+    const leaveOther = subscribeLiveItem(bot, other, () => {})
+    await waitFor(() => expect(getLiveItem(liveItemKey(bot, other))).not.toBeNull())
+    leaveOther()
+  }
+  expect(getLiveItem(liveItemKey(bot, uid))).toBeNull()
+  const others = Array.from({ length: 2 * PAGE }, (_, index) => ownerComment(`e${index + 4}`))
+  hostStores(ownerComment('e3', requestId), ...others)
+  const leaveAgain = subscribeLiveItem(bot, uid, () => {})
+  await waitFor(() => expect(row.result.current.shown).toEqual([]))
+  leaveAgain()
+})
+
+it('reports no failure for an answer a read confirmed before its reply was lost', async () => {
+  const uid = 'confirmed-then-lost'
+  const { row, leave, requestId, hostStores } = await answerInFlight(uid)
+  hostStores(ownerComment('e3', requestId))
+  act(() => rereadLiveItem(bot, uid))
+  await waitFor(() => expect(row.result.current.shown).toEqual([]))
+  await act(async () => settle!.refuse('unavailable'))
+  expect(toast.error).not.toHaveBeenCalled()
+  leave()
+})
+
+it("keeps the row's confirmation when the item's view closes before its own read", async () => {
+  const uid = 'view-closes'
+  const { row, leave, draft, requestId, hostStores } = await answerInFlight(uid)
+  const item = openItem(uid)
+  await shown(item, (view) => view.eventsRead)
+  hostStores(ownerComment('e3', requestId))
+  act(() => rereadLiveItem(bot, uid))
+  // Still shown for the open view, as taken.
+  await waitFor(() => expect(row.result.current.shown[0]?.eventId).toBe('e3'))
+  expect(draft()).toBe('')
+  await act(async () => settle!.refuse('unavailable'))
+  expect(row.result.current.shown[0]?.failed).toBe(false)
+  item.unmount()
+  act(() => rereadLiveItem(bot, uid))
+  await waitFor(() => expect(row.result.current.shown).toEqual([]))
+  leave()
+})
+
+it('keeps words typed between the read that confirms an answer and its reply', async () => {
+  const uid = 'typed-between'
+  let reply: (result: unknown) => void = () => {}
+  host.commentOnBotItem.mockImplementation(() => new Promise((resolve) => (reply = resolve)))
+  const { row, leave, type, draft, requestId, hostStores } = await answerInFlight(uid)
+  hostStores(ownerComment('e3', requestId))
+  act(() => rereadLiveItem(bot, uid))
+  await waitFor(() => expect(row.result.current.shown).toEqual([]))
+  expect(draft()).toBe('')
+  type('Wait for CI')
+  await act(async () => reply({ eventId: 'e3' }))
+  expect(draft()).toBe('Wait for CI')
+  leave()
+})
+
+it("leaves nothing pending once the host takes a chat row's answer, unless the item's view has yet to read it", async () => {
+  host.commentOnBotItem.mockResolvedValue({ eventId: 'e9' })
+  for (const viewOpen of [false, true]) {
+    host.commentOnBotItem.mockClear()
+    const uid = `from-chat-${viewOpen}`
+    hostAsks(uid, askEvent('e2', 'Merge PR #22?'))
+    if (viewOpen) {
+      const item = openItem(uid)
+      await shown(item, (view) => view.eventsRead)
+    }
+    const row = renderHook(() => useBotItemPendingComments(bot, uid, null))
+    act(() => row.result.current.send('Yes', [], 'e2', 'e2', false, [], [], yesTo('e2')))
+    expect(row.result.current.shown).toHaveLength(1)
+    await waitFor(() => expect(host.commentOnBotItem).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    expect(row.result.current.shown.map(({ eventId }) => eventId)).toEqual(viewOpen ? ['e9'] : [])
+  }
 })
 
 it('stamps the shared viewer on optimistic pending comments so a teammate sees You instead of the owner name', async () => {
