@@ -66,10 +66,12 @@ export function createTerminalShutdownActions(
             })
           : {}
       const guards = createTerminalShutdownGuardController({
+        worktreeId,
         exitGuardPtyIds,
         get,
         keepIdentifiers,
         rendererShutdownPtyIds,
+        preserveWorkspace: opts?.preserveWorkspace,
         runtimeOwnsRemotePtys: runtimeEnvironmentId !== null,
         set,
         tabs
@@ -116,9 +118,13 @@ export function createTerminalShutdownActions(
             }
             // Renderer teardown waits for the owner RPC so failures leave bindings retryable.
             const rendererStop = await guards.stopRendererPtys()
-            if (rendererStop.failure) {
-              guards.settlePartialRendererStop(rendererStop.stoppedPtyIds)
-              throw rendererStop.failure.reason
+            const preserve = Boolean(opts?.preserveWorkspace?.())
+            if (rendererStop.failure || preserve) {
+              guards.settlePartialRendererStop(rendererStop.stoppedPtyIds, preserve)
+              if (rendererStop.failure) {
+                throw rendererStop.failure.reason
+              }
+              return
             }
           }
         } catch (error) {
