@@ -9,7 +9,11 @@ import {
   coldRestorePayloadFromInfo
 } from '../../history/restoration/cold-restore-payload-cache'
 import { SessionOutputPlane } from '../../sessions/session-output-plane'
-import { POST_REPLAY_MODE_RESET } from '../../../../shared/terminal/protocol/input-modes/terminal-mode-reset-profiles'
+import {
+  CONFIRMED_SHELL_MODE_RESET,
+  POST_REPLAY_MODE_RESET,
+  POST_REPLAY_REATTACH_RESET
+} from '../../../../shared/terminal/protocol/input-modes/terminal-mode-reset-profiles'
 import { buildFreshShellViewportSequence } from '../../../../shared/terminal/viewport/terminal-fresh-shell-viewport'
 import {
   readSavedCursorRegister,
@@ -410,6 +414,25 @@ describe('replacement shell wrapping', () => {
     try {
       source.writeSync('$ pi\r\n\x1b[?7lcomposer')
       restored.writeSync(`${replaySnapshot(source.getSnapshot())}\r\n0123456789PASS`)
+      expect(restored.getVisibleLines()).toEqual(['$ pi', 'composer', '0123456789', 'PASS'])
+    } finally {
+      restored.dispose()
+      source.dispose()
+    }
+  })
+})
+
+describe('shell reattach wrapping', () => {
+  it.each([
+    ['a shell reattach reset', POST_REPLAY_REATTACH_RESET],
+    ['a confirmed shell reset', CONFIRMED_SHELL_MODE_RESET]
+  ])('preserves overflowing shell output after %s and a cursor restore', (_name, reset) => {
+    // Why: DECRC restores the wrap mode saved by the reset, so ?7h has to land before that save.
+    const source = new HeadlessEmulator({ cols: 10, rows: 4 })
+    const restored = new HeadlessEmulator({ cols: 10, rows: 4 })
+    try {
+      source.writeSync('$ pi\r\n\x1b[?7lcomposer')
+      restored.writeSync(`${source.getSnapshot().snapshotAnsi}${reset}\x1b8\r\n0123456789PASS`)
       expect(restored.getVisibleLines()).toEqual(['$ pi', 'composer', '0123456789', 'PASS'])
     } finally {
       restored.dispose()
