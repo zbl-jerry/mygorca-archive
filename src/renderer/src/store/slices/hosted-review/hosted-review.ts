@@ -6,11 +6,12 @@ import type {
   HostedReviewCreationEligibilityArgs,
   HostedReviewInfo
 } from '../../../../../shared/source-control/hosted-review/hosted-review-contracts'
+import { needsBitbucketReadiness } from './bitbucket-readiness-failure'
 import {
-  invalidateFailedBitbucketReadiness,
-  retainFailedBitbucketReadiness,
-  needsBitbucketReadiness
-} from './bitbucket-readiness-failure'
+  createHostedReviewReadEntry,
+  failedBitbucketReadinessState,
+  enrichJoinedBitbucketRead
+} from './hosted-review-readiness-cache'
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import type { AppState } from '../../types'
 import { deferAsyncActions } from '../../lazy-async-slice-actions'
@@ -190,26 +191,10 @@ export const createHostedReviewSlice: StateCreator<AppState, [], [], HostedRevie
             { repoPath, ...hostedReviewOwnerIpcArgs(options), ...args },
             options?.background
           )
-          const currentEntry = get().hostedReviewCache[cacheKey]
-          const nextEntry = retainFailedBitbucketReadiness(
-            {
-              data: review,
-              fetchedAt: Date.now(),
-              linkedReviewHintKey: hintKey,
-              // Cache hits, fallbacks and older hosts' bare replies keep the newest one already seen.
-              providerReadGeneration:
-                readOutcome === 'provider' ? generation : currentEntry?.providerReadGeneration,
-              // Why: fallback PR hints come from this branch's PR cache; preserve that provenance separately from request identity.
-              ...(review?.provider === 'github' &&
-              options?.linkedGitHubPR == null &&
-              options?.linkedGitLabMR == null &&
-              options?.linkedBitbucketPR == null &&
-              options?.linkedAzureDevOpsPR == null &&
-              options?.linkedGiteaPR == null
-                ? { branchLookupGitHubPRNumber: review.number }
-                : {})
-            },
-            currentEntry
+          const nextEntry = createHostedReviewReadEntry(
+            review,
+            { generation, readOutcome, hintKey, options },
+            get().hostedReviewCache[cacheKey]
           )
           if (requestGenerations.get(cacheKey) === generation) {
             set((state) => {
@@ -250,21 +235,7 @@ export const createHostedReviewSlice: StateCreator<AppState, [], [], HostedRevie
           // Transient timeout/rate-limit/git failures are not definitive misses: preserve last review and retry next visible poll instead of hiding for TTL.
           // A stopped WSL distro's refusal (E9) also lands here; it is logged too, and the review kept.
           if (options?.userRefresh) {
-            set((state) => {
-              const entry = invalidateFailedBitbucketReadiness(
-                state.hostedReviewCache[cacheKey],
-                requestStartedEntry
-              )
-              return entry
-                ? {
-                    hostedReviewCache: withHostedReviewCacheEntry(
-                      state.hostedReviewCache,
-                      cacheKey,
-                      entry
-                    )
-                  }
-                : state
-            })
+            set((state) => failedBitbucketReadinessState(state, cacheKey, requestStartedEntry))
           }
           console.error('Failed to fetch hosted review:', error)
           throw error
@@ -304,10 +275,8 @@ export const createHostedReviewSlice: StateCreator<AppState, [], [], HostedRevie
 
     if (inflightRequest && canJoinHostedReviewFlight(inflightRequest, options)) {
       return settleForCaller(
-        inflightRequest.promise.then((review) =>
-          options?.active && !inflightRequest.active && needsBitbucketReadiness(review)
-            ? get().fetchHostedReviewForBranch(repoPath, branch, options)
-            : review
+        enrichJoinedBitbucketRead(inflightRequest, options, () =>
+          get().fetchHostedReviewForBranch(repoPath, branch, options)
         )
       )
     }
