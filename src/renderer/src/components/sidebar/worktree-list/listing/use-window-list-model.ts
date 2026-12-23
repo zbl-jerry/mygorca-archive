@@ -14,7 +14,7 @@ import { useSidebarExternalWorktreeCards } from './use-external-worktree-cards'
 import { useSidebarHostVisibleScope } from './use-host-visible-scope'
 import { useSidebarSectionRows } from './use-section-rows'
 import { useSidebarWorktreeSortOrder } from './use-sort-order'
-import { useOrderHeldWhileEngaged } from './use-order-hold'
+import { useOrderHeldWhileEngaged, useProjectRecencyHeldWhileEngaged } from './use-order-hold'
 import { getWindowSidebarFilters } from '../controls/sidebar-filter-actions'
 import { useVisibleSidebarWorktrees } from './use-visible-worktrees'
 
@@ -73,6 +73,10 @@ export function useWindowSidebarListModel(args: SidebarListModelArgs): SidebarLi
       lineageParentIdentities
     ]
   )
+  const { worktrees: worktreesForRows } = useProjectRecencyHeldWhileEngaged(
+    useMemo(() => ({ worktrees: visibleWorktrees }), [visibleWorktrees]),
+    args.projectOrderBy
+  )
   const scopedRepos = useMemo(
     () => (projectWindowScope ? filterReposForProjectWindow(repos, projectWindowScope) : repos),
     [projectWindowScope, repos]
@@ -116,7 +120,7 @@ export function useWindowSidebarListModel(args: SidebarListModelArgs): SidebarLi
     projectOrderBy: args.projectOrderBy,
     pinnedDisplayPolicy: args.pinnedDisplayPolicy,
     defaultHostId,
-    worktrees: visibleWorktrees,
+    worktrees: worktreesForRows,
     repos,
     repoMap,
     worktreeMap: args.worktreeMap,
