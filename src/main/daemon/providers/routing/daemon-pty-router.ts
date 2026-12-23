@@ -192,7 +192,7 @@ export class DaemonPtyRouter implements IPtyProvider {
       this.sessionAdapters,
       this.ownerResolver
     )
-  sendSignal = async (id: string, signal: string): Promise<void> =>
+  sendSignal = (id: string, signal: string): ReturnType<IPtyProvider['sendSignal']> =>
     this.adapterFor(id).sendSignal(id, signal)
   getCwd = (id: string): Promise<string> => this.adapterFor(id).getCwd(id)
   getInitialCwd = (id: string): Promise<string> => this.adapterFor(id).getInitialCwd(id)

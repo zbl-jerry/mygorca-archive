@@ -2,6 +2,8 @@ import { WebSocketTransport } from '../transports/websocket/ws-transport'
 import { writeWsFallbackPort } from '../transports/websocket/ws-fallback-port-store'
 import { RuntimeRpcLifecycle } from './runtime-rpc-lifecycle'
 import { WS_BIND_HOST_ALL_INTERFACES, WS_BIND_HOST_LOOPBACK } from './runtime-rpc-pairing-types'
+import type { DelegatedPhone } from '../../../../shared/remote-runtime/pairing/delegated-mobile-device-contract'
+import { relayedPhoneRoster } from './relayed-device-roster'
 
 export class RuntimeRpcNetworkExposure extends RuntimeRpcLifecycle {
   // Advertise addresses the widened listener will answer, not its current loopback bind.
@@ -12,6 +14,11 @@ export class RuntimeRpcNetworkExposure extends RuntimeRpcLifecycle {
   // The host the listener answers on right now, before any widening; null until it starts.
   getBoundWebSocketHost(): string | null {
     return this.wsBoundHost
+  }
+
+  // What `orca serve --pairing-address` advertised; null on the desktop and when not given.
+  getServePairingAddress(): string | null {
+    return this.serveNetworkSources?.pairingAddress ?? null
   }
 
   // LAN opt-in rebinds loopback and disconnects local clients; reuse their already-issued port so all endpoints can reconnect (STA-2370).
@@ -128,5 +135,9 @@ export class RuntimeRpcNetworkExposure extends RuntimeRpcLifecycle {
         persistError
       )
     }
+  }
+
+  protected listRelayedPhones(): DelegatedPhone[] | null {
+    return relayedPhoneRoster(this.deviceRegistry, this.runtime.readMachineName())
   }
 }

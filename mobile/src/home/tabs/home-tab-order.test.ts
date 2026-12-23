@@ -11,6 +11,7 @@ describe('saved tab order', () => {
       'usage',
       'agents',
       'activity',
+      'fleet',
       'automations',
       'artifacts'
     ])
@@ -21,6 +22,7 @@ describe('saved tab order', () => {
       'bots',
       'agents',
       'activity',
+      'fleet',
       'usage',
       'automations',
       'tasks',

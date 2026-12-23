@@ -157,6 +157,8 @@ export async function createWorkerWorktree(args: {
   launchPreferences?: AgentLaunchPreferences
   startupPrompt?: string
   onStartupPromptCarry?: (carried: boolean) => void
+  /** This worker's own account (`--account` or a coordinator's grant); absent keeps the host's. */
+  accountEnv?: Record<string, string>
   effects: WorkerEffect[]
 }): Promise<{
   worktree: Awaited<ReturnType<OrcaRuntimeService['showManagedWorktree']>>
@@ -209,7 +211,8 @@ export async function createWorkerWorktree(args: {
           startupSuppressUpdatePrompt: true,
           ...(args.startupPrompt ? { startupPrompt: args.startupPrompt } : {}),
           ...(args.onStartupPromptCarry ? { onStartupPromptCarry: args.onStartupPromptCarry } : {}),
-          ...(args.launchPreferences ? { startupLaunchPreferences: args.launchPreferences } : {})
+          ...(args.launchPreferences ? { startupLaunchPreferences: args.launchPreferences } : {}),
+          ...(args.accountEnv ? { startupAccountEnv: { ...args.accountEnv } } : {})
         }
       : {}),
     activate: false,
@@ -240,7 +243,8 @@ export async function createWorkerWorktree(args: {
     id: created.worktree.id,
     name: created.worktree.displayName,
     createdAt: created.worktree.createdAt ?? Date.now(),
-    hostScope: repoWorktreeHostScope(repo)
+    hostScope: repoWorktreeHostScope(repo),
+    ...(created.worktree.branch ? { branch: created.worktree.branch } : {})
   })
   db.recordWorkerStage({
     dispatchId,
@@ -303,12 +307,7 @@ export async function createWorkerWorktree(args: {
   effects.push({
     kind: 'setup',
     action: effectiveDecision,
-    requested: setupReceipt.requested,
-    effective: setupReceipt.effective,
-    source: setupReceipt.source,
-    hookFound: setupReceipt.hookFound,
-    startupPolicy: setupReceipt.startupPolicy,
-    state: setupReceipt.state,
+    ...setupReceipt,
     terminalId: setupTerminalHandle ?? setupTerminal?.id
   })
   return {

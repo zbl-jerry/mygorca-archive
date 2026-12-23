@@ -82,6 +82,7 @@ export function TerminalPaneSurface({
     managedPanes,
     managerRef,
     menuAgentIds,
+    menuChatMovePaneKey,
     menuPaneHasCustomTitle,
     openQuickCommandEditor,
     paneCount,
@@ -298,6 +299,9 @@ export function TerminalPaneSurface({
             onCopyTerminalId={() => void contextMenu.onCopyTerminalId()}
             onCopyPaneId={contextMenu.onCopyPaneId}
             {...terminalPaneMenuAgentIdProps(contextMenu, menuAgentIds)}
+            chatMove={
+              menuChatMovePaneKey ? { paneKey: menuChatMovePaneKey, worktreeId } : undefined
+            }
           />
         </Suspense>
       ) : null}

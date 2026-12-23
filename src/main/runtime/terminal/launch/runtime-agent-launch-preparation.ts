@@ -33,6 +33,7 @@ export abstract class RuntimeAgentLaunchPreparation extends RuntimeTerminalNames
       {
         store: this.store,
         hostIdentity: this.runtimeId,
+        launchEnvFor: (agent) => this.accounts.hostLaunchEnvFor(agent),
         toSessionOptions: (preferences) => this.toAgentSessionOptions(preferences)
       },
       sessionOptions

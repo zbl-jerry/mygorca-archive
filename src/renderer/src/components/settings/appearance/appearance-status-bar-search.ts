@@ -12,6 +12,7 @@ import { getMuseStatusBarToggleSearchEntry } from './appearance-status-bar-muse-
 import { getDeepSeekStatusBarToggleSearchEntry } from './appearance-status-bar-deepseek-toggle-search'
 import { getMistralVibeStatusBarToggleSearchEntry } from './appearance-status-bar-mistral-vibe-toggle-search'
 import { getGitBlameStatusBarToggleSearchEntry } from './appearance-status-bar-git-blame-toggle-search'
+import { getHostUsageStatusBarToggleSearchEntry } from './appearance-status-bar-host-usage-toggle-search'
 
 export const getStatusBarToggles = createLocalizedCatalog(
   (): readonly {
@@ -276,6 +277,7 @@ export const getStatusBarToggles = createLocalizedCatalog(
         'See workspace ports and external listeners.'
       )
     },
-    getGitBlameStatusBarToggleSearchEntry()
+    getGitBlameStatusBarToggleSearchEntry(),
+    getHostUsageStatusBarToggleSearchEntry()
   ]
 )

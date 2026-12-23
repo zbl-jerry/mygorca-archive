@@ -81,7 +81,9 @@ export const PAGE_STORAGE_EXACT_KEYS = [
   /** Recently `@`-mentioned bots on this device, shared by chat and item comment boxes. */
   'orca:nativeChat:recentMentions',
   /** Task sources turned off in the Tasks filter. */
-  'orca:hiddenTaskSources'
+  'orca:hiddenTaskSources',
+  /** Resources opened from a workspace: that workspace, or every one on its host. */
+  'orca:fleetResourcesScope'
 ] as const
 
 /**
@@ -103,7 +105,8 @@ export const NEGOTIATED_PAGE_STORAGE_KEYS = [
   'orca:browserViewModes',
   'orca:nativeChat:recentMentions',
   'orca:hiddenTaskSources',
-  CLOSED_BOT_GROUP_THREADS_PREFIX
+  CLOSED_BOT_GROUP_THREADS_PREFIX,
+  'orca:fleetResourcesScope'
 ] as const
 
 /** Whether a page that declared `storageKeys` (null: declared nothing) reads this key in `init`. */

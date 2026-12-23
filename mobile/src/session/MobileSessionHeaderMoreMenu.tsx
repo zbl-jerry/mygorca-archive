@@ -35,6 +35,7 @@ import {
 } from './mobile-header-menu-target'
 import { AGENT_SESSION_PHONE_RENAME_RUNTIME_CAPABILITY } from '../../../src/shared/agent-session/capabilities/structured-agent-session-surface-capabilities'
 import { useRouteCapability } from '../worktree/execution-hosts/use-route-capability'
+import { mobileTabChatMoveSource, useMobileChatMove } from './chat-move/use-mobile-chat-move'
 import { isOwnBotHome } from '../../../src/shared/bots/bot-home-of'
 
 type Props = {
@@ -111,6 +112,12 @@ export function MobileSessionHeaderMoreMenu({ controller, anchorRef, align }: Pr
     browserProfileLabel !== null
       ? `${t('session.browserProfile.title', 'Profile')} · ${browserProfileLabel}`
       : null
+  // Asked only while the menu shows; absent where the host's worker fleet is off.
+  const chatMove = useMobileChatMove({
+    client: controller.client,
+    source: mobileTabChatMoveSource(menu.visible ? menu.tab : null),
+    showToast: controller.showToast
+  })
   // Files, Source control and Checks live in the tabs sidebar.
   const workspace: ActionSheetAction[] = [
     ...(showAgentSessionHistoryAction
@@ -201,6 +208,7 @@ export function MobileSessionHeaderMoreMenu({ controller, anchorRef, align }: Pr
       case 'agent-session':
         return [
           ...continueIn,
+          ...chatMove.actions.map((action) => ({ ...action, disabled: tabActionsDisabled })),
           ...(renamesChats
             ? [
                 {
@@ -279,18 +287,21 @@ export function MobileSessionHeaderMoreMenu({ controller, anchorRef, align }: Pr
       ? controller.bulkCloseActions(tab.id)
       : controller.closeWithBulkActions(tab)
   return (
-    <PullDownMenu
-      visible={menu.visible}
-      anchorRef={anchorRef}
-      align={align}
-      footer={browserProfileFooter}
-      // A builder, so a closed menu scans no tabs on the header's renders.
-      groups={() => [
-        [...tabRows(), ...workerActions],
-        workspace,
-        menuTab ? closeActions(menuTab) : []
-      ]}
-      onClose={() => setHeaderMoreActionsTarget(null)}
-    />
+    <>
+      <PullDownMenu
+        visible={menu.visible}
+        anchorRef={anchorRef}
+        align={align}
+        footer={browserProfileFooter}
+        // A builder, so a closed menu scans no tabs on the header's renders.
+        groups={() => [
+          [...tabRows(), ...workerActions],
+          workspace,
+          menuTab ? closeActions(menuTab) : []
+        ]}
+        onClose={() => setHeaderMoreActionsTarget(null)}
+      />
+      {chatMove.sheet}
+    </>
   )
 }

@@ -1,10 +1,13 @@
 import { createContext, use, useContext, useMemo, type ReactNode } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Plus } from 'lucide-react-native'
 import { BottomDrawer } from '../../../../components/bottom-drawer/BottomDrawer'
 import { SheetHeader } from '../../../../components/nav-bar/SheetHeader'
 import { ListGroup, SectionHeader } from '../../../../components/list/ListGroup'
+import { ListRow } from '../../../../components/list/ListRow'
 import { MobilePendingButton } from '../../../../components/controls/MobilePendingButton'
 import { MobileNativeChatStopCircle, STOP_CIRCLE_SIZE } from './MobileNativeChatStopCircle'
+import { MobileNativeChatWorkerMoveButton } from './MobileNativeChatWorkerMoveButton'
 import { MobileAgentIcon } from '../../../../components/icons/MobileAgentIcon'
 import { useMobileTranslation } from '../../../../i18n/use-mobile-translation'
 import { feedback, radii, spacing } from '../../../../theme/mobile-theme'
@@ -18,12 +21,13 @@ import { backgroundTaskRowStopId } from '../../../../../../src/shared/agent-stat
 import {
   liveRailClock,
   liveRailTaskName,
-  liveRailWorkerDetail,
-  liveRailWorkerName
+  liveRailWorkerName,
+  liveRailWorkerPlacedDetail
 } from './mobile-native-chat-live-rail-copy'
 import {
   liveRailPlanDone,
   liveRailWorkerFailed,
+  liveRailWorkerMovable,
   type LiveRailTask,
   type LiveRailWork,
   type LiveRailWorker
@@ -46,6 +50,10 @@ type SheetContent = {
   /** Whether the host takes a Stop for one task; a nested row's stored canStop isn't enough. */
   supportsTaskStop: boolean
   onOpenWorker: ((dispatchId: string, name: string) => void) | null
+  /** Moves a running worker to another computer; null when the host offers nowhere to go. */
+  onMoveWorker: ((worker: LiveRailWorker) => void) | null
+  /** Starts a new worker of this chat; null when the chat can't start one from here. */
+  onNewWorker: (() => void) | null
 }
 
 type Props = {
@@ -99,7 +107,9 @@ function RunningSheetContent(): React.JSX.Element {
     onStopTask,
     offersStopAll,
     supportsTaskStop,
-    onOpenWorker
+    onOpenWorker,
+    onMoveWorker,
+    onNewWorker
   } = useRunningSheet()
   const styles = useThemedStyles(stylesSheet)
   const colors = useMobileColors()
@@ -120,7 +130,13 @@ function RunningSheetContent(): React.JSX.Element {
     )
   ]
   const workerRow = (worker: LiveRailWorker, settled: boolean) => (
-    <WorkerRow key={worker.id} worker={worker} settled={settled} onOpenWorker={onOpenWorker} />
+    <WorkerRow
+      key={worker.id}
+      worker={worker}
+      settled={settled}
+      onOpenWorker={onOpenWorker}
+      onMoveWorker={onMoveWorker}
+    />
   )
   const plan = work.plan
   return (
@@ -173,6 +189,17 @@ function RunningSheetContent(): React.JSX.Element {
               {workers.map((worker) => workerRow(worker, false))}
             </ListGroup>
           </>
+        ) : null}
+        {onNewWorker ? (
+          <View style={styles.newWorker}>
+            <ListGroup>
+              <ListRow
+                title={t('components.native-chat.workerDock.newWorker', 'New worker')}
+                leading={<Plus size={16} color={colors.textPrimary} strokeWidth={2} />}
+                onPress={onNewWorker}
+              />
+            </ListGroup>
+          </View>
         ) : null}
         {offersStopAll ? (
           <MobilePendingButton
@@ -235,11 +262,13 @@ function TaskRow({
 function WorkerRow({
   worker,
   settled,
-  onOpenWorker
+  onOpenWorker,
+  onMoveWorker
 }: {
   worker: LiveRailWorker
   settled: boolean
   onOpenWorker: SheetContent['onOpenWorker']
+  onMoveWorker: SheetContent['onMoveWorker']
 }) {
   const t = useMobileTranslation()
   const { dispatchId, name } = worker
@@ -247,11 +276,15 @@ function WorkerRow({
     <Row
       glyph={<MobileAgentIcon agentId={worker.agent ?? 'unknown'} size={18} />}
       title={liveRailWorkerName(worker)}
-      detail={liveRailWorkerDetail(t, worker)}
+      detail={liveRailWorkerPlacedDetail(t, worker)}
       detailTone={worker.question ? 'amber' : settled ? 'red' : null}
       time={worker.startedAt && !settled ? <ElapsedTime startedAt={worker.startedAt} /> : null}
       onPress={onOpenWorker && !worker.question ? () => onOpenWorker(dispatchId, name) : undefined}
-      button={null}
+      button={
+        onMoveWorker && !settled && liveRailWorkerMovable(worker) ? (
+          <MobileNativeChatWorkerMoveButton worker={worker} onMove={onMoveWorker} />
+        ) : null
+      }
     />
   )
 }
@@ -361,6 +394,7 @@ const stylesSheet = themedStyleSheet((colors) => ({
     fontVariant: ['tabular-nums']
   },
   button: { width: BUTTON_WIDTH, alignItems: 'center' },
+  newWorker: { paddingTop: spacing.md },
   plan: { paddingHorizontal: ROW_PAD, paddingVertical: spacing.sm },
   note: {
     color: colors.textMuted,

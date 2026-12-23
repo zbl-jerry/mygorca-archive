@@ -6,6 +6,7 @@ export const HOME_DESTINATIONS = [
   'bots',
   'agents',
   'activity',
+  'fleet',
   'usage',
   'automations',
   'tasks',
