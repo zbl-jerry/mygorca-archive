@@ -184,6 +184,7 @@ export async function deleteFolderWorkspaceRow(
           kind: 'removed',
           worktreeId: folderWorkspaceKey(folderWorkspaceId),
           path: workspace.folderPath,
+          workspaceKind: 'folder',
           ...(workspace.executionHostId ? { hostId: workspace.executionHostId } : {})
         })
       }
