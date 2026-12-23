@@ -6,6 +6,7 @@ import { independentAgentModelCatalog } from '../../../shared/agent-session/opti
 import {
   copilotSettingsMayPickModel,
   cursorCliConfigMayPickModel,
+  droidSettingsMayPickModel,
   ompSettingsMayPickModel,
   openCodeAgentFileMayPickModel,
   openCodeConfigMayPickModel,
@@ -53,6 +54,8 @@ type ProjectModelFile = {
 
 type ProjectModelLayers = {
   files: readonly ProjectModelFile[]
+  /** Account-owned file relative to a home that can also be the workspace. */
+  accountFile?: string
   agentFolders?: readonly { path: string; recursive: boolean }[]
   codeFolders?: readonly string[]
   /** Include ancestors above the project root. */
@@ -107,6 +110,13 @@ const PROJECT_MODEL_LAYERS: Readonly<Record<string, ProjectModelLayers>> = {
   },
   // Cursor merges .cursor/cli.json from the project root down to the folder it runs in.
   cursor: { files: files(['.cursor/cli.json'], cursorCliConfigMayPickModel) },
+  droid: {
+    accountFile: '.factory/settings.json',
+    files: files(
+      ['.factory/settings.json', '.factory/settings.local.json'],
+      droidSettingsMayPickModel
+    )
+  },
   // Copilot layers repo settings over the user's own.
   copilot: {
     files: files(
@@ -175,6 +185,7 @@ async function directoryMayOverride(
   const home = accountHomePath === null ? null : resolve(accountHomePath)
   const found = await Promise.all([
     ...layers.files
+      .filter((file) => !(dir === home && file.path === layers.accountFile))
       .filter((file) => dirname(join(dir, file.path)) !== home)
       .map((file) => fileMayPickModel(join(dir, file.path), file.mayPickModel)),
     ...(layers.agentFolders ?? []).map((folder) =>

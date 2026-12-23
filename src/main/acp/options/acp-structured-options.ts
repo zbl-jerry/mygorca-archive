@@ -23,7 +23,10 @@ import type {
 type SelectOption = Extract<SessionConfigOption, { type: 'select' }>
 
 export class AcpStructuredOptions {
-  constructor(readonly dialect: AcpDialect = {}) {}
+  constructor(
+    readonly dialect: AcpDialect = {},
+    private readonly projectOverride = false
+  ) {}
 
   private forkSupport: AgentSessionOptionsResult['forkSupport'] = 'unknown'
   /** As the agent last reported them; replace through `adoptConfigOptions`. */
@@ -289,12 +292,10 @@ export class AcpStructuredOptions {
 
   /** Unpicked new-session default: null if unlisted, undefined if the session cannot establish it. */
   configuredDefault(): AgentModelCatalogConfiguredChoice | null | undefined {
-    const { models, current } = this.read()
     return unpickedSessionConfiguredChoice({
-      resolvesConfig: this.resolvesConfig,
-      picked: this.picked,
-      models,
-      current
+      ...this.read(),
+      resolvesConfig: this.resolvesConfig && !this.projectOverride,
+      picked: this.picked
     })
   }
 
