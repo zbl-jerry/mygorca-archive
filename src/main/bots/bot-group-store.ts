@@ -28,6 +28,7 @@ type BotGroupStoreBackendKeys =
   | 'listBotGroups'
   | 'listBotGroupListing'
   | 'setBotGroupSidebarOrder'
+  | 'setBotGroupPinnedAt'
   | 'setBotGroupLatest'
   | 'storedBotGroupReplyOrder'
   | 'reserveBotGroupReplyIntent'
@@ -97,6 +98,11 @@ export class BotGroupStore {
   // Kept beside the record, so a membership edit that writes the record back keeps them.
   setSidebarOrder(groupId: string, sidebarOrder: number): void {
     this.backend.setBotGroupSidebarOrder(groupId, sidebarOrder)
+  }
+
+  /** null unpins it; kept beside the record as its place is. */
+  setPinnedAt(groupId: string, pinnedAt: number | null): void {
+    this.backend.setBotGroupPinnedAt(groupId, pinnedAt)
   }
 
   // Capture both boundaries before a busy read can let another post or reply pass this one.

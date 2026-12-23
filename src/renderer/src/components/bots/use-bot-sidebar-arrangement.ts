@@ -45,6 +45,7 @@ import {
 import { botGroupStatus } from '../../../../shared/bots/bot-group-status'
 import {
   arrangeBotSidebarEntries,
+  pinnedBotSidebarEntriesFirst,
   withoutPoppedOutBots,
   withoutSharedBots
 } from '../../../../shared/bots/bot-sidebar-view'
@@ -149,7 +150,8 @@ const createRoomStatusesSelector = () =>
     return statuses
   })
 
-/** The Bots section's entries as Bot options list them, held still while the pointer is on the list.
+/** The Bots section's entries as Bot options list them, held still while the pointer is on the list:
+ *  `entries` with the pinned ones first, `searchEntries` as a search ranks them, pins aside.
  *  `sortSignals` is each bot's Agent Activity rank: what its row shows, so a down host ranks quiet. */
 export function useBotSidebarArrangement(
   entries: readonly Entry[],
@@ -158,7 +160,7 @@ export function useBotSidebarArrangement(
   sortSignals: ReadonlyMap<string, BotPreviewSignal>,
   poppedOutIds?: ReadonlySet<string>,
   options?: { readonly ignoreFilters?: boolean }
-): Entry[] {
+): { entries: Entry[]; searchEntries: Entry[] } {
   const ignoreFilters = options?.ignoreFilters === true
   const view = useAppStoreKey('botSidebarView')
   // Read so a share coming or going re-arranges the list.
@@ -249,11 +251,14 @@ export function useBotSidebarArrangement(
           )
         )
       }
-    }
+    },
+    { pinnedFirst: false }
   ).map(({ id }) => id)
   const shownIds = useOrderHeldWhileEngaged(ranked, view.sortBy, 'bots')
+  // Pinned after the hold, so a pin moves its row at once while activity stays held.
   return useMemo(() => {
     const byId = new Map(entries.map((entry) => [entry.id, entry]))
-    return shownIds.flatMap((id) => byId.get(id) ?? [])
+    const searchEntries = shownIds.flatMap((id) => byId.get(id) ?? [])
+    return { entries: pinnedBotSidebarEntriesFirst(searchEntries), searchEntries }
   }, [entries, shownIds])
 }

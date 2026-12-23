@@ -80,6 +80,18 @@ function indexRemoteAsks(conn: OrchestrationDbConnection): boolean {
   }
 }
 
+/** The pin's column, added to a table an older build made. Additive: older builds name their
+ *  columns, so they read and write past it. */
+function ensureBotGroupPinnedColumn(conn: OrchestrationDbConnection): void {
+  if (
+    !conn.db
+      .prepare("SELECT 1 FROM pragma_table_info('bot_group_sidebar') WHERE name = 'pinned_at'")
+      .get()
+  ) {
+    conn.db.exec('ALTER TABLE bot_group_sidebar ADD COLUMN pinned_at INTEGER')
+  }
+}
+
 export function ensureBotGroupTables(this: OrchestrationDbConnection): boolean {
   this.db.exec(`CREATE TABLE IF NOT EXISTS bot_groups (id TEXT PRIMARY KEY, record TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS bot_group_messages (
@@ -98,6 +110,7 @@ export function ensureBotGroupTables(this: OrchestrationDbConnection): boolean {
     CREATE TABLE IF NOT EXISTS bot_group_remote_asks (request_id TEXT PRIMARY KEY, message_id TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS bot_group_remote_asks_message ON bot_group_remote_asks(message_id);
     CREATE TABLE IF NOT EXISTS bot_group_remote_asks_scanned (id INTEGER PRIMARY KEY CHECK (id = 1), sequence INTEGER NOT NULL);`)
+  ensureBotGroupPinnedColumn(this)
   ensureBotGroupReplyTables(this)
   ensureBotGroupReplyIntents(this)
   for (const [table, field] of KEPT_FIELDS) {
@@ -118,15 +131,17 @@ export function listBotGroups(
 
 export function listBotGroupListing(this: OrchestrationDbConnection): BotGroup[] {
   const rows = this.db
-    .prepare('SELECT group_id, sidebar_order, latest FROM bot_group_sidebar')
+    .prepare('SELECT group_id, sidebar_order, pinned_at, latest FROM bot_group_sidebar')
     .all()
   const sidebar = new Map(rows.map((row) => [row.group_id, row]))
-  return listBotGroups.call(this).map((group) => {
+  // The row alone says the pin, so one a record carried back from a listing never outlives an Unpin.
+  return listBotGroups.call(this).map(({ pinnedAt: _fromRecord, ...group }) => {
     const row = sidebar.get(group.id)
     const latest = row?.latest ? BotGroupLatestSchema.safeParse(parseRecord(row.latest)).data : null
     return {
       ...group,
       ...(typeof row?.sidebar_order === 'number' ? { sidebarOrder: row.sidebar_order } : {}),
+      ...(typeof row?.pinned_at === 'number' ? { pinnedAt: row.pinned_at } : {}),
       ...(latest ? { latest } : {})
     }
   })
@@ -142,6 +157,19 @@ export function setBotGroupSidebarOrder(
       'INSERT INTO bot_group_sidebar(group_id, sidebar_order) VALUES (?, ?) ON CONFLICT(group_id) DO UPDATE SET sidebar_order = excluded.sidebar_order'
     )
     .run(groupId, sidebarOrder)
+}
+
+/** null unpins the group. */
+export function setBotGroupPinnedAt(
+  this: OrchestrationDbConnection,
+  groupId: string,
+  pinnedAt: number | null
+): void {
+  this.db
+    .prepare(
+      'INSERT INTO bot_group_sidebar(group_id, pinned_at) VALUES (?, ?) ON CONFLICT(group_id) DO UPDATE SET pinned_at = excluded.pinned_at'
+    )
+    .run(groupId, pinnedAt)
 }
 
 export function setBotGroupLatest(
@@ -237,6 +265,7 @@ const botGroupStoreDbMethods = {
   listBotGroups,
   listBotGroupListing,
   setBotGroupSidebarOrder,
+  setBotGroupPinnedAt,
   setBotGroupLatest,
   storedBotGroupReplyOrder,
   reserveBotGroupReplyIntent,

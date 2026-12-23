@@ -30,10 +30,11 @@ export function readListedBot(bot: Pick<Bot, 'hostId' | 'id'>): {
   homeWorkspaceKey: string
 } | null {
   const live = readHostBots(bot.hostId).find((candidate) => candidate.id === bot.id)
+  // A pinned bot shows under Hide paused, so it reveals as an unpaused one does.
   return live
     ? {
         kind: 'bot',
-        paused: live.paused,
+        paused: live.paused && live.pinnedAt === undefined,
         hostId: bot.hostId,
         homeWorkspaceKey: folderWorkspaceKey(live.folderWorkspaceId)
       }

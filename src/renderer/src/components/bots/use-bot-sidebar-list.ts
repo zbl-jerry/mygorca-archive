@@ -19,6 +19,8 @@ import {
   type BotHomeWorkerInput
 } from './use-bot-sidebar-arrangement'
 import { useBotPreviewFacts } from './BotCollapsedPreview'
+import { isPinnedBotSidebarEntry } from '../../../../shared/bots/bot-sidebar-view'
+import { orderedByPreview } from './bot-sidebar-order-preview'
 import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
 
 const emptyIds: ReadonlySet<string> = new Set()
@@ -82,7 +84,7 @@ export function useBotSidebarList(
       asleepIds.add(key)
     }
   }
-  const sorted = useBotSidebarArrangement(
+  const { entries: sorted, searchEntries } = useBotSidebarArrangement(
     savedEntries,
     homeWorkers,
     asleepIds,
@@ -102,27 +104,36 @@ export function useBotSidebarList(
     if (!preview || preview.sortBy !== sortBy) {
       return sorted
     }
-    const rank = new Map(preview.ids.map((id, index) => [id, index]))
-    return sorted.toSorted((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
+    return orderedByPreview(sorted, preview.ids)
   }, [preview, sorted, sortBy])
   const grouped = useMemo(
     () =>
       layout.folders.length || layout.loose.length
-        ? arrangeFolders(arranged, layout, manual)
+        ? arrangeFolders(arranged, layout, manual, isPinnedBotSidebarEntry)
         : null,
     [arranged, layout, manual]
   )
   const all = grouped?.all ?? arranged
   const entries = grouped?.visible ?? arranged
   const rows = grouped?.rows ?? entries
+  // A search ranks its matches in the same folder order, pins aside.
+  const ranked = useMemo(
+    () => (grouped ? arrangeFolders(searchEntries, layout, manual).all : searchEntries),
+    [grouped, searchEntries, layout, manual]
+  )
   const facts = all.flatMap((entry) => factById.get(entry.id) ?? [])
+  // What a folder may hold back by a filter; a pinned member shows above the folders instead.
   const savedIds = useMemo(
-    () => (layout.folders.length ? new Set(savedEntries.map((e) => e.id)) : emptyIds),
+    () =>
+      layout.folders.length
+        ? new Set(savedEntries.filter((e) => !isPinnedBotSidebarEntry(e)).map((e) => e.id))
+        : emptyIds,
     [savedEntries, layout.folders]
   )
   return {
     homeWorkers,
     arranged: all,
+    searchEntries: ranked,
     showOrder,
     layout,
     entries,

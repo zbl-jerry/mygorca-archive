@@ -206,6 +206,7 @@ export function drawHostBotEntries(
       statusLine: botStatusLine(dot, bot.paused, inputs.t),
       ...(purposeMatch ? { searchPurpose: purposeMatch } : {}),
       paused: bot.paused,
+      ...(bot.pinnedAt !== undefined ? { pinned: true as const } : {}),
       ...(host ? { host } : {})
     }
     const botRow: WorkspaceListItem = {

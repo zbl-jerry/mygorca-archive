@@ -51,6 +51,8 @@ import { folderWorkspaceKey } from '../../../../shared/workspace/identity/worksp
 import { formatBotClaimRefusal } from '@/runtime/window-ownership/window-ownership-toast-labels'
 import { copyPathText } from '@/lib/clipboard/copy-path-text'
 import { botErrorMessage } from './bot-presentation'
+import { BotRowPinMenuItem } from './BotRowPinMenuItem'
+import { useBotGroupRowPin, useBotRowPin, type BotSidebarRowPin } from './use-bot-row-pin'
 import { openBotSettings } from './bot-settings-open'
 import { useBotGroupDelete } from './use-bot-group-delete'
 import { useDeleteBot } from './use-delete-bot'
@@ -154,6 +156,7 @@ function BotSidebarRowMenuItems({
   isUnread,
   actionsDisabled = false,
   onRename,
+  pin,
   menuHeader = null,
   menuItems,
   menuFooter
@@ -164,6 +167,7 @@ function BotSidebarRowMenuItems({
   isUnread: boolean
   actionsDisabled?: boolean
   onRename: () => void
+  pin?: BotSidebarRowPin
   menuHeader?: React.ReactNode
   menuItems: React.ReactNode
   menuFooter: React.ReactNode
@@ -178,6 +182,7 @@ function BotSidebarRowMenuItems({
         <Pencil className="size-3.5" />
         {t('bots.row.rename', 'Rename')}
       </ContextMenuItem>
+      {pin ? <BotRowPinMenuItem pin={pin} disabled={actionsDisabled} /> : null}
       <MoveToBotFolder keys={[entryKey]} />
       {menuItems}
       <ContextMenuItem disabled={actionsDisabled} onSelect={toggleUnread}>
@@ -286,8 +291,10 @@ export function BotRowContextMenuBody({
 }): React.JSX.Element {
   const offline = useBotHostOffline(bot.hostId)
   const shared = useSharedBotHostOf(bot.hostId) !== null
+  const pin = useBotRowPin(bot)
   return (
     <BotSidebarRowMenuItems
+      pin={pin}
       entryKey={botSidebarEntryKey(bot)}
       workspaceId={folderWorkspaceKey(home.id)}
       hostId={bot.hostId}
@@ -322,8 +329,10 @@ export function BotGroupContextMenuBody({
 }): React.JSX.Element {
   const t = useTranslate()
   const deleteGroup = useBotGroupDelete()
+  const pin = useBotGroupRowPin(group)
   return (
     <BotSidebarRowMenuItems
+      pin={pin}
       entryKey={botSidebarEntryKey(group)}
       workspaceId={folderWorkspaceKey(home.id)}
       hostId={LOCAL_EXECUTION_HOST_ID}

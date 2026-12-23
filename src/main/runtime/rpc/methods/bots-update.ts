@@ -1,12 +1,12 @@
 // `bots.update`: the owner-only fields refused to anyone else, then the update and what follows it.
 import type { BotHostUpdates, BotUpdateParams } from '../../../../shared/rpc-contract/bots-params'
 import { ownerOnly } from './bots-caller-gates'
+import { botShareScopeOf } from '../../../bots/team-share/bot-share-chats'
 import { prepareBotAgentSetupUpdate } from '../../../bots/bot-agent-setup-validation'
 import { botShareScopedView } from '../../../bots/team-share/bot-share-scoped-view'
 import { dropUnreadBotRequests } from './orchestration/messaging/bot-request-outcome'
 import { releaseHeldBotMail } from '../../../bots/bot-paused-mail'
 import { InvalidArgumentError, type RpcContext } from '../core'
-import { botShareScopeOf } from '../../../bots/team-share/bot-share-chats'
 import { syncBotHomePermission } from '../../../bots/bot-home-permission-sync'
 import { relinkBotSkills } from '../../../bots/bot-skill-projects'
 import {
@@ -24,6 +24,8 @@ import { sameBotAgentSetup } from '../../../../shared/bots/bot-agent-setup'
 import type { Bot } from '../../../../shared/bot-types'
 import { BOT_TELEGRAM_OFF } from '../../../../shared/connector-bot-telegram-contract'
 import { telegramConnectorOn } from '../../../telegram/telegram-switch'
+
+const PIN_OWNER_ONLY = 'Only the owner pins this agent, in their own Orca.'
 
 export async function updateBot(params: BotUpdateParams, context: RpcContext) {
   const u = params.updates
@@ -52,6 +54,13 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
     // A teammate's Orca may rename the shared agent, not change who reaches it or its permission.
     if (isTeammate) {
       throw new InvalidArgumentError(refusal)
+    }
+  }
+  // A pin orders the owner's own list, which a teammate's copy never shows.
+  if (u.pinnedAt !== undefined) {
+    ownerOnly(context, PIN_OWNER_ONLY)
+    if (isTeammate) {
+      throw new InvalidArgumentError(PIN_OWNER_ONLY)
     }
   }
   if (

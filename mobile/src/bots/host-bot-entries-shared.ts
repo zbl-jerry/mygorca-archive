@@ -56,8 +56,8 @@ export type HostBotSectionInputs = {
 /** One bot or group of one host, drawn, before the one list arranges them. */
 export type DrawnBotEntry = {
   entry:
-    | { kind: 'bot'; bot: { name: string; paused: boolean } }
-    | { kind: 'group'; group: { name: string } }
+    | { kind: 'bot'; bot: { name: string; paused: boolean; pinnedAt?: number } }
+    | { kind: 'group'; group: { name: string; pinnedAt?: number } }
   items: WorkspaceListItem[]
   preview?: NonNullable<Section['botPreview']>[number]
   activity: BotSidebarEntryActivity

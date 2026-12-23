@@ -20,6 +20,7 @@ import {
   getBotSidebarVirtualIndexes
 } from './bot-sidebar-virtual-scroll'
 import { findBotsRevealElement } from './bots-sidebar-reveal-dom'
+import { BotSidebarPinnedDivider } from './BotSidebarPinnedDivider'
 
 const ESTIMATED_ENTRY_HEIGHT = 48
 
@@ -103,6 +104,7 @@ export function BotSidebarVirtualRows<
   draggingId,
   revealId,
   previewId,
+  dividerAt = 0,
   renderEntry
 }: {
   entries: readonly Entry[]
@@ -110,6 +112,8 @@ export function BotSidebarVirtualRows<
   draggingId: string | null
   revealId: string | undefined
   previewId?: string
+  /** The row the pinned divider sits above; 0 draws none. */
+  dividerAt?: number
   renderEntry: RenderEntry<Entry>
 }): React.JSX.Element {
   const placeholderRef = useLoadingPlaceholder(getPendingEntry)
@@ -213,6 +217,7 @@ export function BotSidebarVirtualRows<
               }
             }}
           >
+            {dividerAt > 0 && index === dividerAt ? <BotSidebarPinnedDivider /> : null}
             <VirtualEntry
               entry={entry}
               index={index}

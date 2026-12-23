@@ -18,9 +18,10 @@ import {
 import { HOST_BOTS_PAUSED_OPEN_KEY, toggleHostBotListOpen } from './host-bot-list-opens-store'
 import { ensureBotHomeChat } from './host-bots-read'
 import { setHostBotsShownAll } from './host-bots-shown-all-store'
-import { MobileBotGroupRow } from './MobileBotHomeRow'
+import { MobileBotGroupRow } from './MobileBotGroupRow'
 import { MobileBotChatPaging, MobileBotChatRow } from './MobileBotChatRows'
 import type { MobileBotGroupEditor } from './use-mobile-bot-group-editor'
+import type { MobileBotRowActions } from './use-mobile-bot-row-actions'
 
 /** A row of the Bots list, which draws its own dividers: above each bot or group after the first,
  *  none between a bot's chats and lines, which nest by indent alone, as the desktop's do. */
@@ -37,10 +38,12 @@ export function isBotsListRow(view: WorktreeRowView | undefined): boolean {
   )
 }
 
-/** The host list's bot parts: the Bots header and its "+", its end lines, and group rows. */
+/** The host list's bot parts: the Bots header and its "+", its end lines, group rows, and a bot
+ *  row's long press; their sheets render above the list, beside the group editor's. */
 export function useMobileBotsListParts(
   controller: HostScreenController,
-  groupEditor: MobileBotGroupEditor
+  groupEditor: MobileBotGroupEditor,
+  botActions: MobileBotRowActions
 ) {
   const {
     newBot,
@@ -173,5 +176,8 @@ export function useMobileBotsListParts(
       />
     ) : null
   }
-  return { header, footer, groupRow, toggleBot }
+  /** A bot row's long press: Pin or Unpin, where its host keeps pins. */
+  const botLongPress = (view: WorktreeRowView, isReadOnly: boolean) =>
+    view.botFacts ? botActions.actionsFor(view.botFacts, isReadOnly) : undefined
+  return { header, footer, groupRow, toggleBot, botLongPress }
 }

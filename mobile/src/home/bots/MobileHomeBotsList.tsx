@@ -1,9 +1,8 @@
 import { Fragment, memo, useMemo, useState } from 'react'
-import { arrangeByFolders } from '../../../../src/shared/bots/bot-folder-mirror'
 import { Presence } from '../../components/motion/AutoHeight'
 import { useMobileTranslation } from '../../i18n/use-mobile-translation'
 import { MobileHomeSectionHeading } from '../MobileHomeSectionHeading'
-import type { HomeBotFolder } from './home-bot-folders'
+import { newestHomeBotRowFirst, placeHomeBotRows, type HomeBotFolder } from './home-bot-folders'
 import type { HomeBotRow } from './home-bot-rows'
 import { botFaceState } from './MobileHomeBotFace'
 import { MobileHomeBotFolderRow } from './MobileHomeBotFolderRow'
@@ -18,13 +17,11 @@ type Entry =
       folder: HomeBotFolder & { rows: HomeBotRow[]; title: string }
     }
 
-const newestFirst = (a: HomeBotRow, b: HomeBotRow) => b.activityAt - a.activityAt
-
 /**
  * The Bots tab's list, laid out as Sessions: "Needs you" first, one line per asking bot saying what it
- * asks; then every other bot and the desktop's folders in one list, newest first. A folder sits where
- * its newest bot would and opens in place, its bots indented under a thin line. A search shows one
- * flat list.
+ * asks; then the pinned, then every other bot and the desktop's folders in one list, newest first. A
+ * folder sits where its newest bot would and opens in place, its bots indented under a thin line. A
+ * search shows one flat list.
  */
 export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
   rows: readonly HomeBotRow[]
@@ -45,12 +42,9 @@ export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
   const { rows, listedRows, folders, asks, narrowed } = props
   const arranged = useMemo(() => {
     const askingByKey = new Map<string, HomeBotRow>()
-    const rest: HomeBotRow[] = []
     for (const row of listedRows) {
       if (asks.has(row.key)) {
         askingByKey.set(row.key, row)
-      } else {
-        rest.push(row)
       }
     }
     const asking: HomeBotRow[] = []
@@ -60,11 +54,7 @@ export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
         asking.push(row)
       }
     }
-    const { loose, folders: filed } = arrangeByFolders(
-      rest,
-      { folders: [...folders] },
-      (row) => row.key
-    )
+    const { pinned, loose, folders: filed } = placeHomeBotRows(listedRows, folders, asks)
     const foldersById = new Map(folders.map((folder) => [folder.id, folder]))
     const names = new Map<string, number>()
     for (const { name } of filed) {
@@ -73,7 +63,7 @@ export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
     const entries: Entry[] = [
       ...loose.map((row): Entry => ({ kind: 'bot', at: row.activityAt, row })),
       ...filed.map((folder): Entry => {
-        const members = [...folder.rows].sort(newestFirst)
+        const members = [...folder.rows].sort(newestHomeBotRowFirst)
         const source = foldersById.get(folder.id)
         const hostLabel = source?.hostLabel ?? ''
         return {
@@ -93,7 +83,7 @@ export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
         }
       })
     ].sort((a, b) => b.at - a.at)
-    return { asking, entries }
+    return { asking, pinned, entries }
   }, [listedRows, folders, asks])
   const named = useMemo(() => {
     const keys = sameNameKeys(narrowed ? rows : listedRows)
@@ -137,7 +127,7 @@ export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
   if (narrowed) {
     return rows.map((row) => botRow(row))
   }
-  const { asking, entries } = arranged
+  const { asking, pinned, entries } = arranged
   return (
     <>
       {asking.length > 0 ? (
@@ -159,7 +149,7 @@ export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
           {asking.map((row) => botRow(row))}
         </>
       ) : null}
-      {(asking.length > 0 || props.underInvites) && entries.length > 0 ? (
+      {(asking.length > 0 || props.underInvites) && pinned.length + entries.length > 0 ? (
         // Without its own heading, the rest would read as more of the section above.
         <MobileHomeSectionHeading
           prominent
@@ -167,6 +157,7 @@ export const MobileHomeBotsList = memo(function MobileHomeBotsList(props: {
           first={false}
         />
       ) : null}
+      {pinned.map((row) => botRow(row))}
       {entries.map((entry) => {
         if (entry.kind === 'bot') {
           return botRow(entry.row)

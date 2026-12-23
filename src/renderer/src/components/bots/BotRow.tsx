@@ -32,6 +32,7 @@ import {
 import { BotAvatar } from './BotAvatar'
 import { botRowLineAge, BotRowLineView } from './BotRowActivityLine'
 import { BotRowMenuFooter, BotRowMenuItems, BotRowWindowMenuItems } from './BotRowContextMenu'
+import { useBotRowPin } from './use-bot-row-pin'
 import { BotSidebarRow, type BotSidebarRowSelection } from './BotSidebarRow'
 import { revealBotHome } from './BotHoverNeedsYou'
 import { BotHoverDetails, useBotRowDetails } from './BotHoverDetails'
@@ -93,6 +94,7 @@ export function BotRow({
   const opening = !isMarker && pendingOpen?.hostId === bot.hostId && pendingOpen.botId === bot.id
   // A teammate's agent: its owner's computer runs it, named by the share mark, and only the owner manages it.
   const shared = useSharedBotHostOf(bot.hostId) !== null
+  const pin = useBotRowPin(bot)
   const working = !offline && status === 'working'
   const live = fold?.folded ? botFoldLiveStatus(fold.counts) : null
   // One mark: a folded workspace's ask outranks the bot's own work, which outranks the rest. The
@@ -207,6 +209,7 @@ export function BotRow({
             }}
           />
         )}
+        pin={pin}
         menuHeader={
           <BotRowWindowMenuItems
             bot={bot}

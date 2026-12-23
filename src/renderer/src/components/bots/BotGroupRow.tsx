@@ -21,6 +21,7 @@ import { selectBotGroupRowLine, type BotRowLine } from './bot-row-activity-line'
 import { botGroupStatus } from '../../../../shared/bots/bot-group-status'
 import { BotSidebarRow, type BotSidebarRowSelection } from './BotSidebarRow'
 import { BotRowWindowMenuItems } from './BotRowContextMenu'
+import { useBotGroupRowPin } from './use-bot-row-pin'
 import { botErrorMessage, botErrorText } from './bot-presentation'
 import { botGroupFaces } from '../../../../shared/bots/bot-group-face-layout'
 import { BotGroupFaces } from './BotGroupFaces'
@@ -66,6 +67,7 @@ export function BotGroupRow({
   const intlLocale = useIntlLocale()
   const t = useTranslate()
   const workspaceId = folderWorkspaceKey(home.id)
+  const pin = useBotGroupRowPin(group)
   const ownershipIndex = useWindowOwnershipIndex()
   const windowMarkerKey = getSidebarWorkspaceMarkerWindowKey(
     workspaceId,
@@ -124,6 +126,7 @@ export function BotGroupRow({
           throw new Error(botErrorMessage(error))
         }
       }}
+      pin={pin}
       age={windowMarkerKey ? null : botRowLineAge(line, now, intlLocale)}
       line={
         windowMarkerKey ? null : <BotRowLineView line={line} unread={home.isUnread} now={now} />

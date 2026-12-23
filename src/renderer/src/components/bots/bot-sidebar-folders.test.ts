@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest'
 import {
+  arrangeBotSidebarEntries,
+  BOT_SIDEBAR_SORT_CHOICES,
+  DEFAULT_BOT_SIDEBAR_VIEW,
+  isPinnedBotSidebarEntry
+} from '../../../../shared/bots/bot-sidebar-view'
+import {
   applyFolderReorderDrop,
   arrangeFolders,
   deleteBotFolder,
@@ -142,6 +148,69 @@ it('keeps a newly arrived bot above a folder when the last saved bot above it is
       true
     ).rows.map((row) => row.id)
   ).toEqual(['local/x', 'folder:work', 'local/a'])
+})
+
+it('lists pinned rows above every folder and files them again once unpinned', () => {
+  const layout = readFolderLayout(
+    JSON.stringify({
+      folders: [{ id: 'work', name: 'Work', folded: true, keys: ['filed', 'filed-pinned'] }],
+      loose: []
+    })
+  )
+  const roster = [{ id: 'filed-pinned' }, { id: 'loose-pinned' }, { id: 'filed' }, { id: 'loose' }]
+  const arranged = arrangeFolders(roster, layout, false, (entry) => entry.id.endsWith('pinned'))
+  // A folded folder hides its members, never a pinned one.
+  expect(arranged.rows.map((row) => row.id)).toEqual([
+    'filed-pinned',
+    'loose-pinned',
+    'folder:work',
+    'loose'
+  ])
+  expect(arranged.byKey.has('filed-pinned')).toBe(false)
+  expect(arrangeFolders(roster, layout, false).rows.map((row) => row.id)).toEqual([
+    'folder:work',
+    'loose-pinned',
+    'loose'
+  ])
+})
+
+it('leads with a pinned bot and a pinned group above the folders in every sort', () => {
+  type Entry =
+    | { kind: 'bot'; id: string; bot: { name: string; paused: boolean; pinnedAt?: number } }
+    | { kind: 'group'; id: string; group: { name: string; pinnedAt?: number } }
+  const layout = readFolderLayout(
+    JSON.stringify({
+      folders: [{ id: 'work', name: 'Work', folded: true, keys: ['pin', 'filed', 'room'] }],
+      loose: []
+    })
+  )
+  // `pin` is filed, paused and asleep: only its pin keeps it listed.
+  const saved: Entry[] = [
+    { kind: 'bot', id: 'filed', bot: { name: 'b', paused: false } },
+    { kind: 'bot', id: 'pin', bot: { name: 'z', paused: true, pinnedAt: 5 } },
+    { kind: 'group', id: 'room', group: { name: 'a', pinnedAt: 1 } },
+    { kind: 'bot', id: 'loose', bot: { name: 'c', paused: false } }
+  ]
+  for (const { id: sortBy } of BOT_SIDEBAR_SORT_CHOICES) {
+    const arranged = arrangeBotSidebarEntries(
+      saved,
+      { ...DEFAULT_BOT_SIDEBAR_VIEW, sortBy, hidePausedBots: true, hideSleepingBots: true },
+      (entry) => ({ signal: null, activityAt: 0, asleep: entry.id === 'pin' })
+    )
+    const { rows, visible } = arrangeFolders(
+      arranged,
+      layout,
+      sortBy === 'manual',
+      isPinnedBotSidebarEntry
+    )
+    const ids = rows.map((row) => row.id)
+    expect(ids.slice(0, 2).toSorted(), sortBy).toEqual(['pin', 'room'])
+    expect(ids.slice(2), sortBy).toEqual(['folder:work', 'loose'])
+    // The folder counts only what it still lists, so a pinned member shows once.
+    const members = rows.flatMap((row) => (row.kind === 'folder' ? row.members : []))
+    expect(members.map((entry) => entry.id)).toEqual(['filed'])
+    expect(visible.map((entry) => entry.id).toSorted()).toEqual(['loose', 'pin', 'room'])
+  }
 })
 
 it('snapshots visible non-Manual order before a positional drop while keeping hidden rows', () => {

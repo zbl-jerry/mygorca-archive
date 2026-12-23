@@ -10,6 +10,7 @@ import { intlLocaleFor } from '../../i18n/ui-intl-locale'
 import { useMobileTranslation, useMobileUiLocale } from '../../i18n/use-mobile-translation'
 import { useMobileColors } from '../../theme/use-mobile-color-scheme'
 import { areStructurallyEqual } from '../../worktree/catalog/structural-equality'
+import { isPinnedHomeBotRow } from './home-bot-folders'
 import type { HomeBotRow } from './home-bot-rows'
 import { botFaceState, MobileHomeBotFace } from './MobileHomeBotFace'
 
@@ -88,6 +89,7 @@ function HomeBotRowComponent(props: {
       dimmed={state === 'asleep'}
       divider={props.divider}
       onPress={() => props.onOpen(row, previewPaneKey)}
+      pinned={isPinnedHomeBotRow(row)}
       titleMark={
         row.kind === 'shared' ? (
           <Users size={14} color={colors.textSecondary} accessibilityLabel={row.preview} />

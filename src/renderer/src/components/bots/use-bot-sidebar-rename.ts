@@ -10,6 +10,7 @@ import { unfoldBotFolder } from './bot-folder-storage'
 import { useAppStore } from '@/store'
 import * as group from '../../../../shared/sidebar-list/sections/group-keys'
 import { appStoreActions } from '@/store/actions'
+import { isPinnedBotSidebarEntry } from '../../../../shared/bots/bot-sidebar-view'
 // The live reveal still scrolls, but its completion must no longer start an editor.
 function cancelWorkerRename(request: BotsRevealRequest | null): void {
   if (request?.beginRename) {
@@ -35,8 +36,12 @@ export function useBotSidebarRename(
     setPendingRenameKey(null)
   })
   const revealId = pendingRenameKey ?? focusId ?? reveal.request?.target.entryKey
+  // A pinned row sits outside its folder, so revealing it opens none.
+  const revealsPinned = savedEntries.some(
+    (entry) => entry.id === revealId && isPinnedBotSidebarEntry(entry)
+  )
   useLayoutEffect(() => {
-    if (revealId && foldersEnabled) {
+    if (revealId && foldersEnabled && !revealsPinned) {
       let current = true
       unfoldBotFolder(revealId, () => current)
       return () => {
@@ -44,7 +49,7 @@ export function useBotSidebarRename(
       }
     }
     return undefined
-  }, [revealId, foldersEnabled])
+  }, [revealId, foldersEnabled, revealsPinned])
   const handleRenameEntry = (entryKey: string) => {
     cancelWorkerRename(reveal.request)
     endForReveal()

@@ -1,4 +1,8 @@
-import type { BotFolderMirror } from '../../../../src/shared/bots/bot-folder-mirror'
+import {
+  arrangeByFolders,
+  type BotFolderMirror
+} from '../../../../src/shared/bots/bot-folder-mirror'
+import { isPinnedBotSidebarEntry } from '../../../../src/shared/bots/bot-sidebar-view'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../src/shared/execution-host/execution-host'
 import { hostBotsKey } from '../../bots/host-bots-read'
 import type { HomeBotRow } from './home-bot-row-views'
@@ -71,4 +75,30 @@ export function homeBotFolders({ routes, rows, hostNames }: HomeBotFolderSource)
     }
   }
   return folders.filter((folder) => folder.keys.length > 0)
+}
+
+/** Pinned on its computer, whose Bots list leads with it. */
+export function isPinnedHomeBotRow(row: HomeBotRow): boolean {
+  return row.kind !== 'shared' && isPinnedBotSidebarEntry(row)
+}
+
+export const newestHomeBotRowFirst = (a: HomeBotRow, b: HomeBotRow) => b.activityAt - a.activityAt
+
+/** Home's rows by place: the pinned above every folder, as on the desktop, then each folder's, then
+ *  the rest. A pinned row keeps its folder, and is back in it once unpinned. A row in `asking` is
+ *  listed under Needs you, so it has no place here. */
+export function placeHomeBotRows(
+  rows: readonly HomeBotRow[],
+  folders: readonly HomeBotFolder[],
+  asking?: Pick<ReadonlySet<string>, 'has'>
+) {
+  const rest = rows.filter((row) => !asking?.has(row.key))
+  const { loose, folders: filed } = arrangeByFolders(
+    rest.filter((row) => !isPinnedHomeBotRow(row)),
+    { folders: [...folders] },
+    (row) => row.key
+  )
+  // Newest first as the list under them, not Home's needs-you order: these rows show no count.
+  const pinned = rest.filter(isPinnedHomeBotRow).sort(newestHomeBotRowFirst)
+  return { pinned, loose, folders: filed }
 }

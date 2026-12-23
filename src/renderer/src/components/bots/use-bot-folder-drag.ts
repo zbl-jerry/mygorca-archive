@@ -12,6 +12,7 @@ import {
   type FolderLayout
 } from './bot-sidebar-folders'
 import { captureBotSortSwitchGuard, switchBotSortToManualAfterDrop } from './bot-manual-sort-switch'
+import { PINNED_BOTS_BUCKET } from './bot-sidebar-pinned-bucket'
 import type { BotSidebarSelectionEntry as Entry } from './use-bot-sidebar-selection'
 
 export type FolderDrag = {
@@ -36,7 +37,12 @@ function targetAt(list: HTMLElement, point: PointerEvent, dragId: string, manual
       ? '[data-bot-folder],[data-bot-parent-folder],[data-bot-sidebar-entry]'
       : '[data-bot-folder],[data-bot-sidebar-entry]'
   )
-  if (!element || !list.contains(element)) {
+  // Pinned rows sit outside folders and hold no place in the device order.
+  if (
+    !element ||
+    !list.contains(element) ||
+    element.dataset.projectGroupHeaderBucket === PINNED_BOTS_BUCKET
+  ) {
     return null
   }
   const folder = element.dataset.botFolder

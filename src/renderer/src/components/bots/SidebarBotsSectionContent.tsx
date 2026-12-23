@@ -247,7 +247,8 @@ export function SidebarBotsSectionContent({
           isDragArmed={drag.isDragArmed}
           fillHeight={windowScoped}
           panel={{
-            entries: arranged,
+            // A search ranks its matches as the options sort them, pins aside.
+            entries: list.searchEntries,
             allEntries: savedEntries,
             bots,
             onRenameEntry: handleRenameEntry,
@@ -286,6 +287,7 @@ export function SidebarBotsSectionContent({
                       draggingId={draggingId}
                       revealId={revealId}
                       previewId={keyboardPreview?.botEntryKey}
+                      dividerAt={drag.pinnedCount}
                       renderEntry={(entry, index, fallback, previewRef) => {
                         const onPointerDown = (event: React.PointerEvent<HTMLElement>) =>
                           drag.onHandlePointerDown(event, entry.id)
@@ -304,13 +306,7 @@ export function SidebarBotsSectionContent({
                         }
                         const rowRef = focusRequest?.refFor(entry.id) ?? previewRef
                         const entryDrag: BotSidebarEntryDrag | undefined = canReorder
-                          ? {
-                              index,
-                              dragging: draggingId === entry.id,
-                              settling: draggingId !== null,
-                              offset: drag.offsets?.get(entry.id) ?? 0,
-                              onPointerDown
-                            }
+                          ? drag.entryDrag(entry.id, index)
                           : undefined
                         const rename = renameProps(entry.id)
                         const folder = grouped?.byKey.get(entry.id)
@@ -383,7 +379,7 @@ export function SidebarBotsSectionContent({
                       {t('bots.folders.none', 'No folder')}
                     </div>
                   )}
-                  {!grouped && draggingId !== null && drag.dropIndicatorY !== null ? (
+                  {draggingId !== null && drag.dropIndicatorY !== null ? (
                     <WorktreeSidebarDropIndicator y={drag.dropIndicatorY} />
                   ) : null}
                 </>

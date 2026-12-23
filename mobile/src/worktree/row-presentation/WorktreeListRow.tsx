@@ -62,7 +62,8 @@ type Props = {
   onPress: (item: Worktree) => void
   onAgentPress?: (item: Worktree, paneKey: string) => void
   statusLive?: boolean
-  onLongPress?: (item: Worktree) => void
+  /** `view` tells a bot row's long press which bot it is. */
+  onLongPress?: (item: Worktree, view?: WorktreeRowView) => void
   onToggleLineage?: (item: WorkspaceListItem) => void
   /** A bot row's "2 new": opens the bot's new threads. */
   /** A rename the desktop hasn't taken yet; the row keeps its real name and points to this one. */
@@ -140,7 +141,7 @@ function WorktreeListRowComponent({
   const openActions = onLongPress
     ? () => {
         triggerMediumImpact()
-        onLongPress(item)
+        onLongPress(item, view)
       }
     : undefined
 

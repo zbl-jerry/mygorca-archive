@@ -3,7 +3,6 @@ import { ChevronDown, ChevronRight } from 'lucide-react-native'
 import type { Worktree, WorktreeRowView } from '../worktree/workspace-list/workspace-list-types'
 import { formatTimeAgo } from '../worktree/agent-lineage/agent-row-display'
 import {
-  mobileBotGroupLine,
   mobileBotRowLimitAndPane,
   mobileBotRowLine,
   mobileBotRowLineText,
@@ -12,23 +11,19 @@ import {
   waitingRows
 } from './mobile-bot-row-line'
 import { useMobileBotUsageLimitStop } from './use-mobile-bot-usage-limit-stop'
-import { triggerMediumImpact } from '../platform/haptics/haptics'
 import { spacing, type } from '../theme/mobile-theme'
 import { themedStyleSheet, useThemedStyles } from '../theme/themed-styles'
 import { AgentSpinner } from '../agents/presentation/AgentSpinner'
 import { intlLocaleFor } from '../i18n/ui-intl-locale'
 import { useMobileTranslation, useMobileUiLocale } from '../i18n/use-mobile-translation'
-import { useTimeAgo } from '../hooks/use-time-ago'
 import { useSharedNow } from '../hooks/use-now'
 import { HostContextPill } from '../worktree/row-presentation/HostContextPill'
 import { feedAskLine } from '../home/feed-ask-line'
 import { BotFace } from './BotFace'
 import { MobileBotAvatar } from './MobileBotAvatar'
-import { MobileBotFaceStack } from './MobileBotFaceStack'
 import { MobileConnectorSourceIcon } from './MobileConnectorSourceIcon'
 import { MobileBotRowView } from './MobileBotRowView'
 import { MobileBotUpNextCount } from './MobileBotRowBadges'
-import type { MobileBotGroupRowFacts } from './host-bot-row-facts'
 import { useMobileColors } from '../theme/use-mobile-color-scheme'
 
 /** The bot's home opens through the same workspace control as every other row. */
@@ -140,6 +135,7 @@ export function MobileBotHomeRow({
         </BotFace>
       }
       title={item.displayName}
+      pinned={bot.pinned === true}
       unread={item.unread}
       strong={item.unread || (needsYou > 0 && !down)}
       preview={preview}
@@ -193,81 +189,6 @@ export function MobileBotHomeRow({
             </Pressable>
           ) : null}
         </>
-      }
-    />
-  )
-}
-
-/** A group in the Bots list: its members' faces, then the room's newest post. */
-export function MobileBotGroupRow({
-  item,
-  facts,
-  isReadOnly,
-  divider = false,
-  onPress,
-  onLongPress
-}: {
-  item: Worktree
-  facts: MobileBotGroupRowFacts
-  isReadOnly: boolean
-  divider?: boolean
-  onPress: () => void
-  onLongPress?: () => void
-}) {
-  const t = useMobileTranslation()
-  const colors = useMobileColors()
-  const line = mobileBotGroupLine(facts.group, facts.members.length, t)
-  const down = facts.host?.word !== undefined
-  const age = useTimeAgo(down ? null : line.at, t)
-  return (
-    <MobileBotRowView
-      avatar={
-        <BotFace
-          state={
-            down
-              ? 'asleep'
-              : facts.dot === 'permission'
-                ? 'ask'
-                : facts.dot === 'working'
-                  ? 'work'
-                  : item.unread
-                    ? 'new'
-                    : 'idle'
-          }
-          size="row"
-          surface={colors.bgBase}
-        >
-          {(size) => (
-            <MobileBotFaceStack faces={facts.members} slot={size} ringColor={colors.bgBase} />
-          )}
-        </BotFace>
-      }
-      title={item.displayName}
-      unread={item.unread}
-      preview={down ? '' : line.text}
-      accessibilityContext={[facts.host?.label, facts.host?.word].filter(Boolean).join(', ')}
-      previewLeading={
-        facts.host ? (
-          <HostContextPill
-            hostId={facts.host.id}
-            label={facts.host.label}
-            healthLabel={facts.host.word}
-          />
-        ) : null
-      }
-      age={age}
-      active={item.isActive}
-      dimmed={down}
-      divider={divider}
-      disabled={isReadOnly}
-      onPress={onPress}
-      onLongPress={
-        onLongPress
-          ? () => {
-              triggerMediumImpact()
-              onLongPress()
-            }
-          : undefined
       }
     />
   )

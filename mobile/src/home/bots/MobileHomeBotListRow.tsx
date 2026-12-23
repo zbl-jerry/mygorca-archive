@@ -7,6 +7,8 @@ import { spacing, type } from '../../theme/mobile-theme'
 import { themedStyleSheet, useThemedStyles } from '../../theme/themed-styles'
 import { useMobileColors } from '../../theme/use-mobile-color-scheme'
 import { areStructurallyEqual } from '../../worktree/catalog/structural-equality'
+import { useMobileBotRowPin } from '../../bots/use-mobile-bot-row-pin'
+import { isPinnedHomeBotRow } from './home-bot-folders'
 import type { HomeBotRow } from './home-bot-rows'
 import { MobileHomeBotFace } from './MobileHomeBotFace'
 import { BOT_LANE, type BotFaceState } from '../../bots/BotFace'
@@ -61,6 +63,13 @@ function HomeBotListRowComponent(props: {
   const more = ask && ask.more > 0 ? `+${ask.more}` : null
   const age = ask?.age ?? row.age
   const asleep = state === 'asleep'
+  const { titleMark, spokenTitle } = useMobileBotRowPin(
+    isPinnedHomeBotRow(row),
+    row.title,
+    row.kind === 'shared' ? (
+      <Users size={14} color={colors.textMuted} accessibilityLabel={row.preview} />
+    ) : null
+  )
   return (
     <View style={styles.cell}>
       {props.nested ? (
@@ -69,7 +78,7 @@ function HomeBotListRowComponent(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={[
-          row.title,
+          spokenTitle,
           line,
           more,
           age,
@@ -97,9 +106,7 @@ function HomeBotListRowComponent(props: {
             >
               {row.title}
             </Text>
-            {row.kind === 'shared' ? (
-              <Users size={14} color={colors.textMuted} accessibilityLabel={row.preview} />
-            ) : null}
+            {titleMark}
           </View>
           <View style={styles.subLine}>
             <Text numberOfLines={1} style={styles.sub}>

@@ -1,4 +1,6 @@
 import React, { useState } from 'react'
+import { Pin } from 'lucide-react'
+import { useTranslate } from '@/i18n/use-translate'
 import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { HoverCardContent } from '@/components/ui/hover-card'
 import { ActivityThreadHoverCardRoot } from '@/components/activity/thread-preview/activity-thread-hover-card-root'
@@ -18,6 +20,7 @@ import {
 } from './bot-avatar-status-badge'
 import { BotBatchContextMenuContent } from './BotBatchContextMenu'
 import { BotSidebarRowMenuContent } from './BotRowContextMenu'
+import type { BotSidebarRowPin } from './use-bot-row-pin'
 import { BOT_ROW_END_CLASS_NAME, BotRowText, type BotRowFold, type BotRowMark } from './BotRowText'
 import type { BotSidebarRowSelection, BotSidebarSelectionEntry } from './use-bot-sidebar-selection'
 import type { UsageLimitStopBadgeTip } from './BotUsageLimitMark'
@@ -66,9 +69,11 @@ export type BotSidebarRowProps = {
   fold?: BotRowFold | null
   /** What the hover card shows, rendered only while it is open. */
   hoverDetails: (keyboardFocus: boolean) => React.ReactNode
+  /** Pin or Unpin after Rename, and the pin mark before the time while pinned. */
+  pin?: BotSidebarRowPin
   /** Optional top-of-menu items (e.g. window actions) rendered before Rename. */
   menuHeader?: React.ReactNode
-  /** Rename and Mark Read/Unread lead the menu; these follow. */
+  /** Rename, Pin and Mark Read/Unread lead the menu; these follow. */
   menuItems: React.ReactNode
   menuFooter: React.ReactNode
   /** Multi-selection state and handlers from the Bots sidebar list. */
@@ -135,6 +140,7 @@ export function BotSidebarRow({
   mark,
   fold = null,
   hoverDetails,
+  pin,
   menuHeader = null,
   menuItems,
   menuFooter,
@@ -252,7 +258,14 @@ export function BotSidebarRow({
                   {...(renaming
                     ? null
                     : {
-                        beforeEnd: nameMark,
+                        beforeEnd: pin?.pinned ? (
+                          <>
+                            {nameMark}
+                            <BotRowPinnedMark />
+                          </>
+                        ) : (
+                          nameMark
+                        ),
                         // The icon's box is 3px wider than its ink.
                         value: windowBadge ? (
                           <span className="-mr-0.75 flex">{windowBadge}</span>
@@ -320,6 +333,7 @@ export function BotSidebarRow({
           isUnread={isUnread}
           actionsDisabled={actionsDisabled}
           onRename={() => setRenameRequested(true)}
+          pin={pin}
           menuHeader={menuHeader}
           menuClassName={windowMarkerKey ? 'w-56' : 'w-52'}
           menuItems={menuItems}
@@ -327,5 +341,21 @@ export function BotSidebarRow({
         />
       )}
     </ContextMenu>
+  )
+}
+
+/** Before the time, where a long name truncates short of it and the fold arrow never covers it. */
+function BotRowPinnedMark(): React.JSX.Element {
+  const t = useTranslate()
+  const label = t('bots.row.pinned', 'Pinned')
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground/70"
+    >
+      <Pin className="size-3" aria-hidden="true" />
+    </span>
   )
 }

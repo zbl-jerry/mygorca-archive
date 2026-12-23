@@ -11,6 +11,7 @@ import { themedStyleSheet, useThemedStyles } from '../theme/themed-styles'
 import { useMobileColors } from '../theme/use-mobile-color-scheme'
 import { BOT_LANE } from './BotFace'
 import { BoldMatches } from './MobileBotPreviewMatches'
+import { useMobileBotRowPin } from './use-mobile-bot-row-pin'
 
 /** The Bots list's row, a bot's or a group's: picture, name, then its newest line and how long ago. */
 export function MobileBotRowView({
@@ -31,7 +32,8 @@ export function MobileBotRowView({
   onPress,
   onLongPress,
   titleTrailing = null,
-  titleMark = null,
+  titleMark: givenTitleMark = null,
+  pinned = false,
   accessibilityAction
 }: {
   avatar: React.ReactNode
@@ -60,6 +62,8 @@ export function MobileBotRowView({
   titleTrailing?: React.ReactNode
   /** Right after the title, e.g. a shared agent's people mark. */
   titleMark?: React.ReactNode
+  /** Pinned atop the Bots list: a pin by the title, as the desktop's mark, and said in its label. */
+  pinned?: boolean
   /** A control inside the row offered as a screen reader action on the row itself. */
   accessibilityAction?: { label: string; run: () => void; expanded: boolean }
 }) {
@@ -67,6 +71,7 @@ export function MobileBotRowView({
   const colors = useMobileColors()
   const reduceMotion = useReduceMotion()
   const t = useMobileTranslation()
+  const { titleMark, spokenTitle } = useMobileBotRowPin(pinned, title, givenTitleMark)
   // A match's bold ranges count into the text as sent, so a search result keeps it.
   const line = previewBold ? preview : markdownPreviewLine(preview)
   // Outside the press's own redraw, which only washes the row.
@@ -126,7 +131,7 @@ export function MobileBotRowView({
       }
       accessibilityRole="button"
       accessibilityLabel={[
-        title,
+        spokenTitle,
         accessibilityContext,
         line,
         more,

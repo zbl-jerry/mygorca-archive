@@ -83,6 +83,10 @@ export const BOTS_GROUP_COMPACT_RUNTIME_CAPABILITY = 'bots.group-compact.v1' as 
 // host leaves pins to each client, so a client shows the Home rule only where this is advertised.
 export const BOTS_HOME_PIN_RUNTIME_CAPABILITY = 'bots.home-pin.v1' as const
 
+// Host keeps a bot's or group's pin atop the Bots list (bots.update and bots.groups.reorder `pinnedAt`); an
+// older host's strict update refuses the field, so clients offer Pin only where this is advertised.
+export const BOTS_SIDEBAR_PIN_RUNTIME_CAPABILITY = 'bots.sidebar-pin.v1' as const
+
 // Read only alongside v1: a `layout.apply` pin or unpin on a bot's page keeps its Home first, so clients may
 // pin side chats there. `session.tabs.setTabProps` still refuses them; an older host can put a pin ahead of Home.
 export const BOTS_HOME_PIN_SIDE_CHATS_RUNTIME_CAPABILITY = 'bots.home-pin.v2' as const
@@ -207,6 +211,7 @@ export const BOT_RUNTIME_CAPABILITIES = [
   BOTS_SLACK_POST_AS_RUNTIME_CAPABILITY,
   BOTS_CHAT_APP_PEOPLE_RUNTIME_CAPABILITY,
   BOTS_HOME_PIN_RUNTIME_CAPABILITY,
+  BOTS_SIDEBAR_PIN_RUNTIME_CAPABILITY,
   BOTS_HOME_PIN_SIDE_CHATS_RUNTIME_CAPABILITY,
   BOTS_ITEM_WAITING_CAPABILITY,
   BOTS_ITEM_REASSIGN_CAPABILITY,

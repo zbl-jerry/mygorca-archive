@@ -249,10 +249,12 @@ export function applyFolderReorderDrop(
 }
 
 export type FolderRow<T> = { kind: 'folder'; id: string; folder: BotFolder; members: T[] }
+/** `isPinned` rows lead the list outside every folder; their membership waits for the unpin. */
 export function arrangeFolders<T extends { id: string }>(
   entries: readonly T[],
   layout: FolderLayout,
-  manual: boolean
+  manual: boolean,
+  isPinned: (entry: T) => boolean = () => false
 ) {
   const byKey = new Map<string, BotFolder>()
   const buckets = new Map<string, T[]>()
@@ -263,7 +265,13 @@ export function arrangeFolders<T extends { id: string }>(
     }
   }
   const loose = new Map<string, T>()
+  const pinned: T[] = []
   for (const entry of entries) {
+    if (isPinned(entry)) {
+      byKey.delete(entry.id)
+      pinned.push(entry)
+      continue
+    }
     const folder = byKey.get(entry.id)
     if (folder) {
       buckets.get(folder.id)?.push(entry)
@@ -278,9 +286,9 @@ export function arrangeFolders<T extends { id: string }>(
     const positions = new Map(keys.map((key, i) => [key, i]))
     return items.sort((a, b) => (positions.get(a.id) ?? -1) - (positions.get(b.id) ?? -1))
   }
-  const visible: T[] = []
-  const all: T[] = []
-  const rows: (T | FolderRow<T>)[] = []
+  const visible: T[] = [...pinned]
+  const all: T[] = [...pinned]
+  const rows: (T | FolderRow<T>)[] = [...pinned]
   const folders = new Map(layout.folders.map((f) => [`folder:${f.id}`, f]))
   const known = new Set(layout.loose)
   const order = manual
