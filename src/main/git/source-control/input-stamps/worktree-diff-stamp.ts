@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises'
+import { lstat, readFile, readlink, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { mapWithConcurrency } from '../../../../shared/concurrency/map-with-concurrency'
 import { joinWslUncGitPath } from '../../../../shared/file-access/wsl-paths'
@@ -132,7 +132,7 @@ async function readStamp(
       readFileStampComponent(path.join(hostWorktreePath, '.gitmodules')),
       workingTreePaths.length > 0
         ? mapWithConcurrency(workingTreePaths, STAMP_STAT_CONCURRENCY, (filePath) =>
-            readWorkingTreeComponent(
+            readWorkingTreeDiffFileComponent(
               joinWslUncGitPath(
                 hostWorktreePath,
                 gitReportedPath(filePath, worktreePath, options)
@@ -255,6 +255,33 @@ export async function readWorkingTreeComponent(filePath: string): Promise<StampC
     const ctimeMs = requireTimestampMs(stats.ctimeMs)
     return {
       text: `${mtimeMs}:${ctimeMs}:${stats.size}:${inode}`,
+      timestampMs: Math.max(mtimeMs, ctimeMs)
+    }
+  } catch (error) {
+    if (isMissingEntryError(error)) {
+      return ABSENT
+    }
+    throw error
+  }
+}
+
+async function readWorkingTreeDiffFileComponent(filePath: string): Promise<StampComponent> {
+  try {
+    const stats = await lstat(filePath)
+    const inode = isUsableInode(stats.ino) ? String(stats.ino) : MISSING
+    const mtimeMs = requireTimestampMs(stats.mtimeMs)
+    const ctimeMs = requireTimestampMs(stats.ctimeMs)
+    const baseText = `${mtimeMs}:${ctimeMs}:${stats.size}:${inode}`
+    if (stats.isSymbolicLink()) {
+      // Git diffs track symlink target text, so retargeting (including dangling links) must bust the cache.
+      const linkTarget = await readlink(filePath)
+      return {
+        text: `symlink:${baseText}:${linkTarget}`,
+        timestampMs: Math.max(mtimeMs, ctimeMs)
+      }
+    }
+    return {
+      text: baseText,
       timestampMs: Math.max(mtimeMs, ctimeMs)
     }
   } catch (error) {

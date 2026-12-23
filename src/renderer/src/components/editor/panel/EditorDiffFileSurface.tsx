@@ -54,7 +54,9 @@ export function EditorDiffFileSurface({
     )
   }
 
-  const isEditable = activeFile.diffSource === 'unstaged'
+  const isEditable =
+    activeFile.diffSource === 'unstaged' &&
+    !(diffContent.kind === 'text' && diffContent.modifiedIsSymlink)
   if (diffContent.kind === 'binary') {
     if (diffContent.tooLarge) {
       return <DiffTooLargeNotice forConnection={diffContent.tooLargeForConnection} />
@@ -104,6 +106,7 @@ export function EditorDiffFileSurface({
         file={activeFile}
         currentContent={modifiedDiffContent}
         reloadContent={reloadContent}
+        readOnly={!isEditable}
       />
     ) : null
 

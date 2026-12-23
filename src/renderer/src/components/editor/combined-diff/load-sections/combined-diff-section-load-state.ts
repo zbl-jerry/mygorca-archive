@@ -58,6 +58,9 @@ export function isUnchangedDiffSectionReload(
   if (current.diffResult?.kind !== 'text' || next.diffResult?.kind !== 'text') {
     return false
   }
+  if (Boolean(current.diffResult.modifiedIsSymlink) !== Boolean(next.diffResult.modifiedIsSymlink)) {
+    return false
+  }
   const currentLimit = current.largeDiffRenderLimit
   const nextLimit = next.largeDiffRenderLimit
   if ((currentLimit?.limited ?? false) !== (nextLimit?.limited ?? false)) {
