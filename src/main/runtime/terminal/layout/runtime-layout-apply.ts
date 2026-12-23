@@ -64,7 +64,7 @@ export async function applyWindowLayoutCommand(
   run?: LayoutCommandRunOptions
 ): Promise<LayoutApplyReply> {
   if (command.type === 'renameTabs') {
-    return renameTabs(store, hostIdsFor, command)
+    return renameTabs(store, hostIdsFor, command, run)
   }
   if (
     isWslMoveWorkspaceSessionFrozen(command.workspace) ||
@@ -179,7 +179,8 @@ export async function applyWindowLayoutCommand(
 async function renameTabs(
   store: RuntimeStore,
   hostIdsFor: (worktreeId: string, tabId: string | null) => WorkspaceSessionPartitionId[],
-  command: RenameTabsCommand
+  command: RenameTabsCommand,
+  run?: LayoutCommandRunOptions
 ): Promise<LayoutApplyReply> {
   const untitled: UntitledTab[] = []
   const byHost = new Map<WorkspaceSessionPartitionId, CommandOf<'renameTab'>[]>()
@@ -201,7 +202,8 @@ async function renameTabs(
       throw new Error('layout_store_unavailable')
     }
     const refused = await store.applyTabRenames(
-      [...byHost].map(([hostId, renames]) => ({ hostId, renames }))
+      [...byHost].map(([hostId, renames]) => ({ hostId, renames })),
+      run?.visibility
     )
     untitled.push(
       ...refused.map(({ rename, code }) => ({
