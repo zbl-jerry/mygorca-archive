@@ -3,9 +3,14 @@ import { readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   discoverFirefoxProfilesWithFs,
-  type DiscoveredFirefoxProfile
+  type DiscoveredFirefoxProfile,
+  type FirefoxDiscoveryFs
 } from './firefox-profile-discovery'
-import { firefoxInstallLocations } from './firefox-profiles-ini'
+import {
+  firefoxDisplayLabel,
+  firefoxInstallLocations,
+  firefoxLabelKey
+} from './firefox-profiles-ini'
 import { resolveLinuxBrowserRoot } from './linux-browser-root'
 import type { BrowserSessionProfileSource } from '../../../../shared/browser/workspaces/browser-workspace-types'
 
@@ -255,12 +260,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export type FirefoxProfileFolder = DiscoveredFirefoxProfile
 
+export function firefoxImportProfiles(rows: { profile: BrowserProfile }[]): BrowserProfile[] {
+  // Distinct Firefox names can look identical. Keep the source visible when there is a choice.
+  const profiles = rows.map(({ profile }, i) => {
+    const { directory } = profile
+    const name = firefoxDisplayLabel(profile.name)
+    const folder = firefoxLabelKey(directory) ? firefoxDisplayLabel(directory) : String(i + 1)
+    const qualified = rows.length > 1 && name !== folder ? `${folder} · ${name}` : name
+    return { name: firefoxLabelKey(name) ? qualified : folder, directory }
+  })
+  if (new Set(profiles.map(({ name }) => firefoxLabelKey(name))).size !== profiles.length) {
+    profiles.forEach((profile, i) => {
+      profile.name = `${i + 1}. ${profile.name}`
+    })
+  }
+  return profiles
+}
+
 export function firefoxProfilesRoot(): string | null {
   return firefoxInstallLocations()[0]?.profilesRoot ?? null
 }
 
 export async function discoverFirefoxProfiles(): Promise<FirefoxProfileFolder[]> {
-  return discoverFirefoxProfilesWithFs({
+  const fsApi: FirefoxDiscoveryFs = {
     readDirEntries: (dir) => readdir(dir, { withFileTypes: true }),
     readUtf8: (filePath) => readFile(filePath, 'utf8'),
     statPath: async (targetPath) => {
@@ -278,5 +300,6 @@ export async function discoverFirefoxProfiles(): Promise<FirefoxProfileFolder[]>
       }
     },
     isSafeDirName: isSafeBrowserProfileDirectory
-  })
+  }
+  return discoverFirefoxProfilesWithFs(fsApi)
 }

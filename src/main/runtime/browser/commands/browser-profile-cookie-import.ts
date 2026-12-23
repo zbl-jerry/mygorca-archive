@@ -9,6 +9,7 @@ import {
 } from '../../../../shared/browser/cookies/cookie-import-sites'
 import type { BrowserProfileImportFromBrowserResult } from '../../../../shared/browser/runtime/runtime-browser-contracts'
 import { BrowserError } from '../../../browser/browser-error'
+import { firefoxDisplayLabel } from '../../../browser/cookies/sources/firefox-profiles-ini'
 import { requestAgentCookieApproval } from '../../../browser/cookies/agent-approval/browser-cookie-agent-approval'
 import { browserSessionRegistry } from '../../../browser/sessions/profiles/browser-session-registry'
 
@@ -59,8 +60,7 @@ export async function importCookiesIntoRuntimeProfile(
     import('../../../browser/cookies/browser-cookie-import')
   ])
   const requestedFamily = resolveBrowserFamilyInput(params.browserFamily)
-  const browsers = await det.detectInstalledBrowsers()
-  let browser = browsers.find((candidate) => candidate.family === requestedFamily)
+  let browser = await det.detectInstalledBrowserByFamily(requestedFamily)
   if (!browser) {
     return browserCookieImportFailure('browserNotFound')
   }
@@ -109,6 +109,16 @@ export async function importCookiesIntoRuntimeProfile(
   return { ...result, profileId: params.profileId, executorRuntimeId: runtimeId }
 }
 
+// The saved name can move to another profile. Keep the directory visible until discovery is approved.
+function firefoxRefreshLabel(directory: string, savedName: string): string {
+  const id = firefoxDisplayLabel(directory)
+  const name = firefoxDisplayLabel(savedName).trim()
+  if (!name || name === id) {
+    return id
+  }
+  return name.replace(/^\d+\. /, '').startsWith(`${id} · `) ? name : `${id} · ${name}`
+}
+
 const formatSourceLabel = (family: string, profileName: string | undefined, fallback?: string) => {
   const label = BROWSER_FAMILY_LABELS[family] ?? fallback ?? family
   return profileName ? `${label} (${profileName})` : label
@@ -124,39 +134,32 @@ export async function refreshCookiesInRuntimeProfile(
   },
   runtimeId: string
 ): Promise<BrowserProfileImportFromBrowserResult> {
-  if (params.agentApproval) {
-    const profile = browserSessionRegistry.getProfile(params.profileId)
-    if (!profile) {
-      return browserCookieImportFailure('profileNotFound')
-    }
-    const { readCookieImportRecord } =
-      await import('../../../browser/cookies/refresh/browser-cookie-import-record')
-    const record = await readCookieImportRecord(profile.partition)
-    if (!record) {
-      return browserCookieImportFailure('noRefreshSource')
-    }
-    const sites = Object.keys(record.sites)
-    if (sites.length > 0) {
-      const approval = await requestAgentCookieApproval({
-        action: 'refresh',
-        partition: profile.partition,
-        profileId: profile.id,
-        browserPageId: params.browserPageId,
-        sites,
-        sourceKey: `${record.source.browserFamily}\0${record.source.profileDirectory}`,
-        sourceLabel: formatSourceLabel(record.source.browserFamily, record.source.profileName)
-      })
-      if (!approval.approved) {
-        return { ok: false, reasonCode: 'notAuthorized', reason: approval.reason }
-      }
-    }
+  if (params.agentApproval && !browserSessionRegistry.getProfile(params.profileId)) {
+    return browserCookieImportFailure('profileNotFound')
   }
   const { refreshBrowserCookies } =
     await import('../../../browser/cookies/refresh/browser-cookie-refresh-targets')
   const result = await refreshBrowserCookies(
     { profileId: params.profileId },
     params.includeChanged === true,
-    async () => false
+    async () => false,
+    params.agentApproval
+      ? (partition, source, sites) =>
+          requestAgentCookieApproval({
+            action: 'refresh',
+            partition,
+            profileId: params.profileId,
+            browserPageId: params.browserPageId,
+            sites,
+            sourceKey: `${source.browserFamily}\0${source.profileDirectory}`,
+            sourceLabel: formatSourceLabel(
+              source.browserFamily,
+              source.browserFamily === 'firefox'
+                ? firefoxRefreshLabel(source.profileDirectory, source.profileName)
+                : source.profileName
+            )
+          })
+      : undefined
   )
   return result?.ok
     ? { ...result, executorRuntimeId: runtimeId }

@@ -1,6 +1,6 @@
 import { basename, join, resolve } from 'node:path'
+import { mapWithConcurrency } from '../../../../shared/concurrency/map-with-concurrency'
 import {
-  MAX_PROFILES_INI_BYTES,
   errnoCode,
   firefoxCustomProfileId,
   firefoxInstallLocations,
@@ -8,7 +8,7 @@ import {
   firefoxProfileFolderKey,
   firefoxProfileSortRank,
   isFirefoxCustomProfileId,
-  parseFirefoxProfilesIni,
+  readProfilesIniFromDir,
   type FirefoxIniProfile
 } from './firefox-profiles-ini'
 
@@ -36,54 +36,9 @@ export type DiscoveredFirefoxProfile = {
   folder: string
 }
 
-type ProbedIniEntry = {
-  profile: FirefoxIniProfile
-  lexicalKey: string
-  stat: FirefoxFolderStat | null
-  realFolder: string
-}
-
 function inodeKey(stat: FirefoxFolderStat | null): string | null {
   // Some virtual/network Windows filesystems report ino === 0n.
   return stat && stat.ino !== 0n ? `${stat.dev}:${stat.ino}` : null
-}
-
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<R>
-): Promise<R[]> {
-  if (items.length === 0) {
-    return []
-  }
-  const results: R[] = []
-  let nextIndex = 0
-  const runnerCount = Math.min(limit, items.length)
-  const runners = Array.from({ length: runnerCount }, async () => {
-    while (nextIndex < items.length) {
-      const index = nextIndex
-      nextIndex += 1
-      results[index] = await worker(items[index])
-    }
-  })
-  await Promise.all(runners)
-  return results
-}
-
-async function readProfilesIniFromDir(
-  iniDir: string,
-  fsApi: FirefoxDiscoveryFs
-): Promise<FirefoxIniProfile[]> {
-  const iniPath = join(iniDir, 'profiles.ini')
-  const stat = await fsApi.statPath(iniPath)
-  if (!stat || !stat.isFile() || stat.size > BigInt(MAX_PROFILES_INI_BYTES)) {
-    return []
-  }
-  try {
-    return parseFirefoxProfilesIni(await fsApi.readUtf8(iniPath), iniDir)
-  } catch {
-    return []
-  }
 }
 
 export async function discoverFirefoxProfilesWithFs(
@@ -96,9 +51,16 @@ export async function discoverFirefoxProfilesWithFs(
   const isWin32 = process.platform === 'win32'
   const folders: DiscoveredFirefoxProfile[] = []
   const usedIds = new Set<string>()
-  const seenLexical = new Set<string>()
-  const seenRealPaths = new Set<string>()
-  const seenInodes = new Set<string>()
+  const byPath = new Map<string, DiscoveredFirefoxProfile>()
+  const byInode = new Map<string, DiscoveredFirefoxProfile>()
+  type Label = { name: string; rank: number }
+  const named = new Map<DiscoveredFirefoxProfile, number>()
+  const applyName = (profile: DiscoveredFirefoxProfile, label?: Label) => {
+    if (label && label.rank < (named.get(profile) ?? Infinity)) {
+      profile.name = label.name
+      named.set(profile, label.rank)
+    }
+  }
   const seenRootInodes = new Set<string>()
   const scannedRootBatches: { profilesRoot: string; dirs: string[] }[] = []
   const iniDirsToRead: string[] = []
@@ -149,7 +111,7 @@ export async function discoverFirefoxProfilesWithFs(
         for (const dir of entries) {
           const folder = join(resolvedRoot, dir)
           const lexicalKey = isWin32 ? folder.toLowerCase() : folder
-          if (seenLexical.has(lexicalKey)) {
+          if (byPath.has(lexicalKey)) {
             continue
           }
           // Primary dirs matching custom-<hex> are hashed so they can never hijack a custom profile id.
@@ -164,9 +126,10 @@ export async function discoverFirefoxProfilesWithFs(
           if (usedIds.has(id)) {
             continue
           }
-          seenLexical.add(lexicalKey)
+          const scanned = { name: firefoxProfileDisplayName(dir), directory: id, folder }
+          byPath.set(lexicalKey, scanned)
           usedIds.add(id)
-          folders.push({ name: firefoxProfileDisplayName(dir), directory: id, folder })
+          folders.push(scanned)
         }
       }
     }
@@ -176,106 +139,185 @@ export async function discoverFirefoxProfilesWithFs(
     }
   }
 
-  // Pass 2: collect all profiles.ini entries across locations and deduplicate lexical hits before any FS probes.
-  const pending: { profile: FirefoxIniProfile; lexicalKey: string }[] = []
+  // A case variant can lead to a different share. Never probe it just to find a label.
+  const spelling = (path: string) =>
+    isWin32 ? path.replace(/^[a-z]:/, (drive) => drive.toUpperCase()) : path
+  const pending = new Map<string, FirefoxIniProfile>()
+  const names = new Map<string, Label>()
   for (const iniDir of iniDirsToRead) {
     const registered = await readProfilesIniFromDir(iniDir, fsApi)
-    if (registered.length === 0) {
-      continue
-    }
     registered.sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
     for (const profile of registered) {
       const lexicalKey = firefoxProfileFolderKey(profile.folder)
-      if (seenLexical.has(lexicalKey)) {
-        continue
+      const scanned = byPath.get(lexicalKey)
+      const exact = spelling(profile.folder)
+      if (profile.name && !names.has(exact)) {
+        names.set(exact, { name: profile.name, rank: names.size })
       }
-      // Mark attempted immediately so repeated missing or duplicate entries in profiles.ini are probed once.
-      seenLexical.add(lexicalKey)
-      pending.push({ profile, lexicalKey })
+      if (scanned) {
+        if (profile.name && spelling(scanned.folder) === exact) {
+          applyName(scanned, { name: profile.name, rank: -1 })
+        }
+      } else if (!pending.has(lexicalKey)) {
+        pending.set(lexicalKey, profile)
+      }
     }
   }
 
-  if (pending.length === 0) {
+  if (pending.size === 0) {
     return folders
   }
 
   // Lazily index scanned root realpaths (once per root, never per child dir) and lowercase basenames for alias checks.
   const rootFoldersByBasenameLower = new Map<string, string[]>()
-  const stattedRootFolders = new Set<string>()
+  const resolved = new Map<DiscoveredFirefoxProfile, string>()
+  const indexed = new Map<DiscoveredFirefoxProfile, string | null>()
+  const indexInode = async (profile: DiscoveredFirefoxProfile) => {
+    if (!indexed.has(profile)) {
+      const inode = inodeKey(await fsApi.statPath(profile.folder))
+      indexed.set(profile, inode)
+      if (inode) {
+        byInode.set(inode, profile)
+      }
+    }
+  }
   for (const batch of scannedRootBatches) {
     const realRoot = await fsApi.realpath(batch.profilesRoot)
     const rootForChildren = realRoot && realRoot !== batch.profilesRoot ? realRoot : null
     for (const dir of batch.dirs) {
       const folder = join(batch.profilesRoot, dir)
+      const scanned = byPath.get(isWin32 ? folder.toLowerCase() : folder)
+      if (scanned?.folder !== folder) {
+        continue
+      }
       if (rootForChildren) {
         const realChild = join(rootForChildren, dir)
-        seenRealPaths.add(isWin32 ? realChild.toLowerCase() : realChild)
+        resolved.set(scanned, spelling(realChild))
+        byPath.set(isWin32 ? realChild.toLowerCase() : realChild, scanned)
       }
       const baseLower = dir.toLowerCase()
-      const existing = rootFoldersByBasenameLower.get(baseLower)
-      if (existing) {
-        existing.push(folder)
-      } else {
-        rootFoldersByBasenameLower.set(baseLower, [folder])
-      }
+      const sameBasename = rootFoldersByBasenameLower.get(baseLower) ?? []
+      sameBasename.push(folder)
+      rootFoldersByBasenameLower.set(baseLower, sameBasename)
     }
   }
 
   // Probe external entries concurrently with bounded parallelism off the main event loop, then merge in order.
-  const probed = await mapWithConcurrency<
-    { profile: FirefoxIniProfile; lexicalKey: string },
-    ProbedIniEntry
-  >(pending, PROBE_CONCURRENCY, async ({ profile, lexicalKey }) => {
-    const stat = await fsApi.statPath(profile.folder)
-    if (!stat || !stat.isDirectory()) {
-      return { profile, lexicalKey, stat: null, realFolder: profile.folder }
+  const probed = await mapWithConcurrency(
+    [...pending.values()],
+    PROBE_CONCURRENCY,
+    async (profile) => {
+      const stat = await fsApi.statPath(profile.folder)
+      if (!stat || !stat.isDirectory()) {
+        return { profile, stat: null, realFolder: profile.folder }
+      }
+      const realFolder = await fsApi.realpath(profile.folder)
+      const label =
+        names.get(spelling(profile.folder)) ??
+        (realFolder ? names.get(spelling(realFolder)) : undefined)
+      return { profile, stat, realFolder, label }
     }
-    const realFolder = (await fsApi.realpath(profile.folder)) ?? profile.folder
-    return { profile, lexicalKey, stat, realFolder }
-  })
+  )
 
+  const directByPath = new Map(
+    probed.map((entry) => [firefoxProfileFolderKey(entry.profile.folder), entry])
+  )
+  // Another spelling of the same directory may have resolved even if this one disappeared.
+  const canonical = new Map<string, string>()
+  for (const { stat, realFolder } of probed) {
+    const inode = inodeKey(stat)
+    if (inode && realFolder && !canonical.has(inode)) {
+      canonical.set(inode, realFolder)
+    }
+  }
   for (const entry of probed) {
     if (!entry.stat) {
       continue
     }
-    const realKey = firefoxProfileFolderKey(entry.realFolder)
-    if (seenRealPaths.has(realKey) || (realKey !== entry.lexicalKey && seenLexical.has(realKey))) {
-      continue
-    }
     const entryInode = inodeKey(entry.stat)
-    if (entryInode && seenInodes.has(entryInode)) {
+    const verified = entry.realFolder ?? (entryInode && canonical.get(entryInode))
+    const realFolder = verified ?? entry.profile.folder
+    // A matching inode can recover the real path even when this registration could not resolve it.
+    const target = spelling(realFolder)
+    const registered = names.get(target)
+    if (verified && registered && spelling(entry.profile.folder) === target) {
+      entry.label = { name: registered.name, rank: -1 }
+    }
+    const realKey = firefoxProfileFolderKey(realFolder)
+    const existing =
+      (entryInode && byInode.get(entryInode)) ??
+      byPath.get(realKey) ??
+      byPath.get(firefoxProfileFolderKey(entry.profile.folder))
+    if (existing) {
+      // Windows can enable case-sensitive directories. A folded spelling alone cannot prove identity.
+      const samePath =
+        !isWin32 || spelling(existing.folder) === target || resolved.get(existing) === target
+      if (!samePath && entryInode && !byInode.has(entryInode)) {
+        await indexInode(existing)
+      }
+      if (samePath || (entryInode && byInode.get(entryInode) === existing)) {
+        applyName(existing, entry.label)
+        continue
+      }
+      if (!entryInode || !indexed.get(existing)) {
+        continue
+      }
+    }
+
+    // A junction must not displace the registration that owns the saved directory ID.
+    const direct = directByPath.get(realKey)
+    if (
+      entry.realFolder &&
+      direct &&
+      direct !== entry &&
+      (direct.stat || spelling(direct.profile.folder) !== spelling(realFolder))
+    ) {
+      if (
+        entry.label &&
+        entry.label.rank < (direct.label?.rank ?? Infinity) &&
+        direct.stat &&
+        (direct.realFolder === realFolder || (entryInode && inodeKey(direct.stat) === entryInode))
+      ) {
+        direct.label = entry.label
+      }
       continue
     }
 
-    // Check case-insensitive root alias matching the resolved target basename (works for any root size and symlink name).
     if (entryInode) {
-      const candidates = rootFoldersByBasenameLower.get(basename(entry.realFolder).toLowerCase())
+      const candidates = rootFoldersByBasenameLower.get(basename(realFolder).toLowerCase())
       if (candidates) {
         for (const candidate of candidates) {
-          if (!stattedRootFolders.has(candidate)) {
-            stattedRootFolders.add(candidate)
-            const candidateInode = inodeKey(await fsApi.statPath(candidate))
-            if (candidateInode) {
-              seenInodes.add(candidateInode)
-            }
+          const scanned = byPath.get(firefoxProfileFolderKey(candidate))
+          if (scanned) {
+            await indexInode(scanned)
           }
         }
-        if (seenInodes.has(entryInode)) {
+        const alias = byInode.get(entryInode)
+        if (alias) {
+          applyName(alias, entry.label)
           continue
         }
       }
     }
 
-    const id = firefoxCustomProfileId(entry.realFolder)
+    // A sibling can verify a label, but cannot change the ID saved for this registration.
+    const id = firefoxCustomProfileId(entry.realFolder ?? entry.profile.folder)
     if (usedIds.has(id)) {
       continue
     }
-    seenRealPaths.add(realKey)
+    const { folder } = entry.profile
+    const added = { name: basename(folder), directory: id, folder }
+    applyName(added, entry.label)
+    resolved.set(added, spelling(realFolder))
+    if (!byPath.has(realKey)) {
+      byPath.set(realKey, added)
+    }
     if (entryInode) {
-      seenInodes.add(entryInode)
+      indexed.set(added, entryInode)
+      byInode.set(entryInode, added)
     }
     usedIds.add(id)
-    folders.push({ name: entry.profile.name, directory: id, folder: entry.profile.folder })
+    folders.push(added)
   }
 
   return folders

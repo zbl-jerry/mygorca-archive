@@ -5,6 +5,7 @@ import {
   browserRootPath,
   discoverChromiumProfiles,
   discoverFirefoxProfiles,
+  firefoxImportProfiles,
   isSafeBrowserProfileDirectory,
   type DetectedBrowser,
   type FirefoxProfileFolder
@@ -62,7 +63,7 @@ export async function detectFirefox(options?: {
     family: 'firefox',
     label: 'Firefox',
     cookiesPath: selected.cookiesPath ?? join(selected.profile.folder, 'cookies.sqlite'),
-    profiles: eligible.map(({ profile: { name, directory } }) => ({ name, directory })),
+    profiles: firefoxImportProfiles(eligible),
     selectedProfile: selected.profile.directory,
     profileFolders: new Map(
       eligible.map(({ profile: { directory, folder } }) => [directory, folder])

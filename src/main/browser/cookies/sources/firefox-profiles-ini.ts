@@ -1,8 +1,10 @@
+import type { FirefoxDiscoveryFs } from './firefox-profile-discovery'
 import { createHash } from 'node:crypto'
 import { join, posix, win32 } from 'node:path'
 
 export const MAX_PROFILES_INI_BYTES = 1024 * 1024
 
+const MAX_PROFILE_NAME_LENGTH = 1024
 const CUSTOM_PROFILE_ID_RE = /^custom-[0-9a-f]{16}$/
 
 export type FirefoxInstallLocation = {
@@ -12,7 +14,7 @@ export type FirefoxInstallLocation = {
 }
 
 export type FirefoxIniProfile = {
-  name: string
+  name?: string
   // Resolved absolute profile folder; stays in main process.
   folder: string
   isDefault: boolean
@@ -107,6 +109,18 @@ function resolveFirefoxProfilePath(
   return resolved
 }
 
+export function firefoxLabelKey(name: string): string {
+  return name
+    .replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/gu, '')
+    .normalize('NFKC')
+    .replace(/\s+/gu, ' ')
+    .trim()
+}
+
+export function firefoxDisplayLabel(value: string): string {
+  return value.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/gu, '�')
+}
+
 export function parseFirefoxProfilesIni(
   text: string,
   iniDir: string,
@@ -163,7 +177,13 @@ export function parseFirefoxProfilesIni(
       } else if (key === 'isrelative') {
         currentProfile.isRelative = value
       } else if (key === 'name') {
-        currentProfile.name = value
+        // Registered names also reach approval prompts and terminal output.
+        currentProfile.name =
+          value.length <= MAX_PROFILE_NAME_LENGTH &&
+          firefoxDisplayLabel(value) === value &&
+          firefoxLabelKey(value)
+            ? value
+            : undefined
       } else if (key === 'default') {
         currentProfile.isDefault = value === '1'
       }
@@ -171,7 +191,6 @@ export function parseFirefoxProfilesIni(
   }
   flushDraft()
 
-  const pathApi = isWin32Platform(platform) ? win32 : posix
   const profiles: FirefoxIniProfile[] = []
   for (const section of profileSections) {
     if (!section.path || (section.isRelative !== '0' && section.isRelative !== '1')) {
@@ -186,14 +205,29 @@ export function parseFirefoxProfilesIni(
     if (!folder) {
       continue
     }
-    const name = section.name || pathApi.basename(folder) || folder
     profiles.push({
-      name,
+      name: section.name || undefined,
       folder,
       isDefault: section.isDefault
     })
   }
   return profiles
+}
+
+export async function readProfilesIniFromDir(
+  iniDir: string,
+  fsApi: FirefoxDiscoveryFs
+): Promise<FirefoxIniProfile[]> {
+  const iniPath = join(iniDir, 'profiles.ini')
+  const stat = await fsApi.statPath(iniPath)
+  if (!stat || !stat.isFile() || stat.size > BigInt(MAX_PROFILES_INI_BYTES)) {
+    return []
+  }
+  try {
+    return parseFirefoxProfilesIni(await fsApi.readUtf8(iniPath), iniDir)
+  } catch {
+    return []
+  }
 }
 
 export function firefoxProfileFolderKey(
