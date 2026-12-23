@@ -1,13 +1,31 @@
 import { isDefinitiveAbsence } from '../../../../shared/errors/definitive-filesystem-absence'
 import { JsonTextStructureCapacityError } from '../../../../shared/json-stream/json-text-structure-limit'
-import { NodeFileReadTooLargeError } from '../../../../shared/file-content/node-bounded-file-reader'
+import { codexHomeStateKey } from '../homes/codex-home-state'
+import {
+  NodeFileReadTooLargeError,
+  readNodeFileWithinLimit
+} from '../../../../shared/file-content/node-bounded-file-reader'
 import { join } from 'node:path'
-import { readAgentStateFileSync, readAgentStateJsonFileSync } from '../agent-state-file-reader'
+import {
+  MAX_AGENT_STATE_FILE_BYTES,
+  readAgentStateFileSync,
+  parseAgentStateJson
+} from '../agent-state-file-reader'
 import {
   writeFileAtomically,
   writeFileAtomicallyIfUnchanged
 } from '../../../filesystem/atomic-file-publication'
+import type { CodexSettingsPromotionHomes } from './config-settings-promotion'
+import { resolvePromotionWriteTargetAsync } from './config-settings-promotion-write-target'
 import type { CodexRegistrationPromotion } from './config-plugin-registration-promotion'
+import {
+  readStoredMcpServers,
+  readStoredRegistrations,
+  type CodexSettingsConflict,
+  type PendingSourceChange
+} from './config-settings-source-change-types'
+export type { CodexSettingsConflict } from './config-settings-source-change-types'
+export { readStoredRegistrations } from './config-settings-source-change-types'
 
 /**
  * Tab edits a one-way WSL build (v1.4.27x) kept as marked lines in the managed copy instead of
@@ -37,12 +55,11 @@ export function isGuestCarryForwardEmpty(carry: CodexGuestCarryForward): boolean
 
 const SETTINGS_BASELINE_FILE = '.orca-config-settings-baseline.json'
 
-export type CodexSettingsConflict = {
-  runtime: string | null
-  system: string | null
-}
-
 export type CodexSettingsBaseline = {
+  resourceSourceHomeKey?: string
+  resourceReconciliationPending?: boolean
+  /** Exact bytes observed on disk for guarded handoffs. */
+  observed?: string
   settings: ReadonlyMap<string, string | null>
   conflicts: ReadonlyMap<string, CodexSettingsConflict>
   /** Absent registrations were never mirrored, so runtime-only tables count as additions. */
@@ -56,6 +73,8 @@ export type CodexSettingsBaseline = {
   guestCarryForward?: CodexGuestCarryForward
   /** Set once a pass found ~/.codex outside any WSL distro, so clean passes need not resolve it again. */
   nativeSource?: boolean
+  sourceHomeKey?: string
+  pendingSourceChange?: PendingSourceChange
 }
 
 type StoredGuestCarryForward = {
@@ -64,6 +83,8 @@ type StoredGuestCarryForward = {
 }
 
 type StoredSettingsBaseline = {
+  resourceSourceHomeKey?: string
+  resourceReconciliationPending?: boolean
   version: 1 | 2 | 3
   settings: Record<string, string | null>
   conflicts?: Record<string, CodexSettingsConflict>
@@ -72,6 +93,8 @@ type StoredSettingsBaseline = {
   mcpServerRoot?: boolean
   guestCarryForward?: StoredGuestCarryForward
   nativeSource?: boolean
+  sourceHomeKey?: string
+  pendingSourceChange?: PendingSourceChange
 }
 
 /** Unreadable baselines stall the mirror; absent or invalid baselines can be rebuilt. */
@@ -101,7 +124,8 @@ function readParsedCodexSettingsBaseline(
   baselinePath: string
 ): CodexSettingsBaseline | null | 'unreadable' {
   try {
-    const parsed: unknown = readAgentStateJsonFileSync(baselinePath)
+    const observed = readAgentStateFileSync(baselinePath)
+    const parsed = parseAgentStateJson(observed)
     if (!isStoredSettingsBaseline(parsed)) {
       return null
     }
@@ -121,6 +145,7 @@ function readParsedCodexSettingsBaseline(
       }
     }
     return {
+      observed,
       settings,
       conflicts,
       registrations: readStoredRegistrations(parsed.registrations),
@@ -129,6 +154,10 @@ function readParsedCodexSettingsBaseline(
       mcpServerRoot: parsed.mcpServers === undefined || parsed.mcpServerRoot === true,
       // Version 3 came with registration tracking.
       tracksRegistrations: parsed.version === 3,
+      sourceHomeKey: parsed.sourceHomeKey,
+      resourceSourceHomeKey: parsed.resourceSourceHomeKey,
+      resourceReconciliationPending: parsed.resourceReconciliationPending === true,
+      pendingSourceChange: parsed.pendingSourceChange,
       nativeSource: parsed.nativeSource === true,
       ...(parsed.guestCarryForward !== undefined && {
         guestCarryForward: readStoredGuestCarryForward(parsed.guestCarryForward)
@@ -179,30 +208,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-function readStoredMcpServers(stored: string[] | undefined): ReadonlySet<string> {
-  return new Set((stored ?? []).filter((name): name is string => typeof name === 'string'))
-}
-
-function readStoredRegistrations(
-  stored: Record<string, Record<string, string>> | undefined
-): Map<string, ReadonlyMap<string, string>> {
-  const registrations = new Map<string, ReadonlyMap<string, string>>()
-  for (const [key, fields] of Object.entries(stored ?? {})) {
-    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
-      continue
-    }
-    registrations.set(
-      key,
-      new Map(
-        Object.entries(fields).filter((entry): entry is [string, string] => {
-          return typeof entry[1] === 'string'
-        })
-      )
-    )
-  }
-  return registrations
-}
-
 /** Invalid or oversized derived state can be rebuilt after a successful read. */
 function isRebuildableBaselineError(error: unknown): boolean {
   return (
@@ -214,10 +219,15 @@ function isRebuildableBaselineError(error: unknown): boolean {
 
 export function writeCodexSettingsBaseline(
   runtimeHomePath: string,
-  baseline: CodexSettingsBaseline
-): void {
+  baseline: CodexSettingsBaseline,
+  expected?: string
+): string {
   const file: StoredSettingsBaseline = {
     version: 3,
+    sourceHomeKey: baseline.sourceHomeKey,
+    resourceSourceHomeKey: baseline.resourceSourceHomeKey,
+    resourceReconciliationPending: baseline.resourceReconciliationPending || undefined,
+    pendingSourceChange: baseline.pendingSourceChange,
     settings: Object.fromEntries(baseline.settings),
     mcpServers: [...baseline.mcpServers]
   }
@@ -242,26 +252,35 @@ export function writeCodexSettingsBaseline(
     existing = readAgentStateFileSync(baselinePath)
   } catch (error) {
     // Preserve state that could not be read; only absent or invalid state can be replaced.
-    if (!isDefinitiveAbsence(error) && !isRebuildableBaselineError(error)) {
+    if (expected === undefined && isRebuildableBaselineError(error)) {
+      writeFileAtomically(baselinePath, serialized, { mode: 0o600 })
+      return serialized
+    }
+    if (expected !== undefined || !isDefinitiveAbsence(error)) {
       throw error
     }
   }
-  // Avoid disk metadata churn during repeated launch preparation.
-  if (existing === serialized) {
-    return
+  if (expected !== undefined && existing !== expected) {
+    throw new Error('Codex settings baseline changed during publication')
   }
-  // Atomic: a cut-off write must leave the previous file whole.
-  writeFileAtomically(baselinePath, serialized, { mode: 0o600 })
+  // Avoid disk metadata churn during repeated launch preparation.
+  if (
+    existing !== serialized &&
+    !writeFileAtomicallyIfUnchanged(baselinePath, existing, serialized, { mode: 0o600 })
+  ) {
+    throw new Error('Codex settings baseline changed during publication')
+  }
+  return serialized
 }
 
 /**
  * Drop the native-source mark a clean pass trusted once a later check finds otherwise. Skipped
  * unless the baseline still carries that mark, so a newer pass's record always wins.
  */
-export function retireCodexNativeSourceMark(runtimeHomePath: string): void {
+export async function retireCodexNativeSourceMark(runtimeHomePath: string): Promise<void> {
   const baselinePath = getCodexSettingsBaselinePath(runtimeHomePath)
-  const existing = readAgentStateFileSync(baselinePath)
-  const parsed: unknown = JSON.parse(existing)
+  const existing = await readBaselineText(baselinePath)
+  const parsed = parseAgentStateJson(existing)
   if (!isStoredSettingsBaseline(parsed) || parsed.nativeSource !== true) {
     return
   }
@@ -272,19 +291,56 @@ export function retireCodexNativeSourceMark(runtimeHomePath: string): void {
   })
 }
 
+async function readBaselineText(path: string): Promise<string> {
+  const { buffer } = await readNodeFileWithinLimit(path, MAX_AGENT_STATE_FILE_BYTES, {
+    regularFileOnly: true
+  })
+  return buffer.toString('utf8')
+}
+
 export function getCodexSettingsBaselinePath(runtimeHomePath: string): string {
   return join(runtimeHomePath, SETTINGS_BASELINE_FILE)
 }
 
 function isStoredSettingsBaseline(value: unknown): value is StoredSettingsBaseline {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return false
-  }
-  const candidate = value as Partial<StoredSettingsBaseline>
   return (
-    (candidate.version === 1 || candidate.version === 2 || candidate.version === 3) &&
-    !!candidate.settings &&
-    typeof candidate.settings === 'object' &&
-    !Array.isArray(candidate.settings)
+    isRecord(value) &&
+    (value.version === 1 || value.version === 2 || value.version === 3) &&
+    (value.sourceHomeKey === undefined || typeof value.sourceHomeKey === 'string') &&
+    isRecord(value.settings)
   )
+}
+
+/** A failed refresh may reuse the same source, never a different home's policy. */
+export async function assertCodexLaunchSource(
+  homes: CodexSettingsPromotionHomes,
+  systemHomeTarget?: string
+): Promise<void> {
+  try {
+    const path = getCodexSettingsBaselinePath(homes.runtimeHomePath)
+    const parsed = parseAgentStateJson(await readBaselineText(path))
+    const source = codexHomeStateKey(homes.systemHomePath)
+    const ready = isStoredSettingsBaseline(parsed) && !parsed.pendingSourceChange
+    if (!ready || (parsed.sourceHomeKey ?? '') !== source) {
+      throw new Error('Sync pending settings with the previous CODEX_HOME before launching Codex.')
+    }
+    if (
+      parsed.resourceReconciliationPending ||
+      (parsed.resourceSourceHomeKey !== undefined && parsed.resourceSourceHomeKey !== source)
+    ) {
+      throw new Error(
+        'Sync global instructions and managed resources with the selected CODEX_HOME before launching Codex.'
+      )
+    }
+  } catch (error) {
+    if (!isDefinitiveAbsence(error)) {
+      throw error
+    }
+  }
+  if (
+    systemHomeTarget !== undefined &&
+    (await resolvePromotionWriteTargetAsync(homes.systemHomePath)).path !== systemHomeTarget
+  ) {
+    throw new Error('The selected CODEX_HOME changed during launch.')
+  }
 }

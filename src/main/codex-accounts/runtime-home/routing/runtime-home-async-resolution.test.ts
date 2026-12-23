@@ -3,7 +3,12 @@ import {
   codexReplayAccountMatches
 } from '../../../codex/structured/launch/codex-structured-launch-account'
 import { CodexAccountRegistration } from '../../account-management/codex-account-registration'
-import { codexAuthEpochForHome } from '../../../codex/structured/launch/codex-auth-epoch'
+import { prepareHostManagedAccountLaunch } from './runtime-home-launch-fencing'
+import {
+  advanceCodexAuthEpochForHome as advancePinnedAuthEpoch,
+  codexAuthEpochForHome,
+  codexReplayAuthEpochForHome
+} from '../../../codex/structured/launch/codex-auth-epoch'
 import { isLaunchAccountFenced } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
 import {
   isCodexHomeAuthRetired,
@@ -32,6 +37,7 @@ import {
   setupRuntimeHomeTest,
   setRealHomeRoutableForTest,
   getRuntimeCodexHomePath,
+  getSystemCodexHomePath,
   teardownRuntimeHomeTest,
   testState
 } from '../runtime-home-service-test-harness'
@@ -91,7 +97,7 @@ describe('CodexRuntimeHomeService async polled home resolution', () => {
     )
     const { CodexRuntimeHomeService } = await import('../../runtime-home-service')
     const service = new CodexRuntimeHomeService(asStore(store))
-    const systemRules = join(testState.fakeHomeDir, '.codex', 'rules')
+    const systemRules = join(getSystemCodexHomePath(), 'rules')
     mkdirSync(systemRules, { recursive: true })
     mkdirSync(join(a, 'rules'), { recursive: true })
     writeFileSync(join(a, 'rules', 'default.rules'), 'synthetic-local')
@@ -109,10 +115,7 @@ describe('CodexRuntimeHomeService async polled home resolution', () => {
     )
     expect(readFileSync(join(a, 'rules', 'default.rules'), 'utf8')).toBe('synthetic-local')
     const policyPin = await codexReplayAccount({ codexHome: a })
-    writeFileSync(
-      join(testState.fakeHomeDir, '.codex', 'config.toml'),
-      'model = "synthetic-policy"\n'
-    )
+    writeFileSync(join(getSystemCodexHomePath(), 'config.toml'), 'model = "synthetic-policy"\n')
     expect(await codexReplayAccountMatches(policyPin, { codexHome: a })).toBe(false)
     const pinned = await codexReplayAccount({ codexHome: a })
     writeFileSync(
@@ -168,7 +171,7 @@ describe('CodexRuntimeHomeService async polled home resolution', () => {
 
   it('refuses unreadable replay credentials and a mirror replaced during canonical preparation', async () => {
     setRealHomeRoutableForTest(false)
-    const system = join(testState.fakeHomeDir, '.codex')
+    const system = getSystemCodexHomePath()
     const mirror = getRuntimeCodexHomePath()
     writeFileSync(join(system, 'auth.json'), createCodexAuthJson('a@synthetic.test', 'A', 'a'))
     writeFileSync(join(system, 'config.toml'), 'model = "synthetic-a"\n')
@@ -387,7 +390,7 @@ describe('CodexRuntimeHomeService async polled home resolution', () => {
     const service = new CodexRuntimeHomeService(asStore(store))
     await service.prepareAccountHistory(homeA, { forLaunch: true })
 
-    const systemRules = join(testState.fakeHomeDir, '.codex', 'rules')
+    const systemRules = join(getSystemCodexHomePath(), 'rules')
     mkdirSync(systemRules, { recursive: true })
     writeFileSync(join(systemRules, 'global.rules'), 'synthetic-rule')
 
@@ -625,5 +628,136 @@ describe('CodexRuntimeHomeService async polled home resolution', () => {
     const managedResult = service.resolveHostCodexHomePathForLaunchReadOnlyNonBlocking(launchEnv)
     expect(managedResult).toBeInstanceOf(Promise)
     await expect(managedResult).resolves.toBe(homeA)
+  })
+
+  it.each([
+    { reuse: false, ready: false },
+    { reuse: false, ready: true },
+    { reuse: true, ready: true }
+  ])(
+    'rechecks selection after history readiness (reuse=$reuse, ready=$ready)',
+    async ({ reuse, ready }) => {
+      const accountA = createCodexAccountRecord(
+        'A',
+        'a@synthetic.test',
+        'A',
+        join(testState.userDataDir, 'A')
+      )
+      const accountB = createCodexAccountRecord(
+        'B',
+        'b@synthetic.test',
+        'B',
+        join(testState.userDataDir, 'B')
+      )
+      let selected = accountA
+      let readied = 0
+      const prepared: string[] = []
+      const result = prepareHostManagedAccountLaunch({
+        options: { reusePreparedLaunch: reuse },
+        sharedBefore: true,
+        initialStableHome: null,
+        getSelfContainedAccount: () => selected,
+        isHistoryShared: () => true,
+        captureReadiness: () => async () => {
+          readied += 1
+          if (readied === (reuse ? 2 : 1)) {
+            selected = accountB
+            return ready
+          }
+          return true
+        },
+        ensureHistoryPrepared: async () => {
+          throw new Error('History preparation must not run for the previous account')
+        },
+        resolveSelfContainedHomeAsync: async (account) => ({
+          kind: 'owned',
+          homePath: account.managedHomePath
+        }),
+        prepareManagedHome: async (account) => {
+          prepared.push(account.id)
+          return account.managedHomePath
+        }
+      })
+      if (reuse) {
+        await expect(result).rejects.toSatisfy(isLaunchAccountFenced)
+        expect(prepared).toEqual([])
+      } else {
+        expect(await result).toBe(accountB.managedHomePath)
+        expect(prepared).toEqual(['B'])
+      }
+    }
+  )
+
+  it.each(['selection', 'sharing', 'auth', 'unchanged'])(
+    'checks the pinned account after the readiness await (%s)',
+    async (change) => {
+      const home = join(testState.userDataDir, 'A')
+      const account = createCodexAccountRecord('A', 'a@synthetic.test', 'A', home)
+      const resolved = { kind: 'owned' as const, homePath: home }
+      let selected: CodexManagedAccount | null = account
+      let shared = true
+      const result = prepareHostManagedAccountLaunch({
+        options: { assertHome: () => {}, reusePreparedLaunch: true },
+        sharedBefore: true,
+        initialStableHome: {
+          authHome: home,
+          authEpochBefore: codexReplayAuthEpochForHome(home),
+          homePath: home,
+          selfContained: { account, resolved }
+        },
+        getSelfContainedAccount: () => selected,
+        isHistoryShared: () => shared,
+        captureReadiness: () => async () => {
+          if (change === 'selection') {
+            selected = null
+          } else if (change === 'sharing') {
+            shared = false
+          } else if (change === 'auth') {
+            advancePinnedAuthEpoch(home)
+          }
+          return true
+        },
+        resolveSelfContainedHomeAsync: async () => resolved,
+        prepareManagedHome: async () => {
+          writeFileSync(join(testState.userDataDir, 'prepared'), home)
+          return home
+        }
+      })
+      if (change === 'unchanged') {
+        await expect(result).resolves.toBe(home)
+      } else {
+        await expect(result).rejects.toSatisfy(isLaunchAccountFenced)
+        expect(existsSync(join(testState.userDataDir, 'prepared'))).toBe(false)
+      }
+    }
+  )
+
+  it('refuses an owned-home launch when history loses readiness after its preparation attempt', async () => {
+    const account = createCodexAccountRecord(
+      'A',
+      'a@synthetic.test',
+      'A',
+      join(testState.userDataDir, 'A')
+    )
+    const exposedHomes: string[] = []
+    await expect(
+      prepareHostManagedAccountLaunch({
+        sharedBefore: true,
+        initialStableHome: null,
+        getSelfContainedAccount: () => account,
+        isHistoryShared: () => true,
+        captureReadiness: () => async () => false,
+        ensureHistoryPrepared: async () => {},
+        resolveSelfContainedHomeAsync: async () => ({
+          kind: 'owned',
+          homePath: account.managedHomePath
+        }),
+        prepareManagedHome: async () => {
+          exposedHomes.push(account.managedHomePath)
+          return account.managedHomePath
+        }
+      })
+    ).rejects.toThrow('selected store')
+    expect(exposedHomes).toEqual([])
   })
 })

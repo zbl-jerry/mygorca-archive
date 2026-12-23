@@ -1,6 +1,9 @@
-import { unlink } from 'node:fs/promises'
-import { join } from 'node:path'
-import { normalizeRuntimePathForComparison } from '../../../../shared/file-access/cross-platform-path'
+import { lstat, realpath, unlink } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import {
+  historyStoreIdentity,
+  isHistoryIndexPendingStoreCurrent
+} from './codex-history-store-state'
 import { isDefinitiveAbsence } from '../../../../shared/errors/definitive-filesystem-absence'
 import { healPendingCodexAccountThreads } from '../index/codex-account-session-index-heal'
 import { resolveCodexStoreRolloutCandidatePaths } from '../index/codex-session-index-heal-filter'
@@ -10,12 +13,36 @@ import { listCodexIndexPendingRollouts } from './codex-account-history-links'
 
 let stopping = false
 const hostHealsByPendingDir = new Map<string, Promise<void>>()
-const rerunRequested = new Set<string>()
+type HostHealRequest = {
+  pendingDir: string
+  storeHome: string
+  passes: { isPaused: () => boolean; started: () => number }
+}
+const pendingRequests = new Map<string, HostHealRequest>()
 // Stores whose last heal stopped or failed with work left; a later launch retries them.
 const incompleteHeals = new Set<string>()
 
+export class CodexHistoryPassProgress {
+  private active = 0
+  private generation = 0
+
+  readonly isPaused = (): boolean => this.active > 0
+  readonly started = (): number => this.generation
+
+  async run<Result>(job: () => Promise<Result>): Promise<Result> {
+    this.active += 1
+    this.generation += 1
+    try {
+      return await job()
+    } finally {
+      this.active -= 1
+      resumeHostCodexIndexHeals()
+    }
+  }
+}
+
 export function hasIncompleteHostCodexIndexHeal(pendingDir: string): boolean {
-  return incompleteHeals.has(normalizeRuntimePathForComparison(pendingDir))
+  return incompleteHeals.has(historyStoreIdentity(pendingDir))
 }
 
 /** Stops background index work at quit; settled rows and markers are kept. */
@@ -109,23 +136,85 @@ export function requestHostCodexIndexHeal(
   storeHome: string,
   passes: { isPaused: () => boolean; started: () => number }
 ): void {
+  const key = historyStoreIdentity(pendingDir)
+  if (stopping) {
+    return
+  }
+  pendingRequests.set(key, { pendingDir, storeHome, passes })
+  if (passes.isPaused()) {
+    incompleteHeals.add(key)
+  }
+  resumeHostCodexIndexHeals()
+}
+
+export function resumeHostCodexIndexHeals(): void {
+  if (stopping) {
+    return
+  }
+  for (const [key, request] of pendingRequests) {
+    if (!request.passes.isPaused() && !hostHealsByPendingDir.has(key)) {
+      pendingRequests.delete(key)
+      startHostCodexIndexHeal(key, request)
+    }
+  }
+}
+
+async function verifiedLegacyRollouts(request: HostHealRequest, scoped: Set<string>) {
+  const { pendingDir, storeHome, passes } = request
+  const legacy = join(dirname(pendingDir), 'index-pending')
+  const verified: string[] = []
+  if (!(await lstat(legacy).catch(() => null))?.isDirectory()) {
+    return verified
+  }
+  const names = await listCodexIndexPendingRollouts(legacy).catch(() => [])
+  for (const name of names) {
+    if (stopping || passes.isPaused()) {
+      break
+    }
+    const rollout = parseCodexRolloutThreadId(name)
+    if (!rollout || scoped.has(name)) {
+      continue
+    }
+    const paths = resolveCodexStoreRolloutCandidatePaths(storeHome, name, rollout.rolloutStamp)
+    for (const path of paths) {
+      if (!(await lstat(path).catch(() => null))?.isFile()) {
+        continue
+      }
+      const resolved = await realpath(path).catch(() => null)
+      if (resolved && historyStoreIdentity(resolved) === historyStoreIdentity(path)) {
+        verified.push(name)
+        break
+      }
+    }
+  }
+  return verified
+}
+
+function startHostCodexIndexHeal(key: string, request: HostHealRequest): void {
+  const { pendingDir, storeHome, passes } = request
   const { isPaused } = passes
-  const key = normalizeRuntimePathForComparison(pendingDir)
-  if (stopping || isPaused()) {
-    return
-  }
-  if (hostHealsByPendingDir.has(key)) {
-    rerunRequested.add(key)
-    return
-  }
   const startedAtRequest = passes.started()
-  const task = listCodexIndexPendingRollouts(pendingDir)
-    .then((rolloutNames) =>
-      healCodexIndexPendingRollouts({
+  const task = isHistoryIndexPendingStoreCurrent(pendingDir, storeHome)
+    .then(async (current) => {
+      if (!current) {
+        return false
+      }
+      const scoped = new Set(await listCodexIndexPendingRollouts(pendingDir))
+      const legacy = await verifiedLegacyRollouts(request, scoped)
+      if (legacy.length && !(await isHistoryIndexPendingStoreCurrent(pendingDir, storeHome))) {
+        return false
+      }
+      return healCodexIndexPendingRollouts({
         storeHome,
-        rolloutNames,
+        rolloutNames: [...scoped, ...legacy],
         clear: async (names) => {
+          if (!(await isHistoryIndexPendingStoreCurrent(pendingDir, storeHome))) {
+            throw new Error('Codex history repair no longer owns its pending directory')
+          }
           for (const name of names) {
+            if (!scoped.has(name)) {
+              continue
+            }
             await unlink(join(pendingDir, name)).catch((error: unknown) => {
               if (!isDefinitiveAbsence(error)) {
                 throw error
@@ -136,12 +225,17 @@ export function requestHostCodexIndexHeal(
         passStartedSince: () => passes.started() !== startedAtRequest,
         options: { shouldStop: isPaused }
       })
-    )
+    })
     .then((finished) => {
       if (finished) {
         incompleteHeals.delete(key)
       } else {
         incompleteHeals.add(key)
+        if (isPaused() || passes.started() !== startedAtRequest) {
+          if (!pendingRequests.has(key)) {
+            pendingRequests.set(key, request)
+          }
+        }
       }
     })
     .catch((error: unknown) => {
@@ -150,18 +244,21 @@ export function requestHostCodexIndexHeal(
     })
     .finally(() => {
       hostHealsByPendingDir.delete(key)
-      if (rerunRequested.delete(key)) {
-        requestHostCodexIndexHeal(pendingDir, storeHome, passes)
-      }
+      resumeHostCodexIndexHeals()
     })
   hostHealsByPendingDir.set(key, task)
 }
 
 export const _internals = {
+  waitForHeals: async (): Promise<void> => {
+    while (hostHealsByPendingDir.size) {
+      await Promise.all(hostHealsByPendingDir.values())
+    }
+  },
   reset: (): void => {
     stopping = false
     hostHealsByPendingDir.clear()
-    rerunRequested.clear()
+    pendingRequests.clear()
     incompleteHeals.clear()
   }
 }

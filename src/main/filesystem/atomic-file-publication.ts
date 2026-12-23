@@ -14,6 +14,8 @@ import { isDefinitiveAbsence } from '../../shared/errors/definitive-filesystem-a
 import { nodeFileContentsEqualSync } from '../../shared/file-content/node-file-content-equality'
 import { renameFileWithWindowsRetry } from '../../shared/file-write/windows-retry-file-operations'
 import { assertGuardedFileCurrent, recordGuardedPublication } from './concurrent-file-edit-guard'
+import type { GuardedFileOptions } from './atomic-file-publication-options'
+export type { GuardedFileOptions } from './atomic-file-publication-options'
 
 export function writeFileAtomically(
   targetPath: string,
@@ -26,7 +28,7 @@ export function writeFileAtomically(
     return true
   }
   let firstError: unknown
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     const tmpPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`
     try {
       writeFileSync(tmpPath, contents, { encoding: 'utf-8', mode: options?.mode })
@@ -37,39 +39,27 @@ export function writeFileAtomically(
       try {
         rmSync(tmpPath, { force: true })
       } catch (cleanupError) {
-        if (attempt === 0) {
-          throw cleanupError
-        }
+        throw attempt === 0 ? cleanupError : firstError
       }
-      if (attempt > 0) {
-        break
-      }
-      firstError = error
-      if (!isPermissionError(error) || process.platform !== 'win32') {
-        break
+      firstError ??= error
+      if (attempt > 0 || !isPermissionError(error) || process.platform !== 'win32') {
+        throw firstError
       }
       try {
         // Chromium can reset inherited userData ACLs after startup; repair the parent and retry once.
         grantDirAcl(dirname(targetPath))
       } catch {
         // Preserve the original write error when ACL repair fails.
-        break
+        throw firstError
       }
     }
   }
-  throw firstError
 }
-
-/**
- * `credential`: an earlier copy that conflicts with a recreated file is dropped as before, never
- * kept beside it. A login can be signed in again; a token left behind can outlive a logout.
- */
-export type GuardedFileOptions = { mode?: number; credential?: boolean }
 
 export function writeFileAtomicallyIfUnchanged(
   targetPath: string,
   expectedContents: string | null,
-  contents: string,
+  contents: string | Uint8Array,
   options?: GuardedFileOptions
 ): boolean {
   // Guarded recovery moves files through a held name; keep those passes eligible for retry.
@@ -118,11 +108,9 @@ export function removeFileAtomicallyIfUnchanged(
     }
     throw error
   }
-  let matched = false
   let removed = false
   try {
-    matched = nodeFileContentsEqualSync(heldPath, expectedContents)
-    if (matched) {
+    if (nodeFileContentsEqualSync(heldPath, expectedContents)) {
       rmSync(heldPath, { force: true })
       removed = true
     }
@@ -133,7 +121,7 @@ export function removeFileAtomicallyIfUnchanged(
       restoreMovedFileWithoutOverwrite(heldPath, targetPath, true, keep)
     }
   }
-  return matched && !existsSync(targetPath)
+  return removed && !existsSync(targetPath)
 }
 
 export function recoverInterruptedGuardedFileOperation(
@@ -229,51 +217,58 @@ export function getGuardedOperationHeldPath(targetPath: string): string {
 function attemptGuardedAtomicWrite(
   targetPath: string,
   expectedContents: string | null,
-  contents: string,
+  contents: string | Uint8Array,
   options?: GuardedFileOptions
 ): boolean {
   const keep = !options?.credential
   const tmpPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`
   const heldPath = getGuardedOperationHeldPath(targetPath)
+  const moveFile = (source: string, destination: string) =>
+    renameFileWithWindowsRetry(source, destination)
   restoreMovedFileWithoutOverwrite(heldPath, targetPath, true, keep)
-  let superseded = false
+  let journal: ReturnType<NonNullable<GuardedFileOptions['onStaged']>> | undefined
   // How the held file goes back once this attempt ends; null when nothing was held.
   let restoreHeld: boolean | null = null
   try {
     writeFileSync(tmpPath, contents, { encoding: 'utf-8', mode: options?.mode })
-    if (expectedContents === null) {
-      return publishHeldFile(tmpPath, targetPath)
-    }
-    try {
-      assertHardLinkPublicationSupported(tmpPath, targetPath)
-    } catch (error) {
-      // Why: \\wsl$ shares and FAT/exFAT have no hard links, so they go on to the rename path below.
-      if (!isHardLinkUnsupported(error)) {
+    journal = options?.onStaged?.(tmpPath, () => moveFile(tmpPath, `${tmpPath}.aborted`))
+    journal?.commit()
+    if (expectedContents !== null) {
+      try {
+        assertHardLinkPublicationSupported(tmpPath, targetPath)
+      } catch (error) {
+        // Why: \\wsl$ shares and FAT/exFAT have no hard links, so they go on to the rename path below.
+        if (!isHardLinkUnsupported(error)) {
+          throw error
+        }
+      }
+      try {
+        moveFile(targetPath, heldPath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          return false
+        }
         throw error
       }
-    }
-    try {
-      renameFileWithWindowsRetry(targetPath, heldPath)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (!nodeFileContentsEqualSync(heldPath, expectedContents)) {
+        restoreHeld = true
         return false
       }
-      throw error
-    }
-    if (!nodeFileContentsEqualSync(heldPath, expectedContents)) {
-      restoreHeld = true
-      return false
     }
     if (!publishHeldFile(tmpPath, targetPath)) {
       // Another writer's file supersedes the held one, even if it is deleted again meanwhile.
-      superseded = true
-      restoreHeld = false
+      restoreHeld = expectedContents === null ? null : false
       return false
     }
-    rmSync(heldPath, { force: true })
+    const completedJournal = journal
+    journal = undefined
+    completedJournal?.published?.()
+    if (expectedContents !== null) {
+      rmSync(heldPath, { force: true })
+    }
     return true
   } catch (error) {
-    restoreHeld = !superseded
+    restoreHeld = expectedContents === null ? null : true
     throw error
   } finally {
     try {
@@ -281,6 +276,7 @@ function attemptGuardedAtomicWrite(
         restoreMovedFileWithoutOverwrite(heldPath, targetPath, restoreHeld, keep)
       }
     } finally {
+      journal?.rollback()
       rmSync(tmpPath, { force: true })
     }
   }

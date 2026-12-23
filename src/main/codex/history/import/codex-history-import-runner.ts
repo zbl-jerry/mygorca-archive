@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
-import { normalizeRuntimePathForComparison } from '../../../../shared/file-access/cross-platform-path'
+import {
+  historyStoreIdentity,
+  resolveHistoryStoreState
+} from '../shared-store/codex-history-store-state'
 import type { GlobalSettings } from '../../../../shared/settings/global-settings-types'
 import { isCodexHistorySharedAcrossAccounts } from '../../../codex-accounts/runtime-home/routing/codex-history-sharing'
-import {
-  getOrcaUserDataPath,
-  getSystemCodexHomePath
-} from '../../configuration/homes/codex-home-paths'
+import { getSystemCodexHomePath } from '../../configuration/homes/codex-home-paths'
 import { resolveHostCodexSessionSourceHome } from '../rollouts/codex-session-source-home'
 import { isCodexAccountHistoryWorkStopping } from '../shared-store/codex-account-history-index'
 import { importCodexHistory } from './codex-history-import'
@@ -20,8 +19,6 @@ const PUBLISH_HEAL_DELAY_MS = 2_000
 const PUBLISH_HEAL_INTERVAL_MS = 60_000
 // Names this run's staged copies, so a sweep never removes one still to be published.
 const IMPORT_RUN_ID = randomUUID().replaceAll('-', '').slice(0, 12)
-const IMPORT_LEDGER_PATH = (): string =>
-  join(getOrcaUserDataPath(), 'codex-account-history', 'import-ledger.json')
 
 export type CodexHistoryImportSettings = Pick<
   GlobalSettings,
@@ -35,13 +32,10 @@ function resolveImportHome(settings: CodexHistoryImportSettings): string | null 
 }
 
 export type CodexHistoryImportHost = {
-  indexPendingDir: () => string
   /** Runs a publish job in the history queue as a pass, so the index heal waits for it. */
   publish: <T>(job: () => Promise<T>) => Promise<T>
   waitForLaunches: () => Promise<void>
-  requestIndexHeal: () => void
-  /** After an import finishes. */
-  imported: () => void
+  requestIndexHeal: (storeHome: string, indexPendingDir: string) => void
 }
 
 /**
@@ -55,8 +49,8 @@ export class CodexHistoryImportRunner {
   private readonly importedAt = new Map<string, number>()
   private importing: Promise<void> | null = null
   private importAgain = false
-  private publishHealTimer: ReturnType<typeof setTimeout> | undefined
-  private publishHealAt = -Infinity
+  private readonly publishHealTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly publishHealAt = new Map<string, number>()
 
   constructor(private readonly host: CodexHistoryImportHost) {}
 
@@ -89,46 +83,64 @@ export class CodexHistoryImportRunner {
     if (!importHome) {
       return
     }
-    const key = normalizeRuntimePathForComparison(importHome)
-    if (Date.now() - (this.importedAt.get(key) ?? -Infinity) < IMPORT_INTERVAL_MS) {
-      return
-    }
+    const selectedHome = getSystemCodexHomePath()
     try {
-      const copied = await importCodexHistory({
-        importHome,
-        storeHome: getSystemCodexHomePath(),
-        ledgerPath: IMPORT_LEDGER_PATH(),
-        indexPendingDir: this.host.indexPendingDir(),
-        runId: IMPORT_RUN_ID,
-        isCurrent: () =>
-          !isCodexAccountHistoryWorkStopping() && resolveImportHome(getSettings()) === importHome,
-        waitForLaunches: this.host.waitForLaunches,
-        publish: async (job) => {
-          const published = await this.host.publish(job)
-          this.healAfterPublishes()
-          return published
+      const { storeHome, ledgerPath, indexPendingDir } =
+        await resolveHistoryStoreState(selectedHome)
+      const heal = () => this.host.requestIndexHeal(storeHome, indexPendingDir)
+      const key = JSON.stringify([ledgerPath, historyStoreIdentity(importHome)])
+      if (Date.now() - (this.importedAt.get(key) ?? -Infinity) < IMPORT_INTERVAL_MS) {
+        return
+      }
+      try {
+        let retired = false
+        const copied = await importCodexHistory({
+          importHome,
+          storeHome,
+          ledgerPath,
+          indexPendingDir,
+          runId: IMPORT_RUN_ID,
+          isStoreCurrent: async () => {
+            const current = await resolveHistoryStoreState(selectedHome).catch(() => null)
+            retired ||=
+              !current ||
+              historyStoreIdentity(current.storeHome) !== historyStoreIdentity(storeHome)
+            return !retired
+          },
+          isCurrent: () =>
+            !retired &&
+            !isCodexAccountHistoryWorkStopping() &&
+            getSystemCodexHomePath() === selectedHome &&
+            resolveImportHome(getSettings()) === importHome,
+          waitForLaunches: this.host.waitForLaunches,
+          publish: async (job) => {
+            const published = await this.host.publish(job)
+            this.healAfterPublishes(indexPendingDir, heal)
+            return published
+          }
+        })
+        if (!retired && copied !== null) {
+          this.importedAt.set(key, Date.now())
         }
-      })
-      if (copied !== null) {
-        this.importedAt.set(key, Date.now())
+      } finally {
+        heal()
       }
     } catch (error) {
       console.warn('[codex-history-import] Importing Codex conversations failed:', error)
     }
-    this.host.imported()
   }
 
   // Indexes what was published once publishing pauses, so a later copy stuck on a frozen import
   // folder can't leave earlier conversations out of the index.
-  private healAfterPublishes(): void {
-    clearTimeout(this.publishHealTimer)
-    const wait = Math.max(
-      PUBLISH_HEAL_DELAY_MS,
-      this.publishHealAt + PUBLISH_HEAL_INTERVAL_MS - Date.now()
-    )
-    this.publishHealTimer = setTimeout(() => {
-      this.publishHealAt = Date.now()
-      this.host.requestIndexHeal()
+  private healAfterPublishes(indexPendingDir: string, heal: () => void): void {
+    clearTimeout(this.publishHealTimers.get(indexPendingDir))
+    const lastHeal = this.publishHealAt.get(indexPendingDir) ?? -Infinity
+    const wait = Math.max(PUBLISH_HEAL_DELAY_MS, lastHeal + PUBLISH_HEAL_INTERVAL_MS - Date.now())
+    const timer = setTimeout(() => {
+      this.publishHealTimers.delete(indexPendingDir)
+      this.publishHealAt.set(indexPendingDir, Date.now())
+      heal()
     }, wait)
+    this.publishHealTimers.set(indexPendingDir, timer)
   }
 }

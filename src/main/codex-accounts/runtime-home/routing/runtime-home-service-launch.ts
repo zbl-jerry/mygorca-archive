@@ -12,7 +12,10 @@ import { syncSystemConfigIntoManagedCodexHome } from '../../../codex/configurati
 import { normalizeRuntimePathForComparison } from '../../../../shared/file-access/cross-platform-path'
 import { normalizeCodexRuntimeSelection } from '../../account-management/runtime-selection'
 import type { CodexAccountSelectionTarget } from '../../../../shared/agent-accounts/codex/codex-selection-lane'
-import { hasCustomCodexHomeOverrideForLaunch } from '../../../codex/configuration/homes/codex-real-home-path'
+import {
+  assertMatchingCodexLaunchHome,
+  hasCustomCodexHomeOverrideForLaunch
+} from '../../../codex/configuration/homes/codex-real-home-path'
 import {
   markCodexSessionBackfillMarkerNeedsFullScan,
   markCodexSessionBackfillMarkerPending
@@ -37,30 +40,17 @@ import type { CodexHomeLaunchOptions } from '../runtime-home-service-types'
 export abstract class CodexRuntimeHomeLaunch extends CodexRuntimeHomeRouting {
   protected initializeLastSyncedState(): void {
     const settings = this.store.getSettings()
-    const activeAccount = this.getActiveAccount(
-      settings.codexManagedAccounts,
-      normalizeCodexRuntimeSelection(settings).host
-    )
+    const { host } = normalizeCodexRuntimeSelection(settings)
+    const activeAccount = this.getActiveAccount(settings.codexManagedAccounts, host)
     // WSL selection must not make cold-start reconciliation treat host auth as previously managed.
-    this.lastSyncedAccountId = this.getWslManagedHomePath(activeAccount)
-      ? null
-      : normalizeCodexRuntimeSelection(settings).host
+    this.lastSyncedAccountId = this.getWslManagedHomePath(activeAccount) ? null : host
   }
 
   /** Prepare the launch home without waiting for background history bridging. */
-  prepareForCodexLaunch(
+  async prepareForCodexLaunch(
     target?: CodexAccountSelectionTarget,
     launchEnv?: NodeJS.ProcessEnv,
     options?: CodexHomeLaunchOptions
-  ): Promise<string | null> {
-    return this.prepareForCodexLaunchInternal(target, launchEnv, options, false)
-  }
-
-  private async prepareForCodexLaunchInternal(
-    target?: CodexAccountSelectionTarget,
-    launchEnv?: NodeJS.ProcessEnv,
-    options?: CodexHomeLaunchOptions,
-    ensureHistoryPrepared = false
   ): Promise<string | null> {
     const assertStableHome = (): Promise<VerifiedStableHostLaunchHome | null> =>
       options?.assertHome
@@ -82,9 +72,8 @@ export abstract class CodexRuntimeHomeLaunch extends CodexRuntimeHomeRouting {
       const wslTarget = this.resolveWslDefaultTarget(target)
       const homePath = this.getWslCodexHomePathForSelection(wslTarget)
       this.startLegacyWslAuthDrain(wslTarget)
-      // No caller prepares a WSL launch synchronously; the async path awaits this sync.
+      await this.prepareWslAccountHistory(wslTarget, homePath)
       void this.syncWslConfigAndGlobalInstructionsForLaunch(wslTarget, homePath)
-      void this.prepareWslAccountHistory(wslTarget, homePath)
       return homePath
     }
     const hadSelfContainedAccount =
@@ -96,12 +85,11 @@ export abstract class CodexRuntimeHomeLaunch extends CodexRuntimeHomeRouting {
       initialStableHome,
       getSelfContainedAccount: () => this.getSelfContainedManagedHostAccount(),
       isHistoryShared: () => isCodexHistorySharedAcrossAccounts(this.store.getSettings()),
-      isPreparedForLaunch: (homePath, shared) =>
-        this.accountHistoryPasses.isPreparedForLaunch(homePath, shared),
-      ensureHistoryPrepared:
-        ensureHistoryPrepared && !options?.assertHome
-          ? (homePath) => this.prepareAccountHistory(homePath, { forLaunch: true })
-          : undefined,
+      captureReadiness: (home, shared) =>
+        this.accountHistoryPasses.captureLaunchReadiness(home, shared),
+      ensureHistoryPrepared: !options?.assertHome
+        ? (homePath) => this.prepareAccountHistory(homePath, { forLaunch: true })
+        : undefined,
       resolveSelfContainedHomeAsync: (account) =>
         this.resolveSelfContainedManagedHomeAsync(account),
       prepareManagedHome: (account, unavailable, deferConfigSync, assertHome, preResolved) =>
@@ -119,6 +107,7 @@ export abstract class CodexRuntimeHomeLaunch extends CodexRuntimeHomeRouting {
     if (options?.assertHome && hadSelfContainedAccount) {
       await assertStableHome()
     }
+    assertMatchingCodexLaunchHome(launchEnv)
     if (this.isHostSystemDefaultRealHomeSelected(launchEnv)) {
       // Null leaves CODEX_HOME uninjected; refresh the retired mirror only for retained panes.
       this.copyMirrorLoginIntoEmptySystemHome()
@@ -135,7 +124,7 @@ export abstract class CodexRuntimeHomeLaunch extends CodexRuntimeHomeRouting {
       return this.getRuntimeHomePath()
     }
     if (options?.deferConfigSync) {
-      options.deferConfigSync({
+      await options.deferConfigSync({
         runtimeHomePath: getOrcaManagedCodexHomePath(),
         systemHomePath: getSystemCodexHomePath()
       })
@@ -156,11 +145,13 @@ export abstract class CodexRuntimeHomeLaunch extends CodexRuntimeHomeRouting {
   }
 
   private resolveUntrustedManagedFallbackHomeReadOnly(env?: NodeJS.ProcessEnv): string | null {
+    assertMatchingCodexLaunchHome(env)
     // Predict launch's route after deselection while leaving the selection untouched.
     return hasCustomCodexHomeOverrideForLaunch(env) ? resolveOrcaManagedCodexHomePath() : null
   }
 
   private resolveNonManagedHostHomeReadOnly(env?: NodeJS.ProcessEnv): string | null {
+    assertMatchingCodexLaunchHome(env)
     // Avoid getRuntimeHomePath(), which creates the mirror directory.
     return this.isHostSystemDefaultRealHomeSelected(env) ? null : resolveOrcaManagedCodexHomePath()
   }
@@ -235,7 +226,7 @@ export abstract class CodexRuntimeHomeLaunch extends CodexRuntimeHomeRouting {
       })
       this.prepareAllAccountHistoryInBackground()
       this.importCodexHistoryInBackground()
-      return this.prepareForCodexLaunchInternal(target, launchEnv, options, true)
+      return this.prepareForCodexLaunch(target, launchEnv, options)
     }
     const wslTarget = this.resolveWslDefaultTarget(target)
     // A passive restore reaches this before its hold (#35813); the probe, drain, sync and bridge

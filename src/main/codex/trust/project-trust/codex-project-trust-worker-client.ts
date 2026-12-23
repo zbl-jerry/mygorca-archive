@@ -1,7 +1,10 @@
 import { getLaunchEnvValue } from '../../configuration/homes/codex-real-home-path'
 import { join } from 'node:path'
 import { WorkerThreadRequestQueue } from '../../../worker-threads/worker-thread-request-queue'
-import { getOrcaUserDataPath } from '../../configuration/homes/codex-home-paths'
+import {
+  getOrcaUserDataPath,
+  getSystemCodexHomePath
+} from '../../configuration/homes/codex-home-paths'
 import { runExclusivelyForCodexTrustConfig } from '../toml/codex-trust-config-mutation-queue'
 import { spawnCodexProjectTrustWorker } from './codex-project-trust-worker-spawn'
 import { getAntigravityTrustLedgerPath } from '../../../agent-launch/trust/antigravity-workspace-trust-ownership'
@@ -108,7 +111,8 @@ export type CodexHookPassOutcome = {
 export async function runCodexHookPassOnTrustWorker(
   pass: CodexHookPassWorkerRequest
 ): Promise<CodexHookPassOutcome> {
-  const response = await request((id) => ({ id, kind: 'hookPass', ...pass }))
+  const systemHomePath = pass.configMirror?.systemHomePath ?? getSystemCodexHomePath()
+  const response = await request((id) => ({ id, kind: 'hookPass', ...pass, systemHomePath }))
   const result: CodexHookPassWorkerResult = response.hookPass ?? {}
   return {
     effects: result.effects,
@@ -203,10 +207,7 @@ export async function codexHomeOverrideOffMain(
   ] as const) {
     env[key] = getLaunchEnvValue(launchEnv, key, process.platform)
   }
-  const response = await request((id) => ({ id, kind: 'homeOverride', env }))
+  const systemHome = getSystemCodexHomePath()
+  const response = await request((id) => ({ id, kind: 'homeOverride', env, systemHome }))
   return response.homeOverride !== false
-}
-
-export async function mirrorCodexResourcesOffMain(guard: NamedCodexHomeGuard): Promise<void> {
-  await request((id) => ({ id, kind: 'mirrorResources', guard }))
 }

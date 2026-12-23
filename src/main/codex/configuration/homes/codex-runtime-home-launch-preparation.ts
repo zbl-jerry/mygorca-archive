@@ -18,6 +18,8 @@ import { reconcileCodexHooksForLaunch } from '../../hooks/reconciliation/codex-h
 import { grantCodexSandboxReadOnManagedHome } from './codex-windows-sandbox-read-grant'
 import type { CodexLaunchConfigPreparation } from '../../hooks/installation/codex-hook-launch-preparation'
 import type { CodexSettingsPromotionHomes } from '../settings/config-settings-promotion'
+import { getSystemCodexHomePath } from './codex-home-paths'
+import { assertCodexLaunchSource } from '../settings/config-settings-baseline'
 import { syncSystemConfigIntoManagedCodexHome } from '../settings/codex-config-mirror'
 
 export function createCodexRuntimeHomeLaunchPreparation(deps: {
@@ -40,6 +42,7 @@ export function createCodexRuntimeHomeLaunchPreparation(deps: {
     }
     const verification: { check?: () => Promise<void> } = {}
     let mirrorHomes: CodexSettingsPromotionHomes | undefined
+    let syncResources: (() => void) | undefined
     let configComplete = false
     let configResult: { value: boolean } | { error: unknown } | undefined
     const configPreparation: CodexLaunchConfigPreparation = {
@@ -81,8 +84,9 @@ export function createCodexRuntimeHomeLaunchPreparation(deps: {
         reusePreparedLaunch: launchContext?.reusePreparedLaunch,
         deferConfigSync: launchContext?.reusePreparedLaunch
           ? undefined
-          : (homes) => {
+          : (homes, resources) => {
               mirrorHomes = homes
+              syncResources = resources
             }
       }
       let runtimeHomePath: string | null
@@ -106,10 +110,21 @@ export function createCodexRuntimeHomeLaunchPreparation(deps: {
         }
         await verification.check()
       } else {
+        options.onHistoryPrepared = (check) => {
+          verification.check = check
+          launchContext?.onVerified?.(check)
+        }
         runtimeHomePath = await runtimeHome.prepareForCodexLaunchAsync(target, launchEnv, options)
       }
       if (launchContext?.reusePreparedLaunch) {
         configComplete = true
+        if (runtimeHomePath && target?.runtime !== 'wsl') {
+          await assertCodexLaunchSource(
+            { runtimeHomePath, systemHomePath: getSystemCodexHomePath() },
+            configPreparation.guard?.systemHomeTarget
+          )
+        }
+        await verification.check?.()
         return runtimeHomePath
       }
       const launchesCodex = launchContext?.launchesCodex === true
@@ -211,6 +226,13 @@ export function createCodexRuntimeHomeLaunchPreparation(deps: {
           await verification.check()
         }
       }
+      if (mirrorHomes && (!configResult || 'error' in configResult || !configResult.value)) {
+        await assertCodexLaunchSource(mirrorHomes, configPreparation.guard?.systemHomeTarget)
+        if (targetAccount && !syncResources) {
+          throw launchAccountFencedError()
+        }
+        syncResources?.()
+      }
       if (runtimeHomePath !== null && target?.runtime !== 'wsl') {
         await grantCodexSandboxReadOnManagedHome(runtimeHomePath, {
           pollForMarker: launchContext?.pollWindowsSandboxMarker !== false
@@ -222,6 +244,7 @@ export function createCodexRuntimeHomeLaunchPreparation(deps: {
       return runtimeHomePath
     } finally {
       if (!targetAccount && !configComplete) {
+        await verification.check?.()
         configPreparation.run()
       }
     }

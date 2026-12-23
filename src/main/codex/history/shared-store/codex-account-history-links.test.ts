@@ -17,8 +17,10 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { zstdCompressSync } from 'node:zlib'
 import { spawnProcess } from '@orca/process-host'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { shareCodexAccountHistory, unshareCodexAccountHistory } from './codex-account-history-links'
+import { historyStoreGuard } from './codex-history-store-state'
+import { startCodexThreadLockProbe } from './codex-thread-writer-locks'
 
 const ROLLOUT = 'rollout-2026-11-14T10-00-00-0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b.jsonl'
 const OTHER = 'rollout-2026-11-14T11-00-00-0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c.jsonl'
@@ -66,8 +68,9 @@ function fixture(platform?: NodeJS.Platform) {
   }
   const pending = join(root, 'index-pending')
   const warnings: unknown[] = []
-  const share = () =>
+  const share = (assertStoreCurrent?: () => Promise<void>) =>
     shareCodexAccountHistory({
+      assertStoreCurrent,
       accountHome: account,
       storeHome: store,
       sqliteHome: store,
@@ -84,12 +87,170 @@ function fixture(platform?: NodeJS.Platform) {
   return { store, account, pending, warnings, share, unshare }
 }
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const root of roots.splice(0)) {
     rmSync(root, { recursive: true, force: true })
   }
 })
 
 describe('shareCodexAccountHistory', () => {
+  it('admits an unrelated store writer but refuses a writer in the private account', async () => {
+    const { account, store, share } = fixture()
+    const lock = '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c.lock'
+    vi.stubEnv('CODEX_HOME', store)
+    const { assertCurrent } = historyStoreGuard(store)
+    for (const home of [account, store]) {
+      const folder = join(home, 'thread-writer-locks')
+      mkdirSync(folder)
+      writeFileSync(join(folder, lock), '')
+    }
+    const releaseAccount = await holdThreadLock(join(account, 'thread-writer-locks', lock))
+    try {
+      expect(await share(assertCurrent)).toBe('busy')
+      expect(lstatSync(join(account, 'sessions')).isDirectory()).toBe(true)
+    } finally {
+      await releaseAccount()
+    }
+    const releaseStore = await holdThreadLock(join(store, 'thread-writer-locks', lock))
+    try {
+      expect(await share(assertCurrent)).toBe('shared')
+      expect(realpathSync(join(account, 'sessions'))).toBe(join(store, 'sessions'))
+    } finally {
+      await releaseStore()
+    }
+  })
+
+  it('restores only the unfinished directory after a store switch during the second merge', async () => {
+    const { account, store, pending, share } = fixture()
+    const archived = join(account, 'archived_sessions')
+    const next = `${store}-next`
+    mkdirSync(next)
+    mkdirSync(archived)
+    writeFileSync(join(account, 'sessions', DAY, ROLLOUT), 'active')
+    writeFileSync(join(archived, OTHER), 'private')
+    vi.stubEnv('CODEX_HOME', store)
+    const guard = historyStoreGuard(store)
+    await expect(
+      share(async () => {
+        if (existsSync(join(pending, OTHER))) {
+          vi.stubEnv('CODEX_HOME', next)
+        }
+        await guard.assertCurrent()
+      })
+    ).rejects.toThrow('selected Codex history store changed')
+    expect(realpathSync(join(account, 'sessions'))).toBe(join(store, 'sessions'))
+    expect(readFileSync(join(store, 'sessions', DAY, ROLLOUT), 'utf8')).toBe('active')
+    expect(lstatSync(archived).isDirectory()).toBe(true)
+    expect(readFileSync(join(archived, OTHER), 'utf8')).toBe('private')
+    expect(existsSync(`${archived}.orca-profile-merge`)).toBe(false)
+    expect(existsSync(join(store, 'archived_sessions', OTHER))).toBe(false)
+    expect(readdirSync(next)).toEqual([])
+  })
+
+  it('retracts both history links under writer coordination if publication loses the store', async () => {
+    const { account, store, pending } = fixture()
+    const alias = `${store}-selected`
+    const next = `${store}-next`
+    const archived = join(account, 'archived_sessions')
+    mkdirSync(next)
+    symlinkSync(store, alias, 'junction')
+    vi.stubEnv('CODEX_HOME', alias)
+    mkdirSync(archived)
+    writeFileSync(join(account, 'sessions', DAY, ROLLOUT), 'active')
+    writeFileSync(join(archived, ROLLOUT), 'private')
+    const guard = historyStoreGuard(store)
+    let blocked = false
+    const result = shareCodexAccountHistory({
+      accountHome: account,
+      storeHome: store,
+      indexPendingDir: pending,
+      sqliteHome: store,
+      platform: process.platform,
+      assertStoreCurrent: async () => {
+        if (existsSync(archived) && lstatSync(archived).isSymbolicLink()) {
+          const probe = await startCodexThreadLockProbe(
+            [join(account, 'thread-writer-locks')],
+            false
+          )
+          blocked = probe?.answer === 'unknown'
+          rmSync(alias)
+          symlinkSync(next, alias, 'junction')
+        }
+        await guard.assertCurrent()
+      },
+      onWarning: () => {}
+    })
+    await expect(result).rejects.toThrow('selected Codex history store changed')
+    expect(blocked).toBe(true)
+    expect(lstatSync(join(account, 'sessions')).isDirectory()).toBe(true)
+    expect(readFileSync(join(account, 'sessions', DAY, ROLLOUT), 'utf8')).toBe('active')
+    expect(existsSync(join(store, 'sessions', DAY, ROLLOUT))).toBe(false)
+    expect(lstatSync(archived).isDirectory()).toBe(true)
+    expect(readFileSync(join(archived, ROLLOUT), 'utf8')).toBe('private')
+    expect(existsSync(join(store, 'archived_sessions', ROLLOUT))).toBe(false)
+  })
+
+  it('restores the private directory if the selected store changes during the swap', async () => {
+    const { account, store, pending } = fixture()
+    const sessions = join(account, 'sessions')
+    writeFileSync(join(sessions, DAY, ROLLOUT), 'private')
+    const result = shareCodexAccountHistory({
+      accountHome: account,
+      storeHome: store,
+      indexPendingDir: pending,
+      sqliteHome: store,
+      platform: process.platform,
+      assertStoreCurrent: async () => {
+        if (existsSync(`${sessions}.orca-profile-merge`)) {
+          throw new Error('store changed')
+        }
+      },
+      onWarning: () => {}
+    })
+    await expect(result).resolves.toBe('private')
+    expect(lstatSync(sessions).isDirectory()).toBe(true)
+    expect(readFileSync(join(sessions, DAY, ROLLOUT), 'utf8')).toBe('private')
+    expect(existsSync(join(store, 'sessions', DAY, ROLLOUT))).toBe(false)
+  })
+
+  it('detaches the recorded store on switch and on unshare without moving its conversations', async () => {
+    const { account, store, pending, share, unshare } = fixture()
+    const next = `${store}-next`
+    writeFileSync(join(store, 'sessions', DAY, ROLLOUT), 'original')
+    expect(await share()).toBe('shared')
+    expect(
+      await shareCodexAccountHistory({
+        accountHome: account,
+        storeHome: next,
+        sqliteHome: next,
+        indexPendingDir: pending,
+        platform: process.platform,
+        onWarning: (error) => {
+          throw error
+        }
+      })
+    ).toBe('shared')
+    expect(realpathSync(join(account, 'sessions'))).toBe(join(next, 'sessions'))
+    expect(existsSync(join(next, 'sessions', DAY, ROLLOUT))).toBe(false)
+    expect(readFileSync(join(store, 'sessions', DAY, ROLLOUT), 'utf8')).toBe('original')
+    expect(await unshare()).toBe(true)
+    expect(lstatSync(join(account, 'sessions')).isSymbolicLink()).toBe(false)
+    expect(lstatSync(join(account, 'archived_sessions')).isSymbolicLink()).toBe(false)
+  })
+
+  it('detaches accessible history even when it cannot verify the prior store', async () => {
+    const { account, share, unshare, warnings } = fixture()
+    expect(await share()).toBe('shared')
+    const manifest = join(account, '.orca-history-cleanup.json')
+    rmSync(manifest)
+    mkdirSync(manifest)
+    expect(await unshare()).toBe(false)
+    expect(warnings.length).toBeGreaterThan(0)
+    expect(lstatSync(join(account, 'sessions')).isSymbolicLink()).toBe(false)
+    expect(lstatSync(join(account, 'archived_sessions')).isSymbolicLink()).toBe(false)
+    expect(readFileSync(join(account, 'config.toml'), 'utf8')).not.toContain('sqlite_home')
+  })
+
   it('links history into the store, keeps the store copy of a conflict and the login and memories private', async () => {
     const f = fixture()
     writeFileSync(join(f.store, 'sessions', DAY, ROLLOUT), 'store version\n')
@@ -414,6 +575,73 @@ describe('shareCodexAccountHistory', () => {
 })
 
 describe('unshareCodexAccountHistory', () => {
+  it('preserves the original store and pending detachment when a prior-store pass fails', async () => {
+    const { account, store, share, warnings } = fixture()
+    expect(await share()).toBe('shared')
+    const pending = join(account, '.orca-unshare-pending')
+    mkdirSync(pending)
+    const unshareNext = () =>
+      unshareCodexAccountHistory({
+        accountHome: account,
+        storeHome: `${store}-next`,
+        onWarning: (error) => warnings.push(error)
+      })
+    expect(await unshareNext()).toBe(false)
+    expect(existsSync(pending)).toBe(true)
+    expect(
+      JSON.parse(readFileSync(join(account, '.orca-history-cleanup.json'), 'utf8')).storeHome
+    ).toBe(store)
+    rmSync(pending, { recursive: true })
+    expect(await unshareNext()).toBe(true)
+    expect(lstatSync(join(account, 'sessions')).isSymbolicLink()).toBe(false)
+    expect(lstatSync(join(account, 'archived_sessions')).isSymbolicLink()).toBe(false)
+  })
+
+  it('does not settle unknown old-store links as private after an interrupted sharing pass', async () => {
+    const { account, store, share, unshare, warnings } = fixture()
+    expect(await share()).toBe('shared')
+    rmSync(join(account, '.orca-history-cleanup.json'))
+    expect(
+      await unshareCodexAccountHistory({
+        accountHome: account,
+        storeHome: `${store}-next`,
+        onWarning: (error) => warnings.push(error)
+      })
+    ).toBe(false)
+    expect(lstatSync(join(account, 'sessions')).isSymbolicLink()).toBe(true)
+    expect(realpathSync(join(account, 'sessions'))).toBe(join(store, 'sessions'))
+    expect(warnings.length).toBeGreaterThan(0)
+    expect(await unshare()).toBe(true)
+    expect(lstatSync(join(account, 'sessions')).isSymbolicLink()).toBe(false)
+  })
+
+  it('records store ownership before history links can be published', async () => {
+    const { account, store, share, warnings } = fixture()
+    mkdirSync(join(store, 'thread-writer-locks'))
+    symlinkSync(
+      join(store, 'thread-writer-locks'),
+      join(account, 'thread-writer-locks'),
+      'junction'
+    )
+    mkdirSync(join(account, '.orca-history-cleanup.json'))
+    await expect(share()).rejects.toThrow()
+    expect(lstatSync(join(account, 'sessions')).isSymbolicLink()).toBe(false)
+    expect(existsSync(join(account, 'archived_sessions'))).toBe(false)
+    writeFileSync(join(account, 'sessions', DAY, ROLLOUT), 'private after refusal')
+    expect(existsSync(join(store, 'sessions', DAY, ROLLOUT))).toBe(false)
+    rmSync(join(account, '.orca-history-cleanup.json'), { recursive: true })
+    expect(await share()).toBe('shared')
+    expect(warnings).toEqual([])
+    expect(
+      await unshareCodexAccountHistory({
+        accountHome: account,
+        storeHome: `${store}-next`,
+        onWarning: (error) => warnings.push(error)
+      })
+    ).toBe(true)
+    expect(lstatSync(join(account, 'sessions')).isSymbolicLink()).toBe(false)
+  })
+
   it('gives the home fresh private folders and sets its old databases aside', async () => {
     const f = fixture()
     writeFileSync(join(f.account, 'sessions', DAY, OTHER), 'shared earlier\n')

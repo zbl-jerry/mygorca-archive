@@ -8,11 +8,11 @@ export type NamedCodexHomeGuard = {
   account: CodexManagedAccount
   managedAccountsRoot: string
   systemHome: string
+  systemHomeTarget: string
 }
 
 export type CodexProjectTrustWorkerRequest =
-  | { id: number; kind: 'homeOverride'; env: NodeJS.ProcessEnv }
-  | { id: number; kind: 'mirrorResources'; guard: NamedCodexHomeGuard }
+  | { id: number; kind: 'homeOverride'; env: NodeJS.ProcessEnv; systemHome: string }
   | {
       id: number
       kind: 'grant'

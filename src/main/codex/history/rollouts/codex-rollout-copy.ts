@@ -40,17 +40,19 @@ export async function linkStagedRollout(
 export async function linkStagedRollout(
   temporaryPath: string,
   targetPath: string,
-  stillWanted: () => boolean
+  stillWanted: () => boolean,
+  isStoreCurrent?: () => Promise<boolean>
 ): Promise<'copied' | 'existing' | 'refused'>
 export async function linkStagedRollout(
   temporaryPath: string,
   targetPath: string,
   stillWanted?: () => boolean,
-  checkNamed?: () => Promise<void>
+  checkTarget?: () => Promise<boolean | void>
 ): Promise<'copied' | 'existing' | 'refused'> {
   for (let attempt = 0; ; attempt += 1) {
-    if (checkNamed) {
-      await checkNamed()
+    const current = checkTarget && (await checkTarget())
+    if (stillWanted && (current === false || !stillWanted())) {
+      return 'refused'
     }
     try {
       await link(temporaryPath, targetPath)
@@ -67,9 +69,6 @@ export async function linkStagedRollout(
         code === 'EPERM' &&
         (await clearDarwinFileFlags(temporaryPath))
       ) {
-        if (stillWanted && !stillWanted()) {
-          return 'refused'
-        }
         continue
       }
       // Node has no portable atomic rename-if-absent; refuse filesystems without hard links.

@@ -1,4 +1,7 @@
-import { assertNamedCodexHome } from '../../trust/project-trust/codex-project-trust-home-guard'
+import {
+  assertNamedCodexHome,
+  assertNamedCodexSource
+} from '../../trust/project-trust/codex-project-trust-home-guard'
 import type { NamedCodexHomeGuard } from '../../trust/project-trust/codex-project-trust-worker-protocol'
 import { join } from 'node:path'
 import { withHookPassEditGuard } from './codex-hook-pass-edit-guard'
@@ -7,6 +10,7 @@ import {
   type CapturedFileObservation,
   type ObservedFileContent
 } from '../../../filesystem/file-content-observation'
+import { codexHookPassHome } from '../../configuration/homes/codex-home-override'
 import { getSystemCodexHomePath } from '../../configuration/homes/codex-home-paths'
 import { getCodexSettingsBaselinePath } from '../../configuration/settings/config-settings-baseline'
 import type { CodexSettingsPromotionHomes } from '../../configuration/settings/config-settings-promotion'
@@ -29,6 +33,7 @@ export type CodexHookPassRequest =
   | { mode: 'mirror'; runtimeHomePath: string }
 
 export type CodexHookPassWorkerRequest = CodexHookPassRequest & {
+  systemHomePath?: string
   guard?: NamedCodexHomeGuard
   /** The launch's owed config mirror, run first as the main thread used to. */
   configMirror: CodexSettingsPromotionHomes | null
@@ -75,6 +80,7 @@ function guardedPaths(request: CodexHookPassWorkerRequest): string[] {
 function runOnce(request: CodexHookPassWorkerRequest): CodexHookPassWorkerResult {
   if (request.guard) {
     assertNamedCodexHome(request.guard)
+    assertNamedCodexSource(request.guard)
   }
   let config: CodexHookPassWorkerResult['config']
   if (request.configMirror) {
@@ -108,10 +114,13 @@ function writeEffects(request: CodexHookPassWorkerRequest): CodexHookPassEffects
 /** Redoes the whole pass when another writer changed a file it was editing; never publishes over it. */
 function runGuarded(request: CodexHookPassWorkerRequest): CodexHookPassWorkerResult {
   const paths = guardedPaths(request)
+  const { guard } = request
+  const checkSource = guard ? () => assertNamedCodexSource(guard) : undefined
   let conflict: string | null = null
   let last: CodexHookPassWorkerResult = {}
   for (let attempt = 0; attempt < PASS_ATTEMPTS; attempt++) {
-    const guarded = withHookPassEditGuard(paths, () => runOnce(request))
+    const guarded = withHookPassEditGuard(paths, () => runOnce(request), { checkSource })
+    checkSource?.()
     last = guarded.value
     conflict = guarded.conflict
     if (conflict === null) {
@@ -138,10 +147,13 @@ function runGuarded(request: CodexHookPassWorkerRequest): CodexHookPassWorkerRes
 export async function runCodexHookPassRequest(
   request: CodexHookPassWorkerRequest
 ): Promise<CodexHookPassWorkerResult> {
+  const home =
+    request.systemHomePath ?? request.configMirror?.systemHomePath ?? getSystemCodexHomePath()
+  const run = () => codexHookPassHome.run(home, () => runGuarded(request))
   if (!request.observation) {
-    return runGuarded(request)
+    return run()
   }
-  const observed = await withCapturedFileObservation(request.observation, () => runGuarded(request))
+  const observed = await withCapturedFileObservation(request.observation, run)
   return {
     ...observed.value,
     observation: { matches: observed.matches, files: observed.files }

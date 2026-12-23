@@ -16,8 +16,7 @@ import { lstat, stat } from 'node:fs/promises'
 import { isDefinitiveAbsence } from '../../../../shared/errors/definitive-filesystem-absence'
 import {
   codexHomeOverrideOffMain,
-  guardCodexHomeWrites,
-  mirrorCodexResourcesOffMain
+  guardCodexHomeWrites
 } from '../../../codex/trust/project-trust/codex-project-trust-worker-client'
 import type { NamedCodexHomeGuard } from '../../../codex/trust/project-trust/codex-project-trust-worker-protocol'
 import { join } from 'node:path'
@@ -28,6 +27,7 @@ import { launchAccountFencedError } from '../../../native-chat/agent-session-wir
 import type { TargetAccount } from '../../../runtime/agent-session/launch/structured-agent-account-route'
 import { validAccountId } from '../../../runtime/agent-session/records/agent-session-account-move'
 import { getSystemCodexHomePath } from '../../../codex/configuration/homes/codex-home-paths'
+import { resolvePromotionWriteTargetAsync } from '../../../codex/configuration/settings/config-settings-promotion-write-target'
 import {
   codexAuthIdentityCurrent,
   codexReplayAuthEpochForHome
@@ -88,7 +88,7 @@ export async function prepareNamedCodexLaunchHome(
     settings: () => GlobalSettings
     resolve: (account: CodexManagedAccount) => Promise<CodexSelfContainedManagedHomeResolution>
     managedAccountsRoot: string
-    prepared: (home: string, shared: boolean) => boolean
+    captureReadiness: (home: string, shared: boolean) => () => Promise<boolean>
     prepareHistory: (home: string, shared: boolean, check: () => Promise<void>) => Promise<void>
   }
 ): Promise<string | null> {
@@ -103,6 +103,8 @@ export async function prepareNamedCodexLaunchHome(
   const result = account ? home : null
   requireLaunch(!parseWslUncPath(home))
   const epoch = codexReplayAuthEpochForHome(home)
+  const sourceTarget = async () => (await resolvePromotionWriteTargetAsync(system)).path
+  const systemHomeTarget = await sourceTarget()
   const auth = join(home, 'auth.json')
   const check = () => {
     const current = deps.settings()
@@ -124,12 +126,18 @@ export async function prepareNamedCodexLaunchHome(
   }
   const guard = account
     ? guardCodexHomeWrites(
-        { account, systemHome: system, managedAccountsRoot: deps.managedAccountsRoot },
+        {
+          account,
+          systemHome: system,
+          systemHomeTarget,
+          managedAccountsRoot: deps.managedAccountsRoot
+        },
         check
       )
     : undefined
   const verifyOwnership = async () => {
     check()
+    requireLaunch((await sourceTarget()) === systemHomeTarget)
     if (account) {
       const resolved = await deps.resolve(account)
       requireLaunch(resolved.kind === 'owned' && resolved.homePath === home)
@@ -167,6 +175,8 @@ export async function prepareNamedCodexLaunchHome(
     return contents && hasStoredCodexSubscription(contents) ? readCodexAuthIdentity(contents) : null
   }
   const initialSystemLogin = account ? null : await systemLogin()
+  let historyReady =
+    account && options.reusePreparedLaunch ? deps.captureReadiness(home, shared) : undefined
   const recheck = async (path: string | null = result) => {
     requireLaunch(path === result)
     check()
@@ -175,7 +185,7 @@ export async function prepareNamedCodexLaunchHome(
     if (account) {
       const contents = await readLogin()
       requireLaunch(contents && matchesNamedCodexLogin(contents, account))
-      requireLaunch(!options.reusePreparedLaunch || deps.prepared(home, shared))
+      requireLaunch(!historyReady || (await historyReady()))
     } else {
       const login = await systemLogin()
       requireLaunch(
@@ -198,11 +208,15 @@ export async function prepareNamedCodexLaunchHome(
     requireLaunch(options.deferConfigSync)
     check()
     await deps.prepareHistory(home, shared, recheck)
+    historyReady = deps.captureReadiness(home, shared)
     await verify()
     check()
-    await mirrorCodexResourcesOffMain(guard)
+    await options.deferConfigSync({
+      runtimeHomePath: home,
+      systemHomePath: system,
+      syncResources: true
+    })
     await recheck()
-    options.deferConfigSync({ runtimeHomePath: home, systemHomePath: system })
   }
   options.onVerified?.(recheck, guard)
   return result

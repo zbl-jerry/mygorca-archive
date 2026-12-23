@@ -1,8 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installFakeAppEnvironment } from '../../../../../config/scripts/test-runtime/environment/vitest-host-ports-setup'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import type { Store } from '../../../persistence/loading-store/store'
+import { codexHomeStateFile } from '../../../codex/configuration/homes/codex-home-state'
 import { createSettings } from '../runtime-home-settings-test-fixtures'
 import {
   createCodexAccountRecord,
@@ -13,6 +22,7 @@ import {
   getRuntimeCodexHomePath,
   getSharedRuntimeAuthProvenancePath,
   getSystemCodexAuthPath,
+  getSystemCodexHomePath,
   setupRuntimeHomeTest,
   teardownRuntimeHomeTest,
   testState
@@ -101,17 +111,7 @@ describe('CodexRuntimeHomeService', () => {
     const managedHomePath = createManagedAuth(testState.userDataDir, 'account-1', managedAuth)
     const settings = createSettings({
       codexManagedAccounts: [
-        {
-          id: 'account-1',
-          email: 'user@example.com',
-          managedHomePath,
-          providerAccountId: 'acct-1',
-          workspaceLabel: null,
-          workspaceAccountId: 'acct-1',
-          createdAt: 1,
-          updatedAt: 1,
-          lastAuthenticatedAt: 1
-        }
+        createCodexAccountRecord('account-1', 'user@example.com', 'acct-1', managedHomePath)
       ],
       activeCodexManagedAccountId: 'account-1'
     })
@@ -126,24 +126,153 @@ describe('CodexRuntimeHomeService', () => {
     expect(existsSync(runtimeAuthPath)).toBe(false)
   })
 
-  it('repairs a corrupt system-default snapshot from the live ~/.codex auth on deselect', async () => {
+  it('never restores the previous home’s credentials into an empty custom home', async () => {
+    const store = asStore(createStore(createSettings()))
+    const { CodexRuntimeHomeService } = await import('../../runtime-home-service')
+    const auth = createCodexAuthJson('first@example.com', 'acct-1', 'first')
+    writeFileSync(getSystemCodexAuthPath(), auth)
+    writeFileSync(join(getSystemCodexHomePath(), 'config.toml'), 'approval_policy = "never"\n')
+    const service = new CodexRuntimeHomeService(store)
+    const first = await service.prepareForCodexLaunch()
+    expect(readFileSync(getRuntimeCodexAuthPath(), 'utf8')).toBe(auth)
+    const config = join(getRuntimeCodexHomePath(), 'config.toml')
+    writeFileSync(config, 'approval_policy = "on-request"\n')
+    const second = join(testState.fakeHomeDir, 'second')
+    const env = { CODEX_HOME: second }
+    await expect(service.prepareForCodexLaunch(undefined, env)).rejects.toThrow(/CODEX_HOME/)
+    expect(() => service.resolveHostCodexHomePathForLaunchReadOnly(env)).toThrow(/CODEX_HOME/)
+    expect(() => service.resolveHostCodexHomePathForLaunchReadOnlyNonBlocking(env)).toThrow(
+      /CODEX_HOME/
+    )
+
+    process.env.CODEX_HOME = second
+    mkdirSync(second)
+    const next = await new CodexRuntimeHomeService(store).prepareForCodexLaunch()
+    expect(next).toBe(getRuntimeCodexHomePath())
+    expect(next).not.toBe(first)
+    expect(existsSync(getRuntimeCodexAuthPath())).toBe(false)
+    const nextConfig = join(getRuntimeCodexHomePath(), 'config.toml')
+    if (existsSync(nextConfig)) {
+      expect(readFileSync(nextConfig, 'utf8')).not.toContain('approval_policy')
+    }
+    expect(readFileSync(config, 'utf8')).toBe('approval_policy = "on-request"\n')
+  })
+
+  it('blocks a managed launch while edits belong to another home and refreshes owned instructions on switch', async () => {
+    const home = createManagedAuth(
+      testState.userDataDir,
+      'a',
+      createCodexAuthJson('a@example.com', 'a', 'token')
+    )
+    const store = asStore(
+      createStore(
+        createSettings({
+          codexManagedAccounts: [createCodexAccountRecord('a', 'a@example.com', 'a', home)],
+          activeCodexManagedAccountId: 'a',
+          activeCodexManagedAccountIdsByRuntime: { host: 'a', wsl: {} }
+        })
+      )
+    )
+    const { CodexRuntimeHomeService } = await import('../../runtime-home-service')
+    const service = new CodexRuntimeHomeService(store)
+    const first = getSystemCodexHomePath()
+    const second = join(testState.fakeHomeDir, 'second')
+    mkdirSync(second)
+    mkdirSync(join(home, '.orca-resource-copies', 'AGENTS.md.json'), { recursive: true })
+    writeFileSync(join(first, 'AGENTS.md'), 'first')
+    writeFileSync(join(second, 'AGENTS.md'), 'second')
+    writeFileSync(join(first, 'config.toml'), 'approval_policy = "on-request"\n')
+    expect(await service.prepareForCodexLaunch()).toBe(home)
+    expect(readFileSync(join(home, 'AGENTS.md'), 'utf8')).toBe('first')
+    if (lstatSync(join(home, 'AGENTS.md')).isSymbolicLink()) {
+      // Simulate an installation that predates per-link markers.
+      rmSync(join(home, '.orca-resource-copies', 'AGENTS.md.json'))
+    }
+    writeFileSync(join(home, 'config.toml'), 'approval_policy = "never"\n')
+    process.env.CODEX_HOME = second
+    await expect(service.prepareForCodexLaunch()).rejects.toThrow(/CODEX_HOME/)
+    expect(readFileSync(join(home, 'AGENTS.md'), 'utf8')).toBe('first')
+    expect(readFileSync(join(home, 'config.toml'), 'utf8')).toContain('"never"')
+    process.env.CODEX_HOME = first
+    await service.prepareForCodexLaunch()
+    process.env.CODEX_HOME = second
+    expect(await service.prepareForCodexLaunch()).toBe(home)
+    expect(readFileSync(join(home, 'AGENTS.md'), 'utf8')).toBe('second')
+    expect(readFileSync(join(home, 'config.toml'), 'utf8')).not.toContain('"never"')
+    rmSync(join(first, 'AGENTS.md'))
+    process.env.CODEX_HOME = first
+    await service.prepareForCodexLaunch()
+    expect(existsSync(join(home, 'AGENTS.md'))).toBe(false)
+    writeFileSync(join(home, 'AGENTS.md'), 'private')
+    process.env.CODEX_HOME = second
+    await service.prepareForCodexLaunch()
+    expect(readFileSync(join(home, 'AGENTS.md'), 'utf8')).toBe('private')
+  })
+
+  it('refuses a private-history launch until an unrecorded previous store is detached', async () => {
+    const home = createManagedAuth(
+      testState.userDataDir,
+      'history-account',
+      createCodexAuthJson('history@example.com', 'history', 'token')
+    )
+    const first = getSystemCodexHomePath()
+    process.env.CODEX_HOME = first
+    const store = createStore(
+      createSettings({
+        codexShareHistoryAcrossAccounts: true,
+        codexManagedAccounts: [
+          createCodexAccountRecord('history-account', 'history@example.com', 'history', home)
+        ],
+        activeCodexManagedAccountId: 'history-account',
+        activeCodexManagedAccountIdsByRuntime: { host: 'history-account', wsl: {} }
+      })
+    )
+    const { CodexRuntimeHomeService } = await import('../../runtime-home-service')
+    const service = new CodexRuntimeHomeService(asStore(store))
+    await service.prepareAccountHistory(home, { forLaunch: true })
+    rmSync(join(home, '.orca-history-cleanup.json'))
+    store.updateSettings({ codexShareHistoryAcrossAccounts: false })
+    process.env.CODEX_HOME = join(testState.fakeHomeDir, 'next-store')
+    await expect(service.prepareForCodexLaunch()).rejects.toThrow('private history')
+    await expect(service.prepareForCodexLaunchAsync()).rejects.toThrow('private history')
+    await expect(service.prepareAccountHistoryForPinnedHome(home)).rejects.toThrow(
+      'private history'
+    )
+    expect(lstatSync(join(home, 'sessions')).isSymbolicLink()).toBe(true)
+    process.env.CODEX_HOME = first
+    expect(await service.prepareForCodexLaunchAsync()).toBe(home)
+    expect(lstatSync(join(home, 'sessions')).isSymbolicLink()).toBe(false)
+    expect(lstatSync(join(home, 'archived_sessions')).isSymbolicLink()).toBe(false)
+    await expect(service.prepareAccountHistoryForPinnedHome(home)).resolves.toBeUndefined()
+  })
+
+  it('keeps a runtime logout with its home when two homes have identical logins', async () => {
+    const store = asStore(createStore(createSettings()))
+    const { CodexRuntimeHomeService } = await import('../../runtime-home-service')
+    const auth = createCodexAuthJson('same@example.com', 'acct-1', 'same')
+    writeFileSync(getSystemCodexAuthPath(), auth)
+    const service = new CodexRuntimeHomeService(store)
+    rmSync(getRuntimeCodexAuthPath())
+    service.syncForCurrentSelection()
+    const second = join(testState.fakeHomeDir, 'second')
+    mkdirSync(second)
+    writeFileSync(join(second, 'auth.json'), auth)
+    process.env.CODEX_HOME = second
+    service.syncForCurrentSelection()
+    expect(readFileSync(getRuntimeCodexAuthPath(), 'utf8')).toBe(auth)
+    process.env.CODEX_HOME = getSystemCodexHomePath()
+    service.syncForCurrentSelection()
+    expect(existsSync(getRuntimeCodexAuthPath())).toBe(false)
+  })
+
+  it('repairs a corrupt system-default snapshot from the current system home on deselect', async () => {
     const runtimeAuthPath = getRuntimeCodexAuthPath()
     writeFileSync(getSystemCodexAuthPath(), '{"account":"system"}\n', 'utf-8')
     const managedAuth = createCodexAuthJson('user@example.com', 'acct-1', 'managed')
     const managedHomePath = createManagedAuth(testState.userDataDir, 'account-1', managedAuth)
     const settings = createSettings({
       codexManagedAccounts: [
-        {
-          id: 'account-1',
-          email: 'user@example.com',
-          managedHomePath,
-          providerAccountId: 'acct-1',
-          workspaceLabel: null,
-          workspaceAccountId: 'acct-1',
-          createdAt: 1,
-          updatedAt: 1,
-          lastAuthenticatedAt: 1
-        }
+        createCodexAccountRecord('account-1', 'user@example.com', 'acct-1', managedHomePath)
       ],
       activeCodexManagedAccountId: null
     })
@@ -157,7 +286,7 @@ describe('CodexRuntimeHomeService', () => {
     const snapshotPath = join(
       testState.userDataDir,
       'codex-runtime-home',
-      'system-default-auth.json'
+      codexHomeStateFile(getSystemCodexHomePath(), 'system-default-auth')
     )
     writeFileSync(snapshotPath, '{not valid json', 'utf-8')
     settings.activeCodexManagedAccountId = null

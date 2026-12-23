@@ -28,7 +28,7 @@ beforeEach(() => {
       vi.stubEnv(key, undefined)
     }
   }
-  vi.stubEnv('CODEX_HOME', '')
+  vi.stubEnv('CODEX_HOME', getSystemCodexHomePath())
   installFakeAppEnvironment({ getPath: () => testState.userDataDir })
 })
 afterEach(() => {
