@@ -26,7 +26,8 @@ function batchStep() {
         app,
         at: batchTarget(),
         button: z.enum(['left', 'right', 'middle']).optional(),
-        count: z.number().int().positive().optional(),
+        // The helper clicks at most three times; more must fail here, before any step runs.
+        count: z.number().int().positive().max(3).optional(),
         hold: z.array(z.string().min(1)).max(4).optional()
       })
       .strict(),

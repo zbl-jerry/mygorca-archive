@@ -61,15 +61,11 @@ export function createComputerBatchApprovals(options: {
     if (!canSeal()) {
       return
     }
-    try {
-      const sealed = secrets.encryptString(JSON.stringify(next)).toString('base64')
-      await mkdir(dirname(filePath), { recursive: true })
-      const staged = `${filePath}.${process.pid}.tmp`
-      await writeFile(staged, `${ENVELOPE_PREFIX}${sealed}`, { mode: 0o600 })
-      await rename(staged, filePath)
-    } catch {
-      // The approval still holds until Orca quits.
-    }
+    const sealed = secrets.encryptString(JSON.stringify(next)).toString('base64')
+    await mkdir(dirname(filePath), { recursive: true })
+    const staged = `${filePath}.${process.pid}.tmp`
+    await writeFile(staged, `${ENVELOPE_PREFIX}${sealed}`, { mode: 0o600 })
+    await rename(staged, filePath)
   }
 
   const current = (): Promise<ComputerBatchApprovedApp[]> => (apps ??= load())
@@ -77,20 +73,38 @@ export function createComputerBatchApprovals(options: {
   const change = async (
     edit: (known: ComputerBatchApprovedApp[]) => ComputerBatchApprovedApp[]
   ): Promise<void> => {
-    const next = edit(await current())
-    apps = Promise.resolve(next)
+    const known = await current()
+    const next = Promise.resolve(edit(known))
+    apps = next
     // One write at a time, in the order the changes were made.
-    lastWrite = lastWrite.then(() => persist(next))
-    await lastWrite
+    const write = lastWrite.then(async () => persist(await next))
+    lastWrite = write.catch(() => {})
+    try {
+      await write
+    } catch (error) {
+      // The list must keep saying what the file on disk will say after a restart.
+      if (apps === next) {
+        apps = Promise.resolve(known)
+      }
+      throw error
+    }
   }
 
   return {
     list: async () => [...(await current())],
-    grant: (app) =>
-      change((known) => [
+    grant: async (app) => {
+      const allowed = { bundleId: app.bundleId, name: app.name }
+      const add = (known: ComputerBatchApprovedApp[]): ComputerBatchApprovedApp[] => [
         ...known.filter((other) => other.bundleId !== app.bundleId),
-        { bundleId: app.bundleId, name: app.name }
-      ]),
+        allowed
+      ]
+      try {
+        await change(add)
+      } catch {
+        // Not saved: the user's Allow still holds until Orca quits.
+        apps = Promise.resolve(add(await current()))
+      }
+    },
     revoke: (bundleId) => change((known) => known.filter((other) => other.bundleId !== bundleId))
   }
 }

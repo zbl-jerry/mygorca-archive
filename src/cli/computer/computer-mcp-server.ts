@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
-import type {
-  ComputerBatchRequest,
-  ComputerBatchResult,
-  ComputerBatchStep
+import {
+  COMPUTER_BATCH_REQUEST_TIMEOUT_MS,
+  type ComputerBatchRequest,
+  type ComputerBatchResult,
+  type ComputerBatchStep
 } from '../../shared/computer/computer-batch-types'
 import { readOrcaCliVersion } from '../cli-version'
 import type { RuntimeClient } from '../runtime/client'
@@ -75,12 +76,16 @@ export async function runComputerMcpServer(options: {
     const runId = randomUUID()
     running.set(id, runId)
     try {
-      const response = await client.call<ComputerBatchResult>('computer.runSteps', {
-        ...request,
-        runId,
-        session
-      })
+      const response = await client.call<ComputerBatchResult>(
+        'computer.runSteps',
+        { ...request, runId, session },
+        { timeoutMs: COMPUTER_BATCH_REQUEST_TIMEOUT_MS }
+      )
       return response.result
+    } catch (error) {
+      // Why: a batch the caller gave up on must not go on, or run later when the user answers.
+      void stop(runId)
+      throw error
     } finally {
       running.delete(id)
     }
@@ -121,6 +126,13 @@ export async function runComputerMcpServer(options: {
           isError: true
         }
       }
+      // Declined, stopped or held back before the read: nothing was observed.
+      if (!result.state && (result.stoppedAt !== undefined || result.interrupted !== undefined)) {
+        return {
+          content: [{ type: 'text', text: result.stateNote ?? `Stopped: ${result.interrupted}` }],
+          isError: true
+        }
+      }
       const image = result.state?.image
       return {
         content: [
@@ -147,7 +159,10 @@ export async function runComputerMcpServer(options: {
         ...(after ? { after } : {})
       }
       const result = await runBatch(id, request)
-      return { content: batchContent(request, result), isError: result.stoppedAt !== undefined }
+      return {
+        content: batchContent(request, result),
+        isError: result.stoppedAt !== undefined || result.interrupted === 'user_stop'
+      }
     }
     return {
       content: [{ type: 'text', text: `Unknown tool ${String(params.name)}` }],

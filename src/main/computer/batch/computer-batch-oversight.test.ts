@@ -7,11 +7,15 @@ import type {
   ComputerBatchRun
 } from '../../../shared/computer/computer-batch-types'
 import type { SecretStore } from '../../../shared/secure-storage/secret-store'
-import { createComputerBatchApprovalPrompt } from './computer-batch-approval-prompt'
+import {
+  createComputerBatchApprovalPrompt,
+  type ComputerBatchApprovalPrompt
+} from './computer-batch-approval-prompt'
 import { createComputerBatchApprovals } from './computer-batch-approvals'
 import {
   runOverseenComputerBatch,
   setComputerBatchOversight,
+  stopComputerBatchRun,
   type ComputerBatchOversight
 } from './computer-batch-oversight'
 
@@ -78,14 +82,25 @@ describe('step batch approval', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  type Question = { id: number; answer(allow: boolean): boolean; cancel(): boolean }
+
   // The desktop's oversight without its window: the same store and prompt, answered by `user`.
-  function desk(user: (prompt: ReturnType<typeof createComputerBatchApprovalPrompt>) => void) {
+  function desk(user: (question: Question, prompt: ComputerBatchApprovalPrompt) => void) {
     const approvals = createComputerBatchApprovals({ filePath, secrets: keychain() })
     const prompt = createComputerBatchApprovalPrompt({
       approvals,
       timeoutMs: TIMEOUT_MS,
       minAnswerMs: MIN_ANSWER_MS,
-      onChange: (pending) => pending && user(prompt)
+      onChange: (pending) =>
+        pending &&
+        user(
+          {
+            id: pending.id,
+            answer: (allow) => prompt.answer(pending.id, allow),
+            cancel: () => prompt.cancel()
+          },
+          prompt
+        )
     })
     const oversight: ComputerBatchOversight = {
       begin: () => {},
@@ -102,15 +117,25 @@ describe('step batch approval', () => {
   }
 
   it.each([
-    ['the user answers "Don\'t allow"', (prompt) => prompt.answer(false)],
+    ['the user answers "Don\'t allow"', (question) => question.answer(false)],
     ['the user does not answer', () => void vi.advanceTimersByTimeAsync(TIMEOUT_MS)],
-    ['the batch is stopped while asking', (prompt) => prompt.cancel()],
+    ['the batch is stopped while asking', (question) => question.cancel()],
     // An Allow that arrives before a person could have read the question.
     [
       'Allow arrives at once and nothing follows',
-      (prompt) => {
-        prompt.answer(true)
+      (question) => {
+        question.answer(true)
         void vi.advanceTimersByTimeAsync(TIMEOUT_MS)
+      }
+    ],
+    // The click was meant for the question before this one.
+    [
+      'Allow is for an earlier question',
+      (question, prompt) => {
+        void vi.advanceTimersByTimeAsync(MIN_ANSWER_MS).then(() => {
+          prompt.answer(question.id - 1, true)
+          void vi.advanceTimersByTimeAsync(TIMEOUT_MS)
+        })
       }
     ]
   ] as const)('runs nothing and stores nothing when %s', async (_case, user) => {
@@ -127,8 +152,8 @@ describe('step batch approval', () => {
   })
 
   it('runs and stores the app only after the user allows it, and asks again once it is removed', async () => {
-    const approvals = desk((prompt) => {
-      void vi.advanceTimersByTimeAsync(MIN_ANSWER_MS).then(() => prompt.answer(true))
+    const approvals = desk((question) => {
+      void vi.advanceTimersByTimeAsync(MIN_ANSWER_MS).then(() => question.answer(true))
     })
     const runs: ComputerBatchRun[] = []
 
@@ -145,6 +170,22 @@ describe('step batch approval', () => {
 
     await approvals.revoke(notes.bundleId)
     expect(await createComputerBatchApprovals({ filePath, secrets: keychain() }).list()).toEqual([])
+  })
+
+  it('runs nothing when the batch is stopped before the helper has it', async () => {
+    const approvals = desk(() => {})
+    await approvals.grant(notes)
+    const runs: ComputerBatchRun[] = []
+
+    const running = runOverseenComputerBatch({ ...request, runId: 'run-1' }, helper(runs))
+    // The helper has nothing to stop yet; the stop must still hold.
+    expect(await stopComputerBatchRun('another-run', async () => false)).toBe(false)
+    expect(await stopComputerBatchRun('run-1', async () => false)).toBe(true)
+    const result = await running
+
+    expect(runs).toEqual([])
+    expect(result.results).toEqual([])
+    expect(result.interrupted).toBe('user_stop')
   })
 
   it('refuses every batch on a host with nobody to ask', async () => {

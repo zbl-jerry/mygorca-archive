@@ -17,7 +17,8 @@ export type ComputerOverlayState = {
   highlight?: ComputerBatchRect
   /** Grows with every new target, so the same position can be highlighted twice. */
   targetSeq: number
-  approval?: { name: string }
+  /** `id` goes back with the answer, so it can only answer the question that was on screen. */
+  approval?: { id: number; name: string }
   /** False where no stop key is registered, so the overlay does not promise one. */
   stopKey: boolean
   /** The app's UI language, so the overlay page can load the same catalog. */
@@ -26,7 +27,7 @@ export type ComputerOverlayState = {
 
 export type ComputerOverlayAction =
   | { type: 'stop' }
-  | { type: 'approval'; allow: boolean }
+  | { type: 'approval'; id: number; allow: boolean }
   /** The pointer is over a control, so the window must take clicks instead of passing them through. */
   | { type: 'interactive'; value: boolean }
   /** The page is listening and wants the current state. */

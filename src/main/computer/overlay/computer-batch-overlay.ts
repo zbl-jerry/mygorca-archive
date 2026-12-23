@@ -1,9 +1,10 @@
 import { app, globalShortcut, systemPreferences } from 'electron'
 import { join } from 'node:path'
-import type {
-  ComputerBatchApprovalRequest,
-  ComputerBatchResult,
-  ComputerBatchStepEvent
+import {
+  COMPUTER_BATCH_APPROVAL_TIMEOUT_MS,
+  type ComputerBatchApprovalRequest,
+  type ComputerBatchResult,
+  type ComputerBatchStepEvent
 } from '../../../shared/computer/computer-batch-types'
 import {
   IDLE_COMPUTER_OVERLAY_STATE,
@@ -21,6 +22,7 @@ import {
 } from '../batch/computer-batch-approvals'
 import {
   setComputerBatchOversight,
+  stopComputerBatchRun,
   type ComputerBatchOversight
 } from '../batch/computer-batch-oversight'
 import { mainI18n } from '../../i18n/main-i18n'
@@ -36,8 +38,6 @@ import { ComputerOverlayWindow } from './computer-overlay-window'
 const STOP_KEY = 'Escape'
 // Long enough to read "Done" or "Stopped", short enough not to sit over the user's work.
 const LINGER_MS = 1200
-// Under the CLI's 60 s request timeout, so the agent gets the refusal instead of a transport error.
-const APPROVAL_TIMEOUT_MS = 45_000
 const APPROVAL_MIN_ANSWER_MS = 500
 // Why: a batch allowed to control Orca could press Allow on the next question itself.
 const OWN_BUNDLE_ID = /^com\.stablyai\.orca(\.|$)/
@@ -57,12 +57,14 @@ class ComputerBatchOverlay implements ComputerBatchOversight {
     this.prompt = createComputerBatchApprovalPrompt({
       // Why lazy: the profile path and the keychain are not ready when the overlay is installed.
       approvals: { grant: (allowed) => userApprovals().grant(allowed) },
-      timeoutMs: APPROVAL_TIMEOUT_MS,
+      timeoutMs: COMPUTER_BATCH_APPROVAL_TIMEOUT_MS,
       minAnswerMs: APPROVAL_MIN_ANSWER_MS,
       onChange: (pending) => {
         const next: ComputerOverlayState = { ...this.state, phase: pending ? 'asking' : 'running' }
         delete next.approval
-        this.show(pending ? { ...next, approval: { name: pending.name } } : next)
+        this.show(
+          pending ? { ...next, approval: { id: pending.id, name: pending.app.name } } : next
+        )
       }
     })
   }
@@ -79,7 +81,10 @@ class ComputerBatchOverlay implements ComputerBatchOversight {
     if (event.runId !== this.runId) {
       return
     }
-    this.window.cover(event.window)
+    // A keyboard step has no geometry; the overlay stays on the display of the last step that had one.
+    if (event.window) {
+      this.window.cover(event.window)
+    }
     this.show(overlayStateForStep(this.state, event, this.window.getArea()))
   }
 
@@ -105,8 +110,8 @@ class ComputerBatchOverlay implements ComputerBatchOversight {
     return this.prompt.ask(request)
   }
 
-  cancelApproval(): boolean {
-    return this.prompt.cancel()
+  cancelApproval(runId?: string): boolean {
+    return (runId === undefined || runId === this.runId) && this.prompt.cancel()
   }
 
   approvalPending(): boolean {
@@ -120,15 +125,18 @@ class ComputerBatchOverlay implements ComputerBatchOversight {
 
   private handleAction(action: ComputerOverlayAction): void {
     if (action.type === 'approval') {
-      this.prompt.answer(action.allow === true)
+      this.prompt.answer(action.id, action.allow === true)
     } else if (action.type === 'stop') {
       this.stop()
     }
   }
 
   private stop(): void {
-    if (!this.prompt.cancel() && this.runId) {
-      void callComputerSidecarCancelRun({ runId: this.runId }).catch(() => {})
+    const runId = this.runId
+    if (runId) {
+      void stopComputerBatchRun(runId, async () => {
+        return (await callComputerSidecarCancelRun({ runId })).cancelled
+      }).catch(() => {})
     }
   }
 

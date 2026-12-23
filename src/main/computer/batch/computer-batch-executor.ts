@@ -228,10 +228,14 @@ function batchState(
   tree: 'diff' | 'full' | 'none',
   baselines: ComputerTreeBaselines
 ): ComputerBatchState {
-  const applied = baselines.apply(
-    { session: request.session, worktree: request.worktree, treeDiff: tree === 'diff' },
-    raw
-  )
+  // Why not for 'none': a tree the caller never received must not become what the next diff is against.
+  const applied =
+    tree === 'none'
+      ? raw
+      : baselines.apply(
+          { session: request.session, worktree: request.worktree, treeDiff: tree === 'diff' },
+          raw
+        )
   const { snapshot, screenshot } = applied
   return {
     app: snapshot.app.name,

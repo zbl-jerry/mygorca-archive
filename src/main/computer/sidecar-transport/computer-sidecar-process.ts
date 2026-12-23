@@ -67,10 +67,16 @@ export class ComputerSidecarProcess {
 
   constructor(private readonly entryPath: string) {}
 
-  call(method: ComputerSidecarMethod, params: unknown): Promise<unknown> {
+  /** `admit` runs when the request reaches the front of the queue; a throw refuses it there. */
+  call(
+    method: ComputerSidecarMethod,
+    params: unknown,
+    admit?: () => Promise<void>
+  ): Promise<unknown> {
     this.clearIdleTimer()
     const generation = this.queueGeneration
-    const run = () => {
+    const run = async () => {
+      await admit?.()
       if (generation !== this.queueGeneration) {
         throw new RuntimeClientError(
           'accessibility_error',

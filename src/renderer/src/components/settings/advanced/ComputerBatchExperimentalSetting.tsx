@@ -4,6 +4,7 @@ import type { GlobalSettings } from '../../../../../shared/settings/global-setti
 import { Button } from '../../ui/button'
 import { Label } from '../../ui/label'
 import { Switch } from '../../ui/switch'
+import { isWebClientLocation } from '@/app-shell/platform/web-client-location'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { matchesSettingsSearch } from '../search/settings-search'
 import { SearchableSetting } from '../section-layout/SearchableSetting'
@@ -22,7 +23,8 @@ export function ComputerBatchExperimentalSetting({
   const t = useTranslate()
   const searchQuery = useAppStoreKey('settingsSearchQuery')
   const entry = getExperimentalSearchEntry().computerBatch
-  const visible = matchesSettingsSearch(searchQuery, [entry])
+  // Why not in the web client: the switch would only change the browser's copy, and the host decides.
+  const visible = !isWebClientLocation() && matchesSettingsSearch(searchQuery, [entry])
   const enabled = settings.experimentalComputerBatch === true
   const [approvedApps, setApprovedApps] = useState<ComputerBatchApprovedApp[]>([])
   useEffect(() => {

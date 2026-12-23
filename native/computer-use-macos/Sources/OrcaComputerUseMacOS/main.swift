@@ -394,10 +394,11 @@ final class Provider {
         // Why: the user approves apps one by one, so a batch touching an unapproved app runs nothing at all.
         let approved = params["approvedApps"]?.array.map { Set($0.compactMap(\.string)) }
         var approvalIdentities: [String: (key: String, name: String)?] = [:]
-        func unapproved(_ step: (method: String, params: [String: JSONValue])) -> [String: Any]? {
+        /// `fresh` resolves the app again: right before a step acts, the name must still mean the app that was checked.
+        func unapproved(_ step: (method: String, params: [String: JSONValue]), fresh: Bool) -> [String: Any]? {
             guard let approved, let query = step.params["app"]?.string else { return nil }
             let identity: (key: String, name: String)?
-            if let known = approvalIdentities[query] {
+            if !fresh, let known = approvalIdentities[query] {
                 identity = known
             } else {
                 identity = approvalIdentity(query, launching: step.method == "launchApp")
@@ -406,7 +407,7 @@ final class Provider {
             guard let identity, !approved.contains(identity.key) else { return nil }
             return ["name": identity.name, "bundleId": identity.key]
         }
-        if let needed = steps.lazy.compactMap(unapproved).first {
+        if let needed = steps.lazy.compactMap({ unapproved($0, fresh: false) }).first {
             return [
                 "results": [], "stoppedAt": 0, "needsApproval": needed,
                 "timings": ["stepMs": [], "settleMs": 0, "observeMs": 0, "totalMs": 0, "settled": true],
@@ -456,35 +457,36 @@ final class Provider {
                     throw ProviderError.screenLocked
                 }
                 // Checked again here: an earlier step can launch the app a later one names.
-                if let needed = unapproved(step) {
+                if let needed = unapproved(step, fresh: true) {
                     needsApproval = needed
                     throw ProviderError.coded("app_not_approved", "the user has not approved \(needed["name"] ?? "this app") for step batches; the steps before this one ran")
                 }
                 switch step.method {
                 case "getAppState":
-                    observed = try observe(params: step.params.merging(["noScreenshot": .bool(true)]) { _, replacement in replacement })
+                    // Why first: a step that fails must still be the one the final read looks at.
                     lastTarget = step.params
+                    observed = try observe(params: step.params.merging(["noScreenshot": .bool(true)]) { _, replacement in replacement })
                     stepMs.append(monotonicMilliseconds() - stepStarted)
                     results.append(result)
                     continue
                 case "launchApp":
+                    lastTarget = ["app": step.params["app"] ?? .null]
                     result["launch"] = try launchApp(params: step.params)
                     approvalIdentities.removeAll()
-                    lastTarget = ["app": step.params["app"] ?? .null]
                 case "wait":
+                    lastTarget = step.params
                     if try !waitStep(params: step.params, cancellation: cancellation) {
                         interrupted = "user_stop"
                     }
-                    lastTarget = step.params
                 default:
                     unfocusedTargetClick = nil
                     pressedToggle = nil
                     unconfirmedActionError = nil
+                    lastTarget = step.params
                     guard let action = try batchAction(step.method, step.params) else {
                         throw ProviderError.coded("invalid_argument", "unknown step method '\(step.method)'")
                     }
                     ranAction = true
-                    lastTarget = step.params
                     if let unconfirmed = unconfirmedActionError {
                         throw ProviderError.coded("accessibility_error", "AXUIElementPerformAction(\(unconfirmed.action)) answered with AXError \(unconfirmed.error.rawValue); it may still have taken effect, so the batch stopped here. Check the returned state before retrying.")
                     }

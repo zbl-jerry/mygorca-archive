@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import type {
-  ComputerBatchRequest,
-  ComputerBatchResult,
-  ComputerBatchStep,
-  ComputerCancelRunResult
+import {
+  COMPUTER_BATCH_REQUEST_TIMEOUT_MS,
+  type ComputerBatchRequest,
+  type ComputerBatchResult,
+  type ComputerBatchStep,
+  type ComputerCancelRunResult
 } from '../../shared/computer/computer-batch-types'
 import {
   getOptionalImageFormatFlag,
@@ -131,14 +132,22 @@ export const COMPUTER_BATCH_HANDLERS: Record<string, CommandHandler> = {
     process.once('SIGTERM', stop)
     try {
       const response = saveComputerBatchImage(
-        await client.call<ComputerBatchResult>('computer.runSteps', request)
+        await client
+          .call<ComputerBatchResult>('computer.runSteps', request, {
+            timeoutMs: COMPUTER_BATCH_REQUEST_TIMEOUT_MS
+          })
+          .catch((error: unknown) => {
+            // Why: a batch the caller gave up on must not go on, or run later when the user answers.
+            stop()
+            throw error
+          })
       )
       if (json) {
         console.log(JSON.stringify(response, null, 2))
       } else {
         console.log(formatComputerBatchResult(request, response.result))
       }
-      if (response.result.stoppedAt !== undefined) {
+      if (response.result.stoppedAt !== undefined || response.result.interrupted === 'user_stop') {
         process.exitCode = 1
       }
     } finally {

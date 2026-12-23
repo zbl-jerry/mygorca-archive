@@ -85,21 +85,29 @@ export async function callComputerSidecarAction(
   >,
   params: unknown
 ): Promise<ComputerActionResult> {
+  refuseWhileAskingApproval()
+  const validation = validateComputerSidecarPasteText(method, params)
+  if (validation) {
+    await validation
+  }
+  const reply = await getComputerSidecar().call(method, params, async () => {
+    // Why again, a turn later: an action queued behind a batch gets here just as that batch's question opens.
+    await new Promise((resolve) => setImmediate(resolve))
+    refuseWhileAskingApproval()
+  })
+  return rejectContradictedComputerAction(
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sidecar returns the provider's action result unchanged, like its sibling calls.
+    normalizeComputerActionResult(reply as ComputerActionResult)
+  )
+}
+
+function refuseWhileAskingApproval(): void {
   if (isComputerBatchApprovalPending()) {
     throw new RuntimeClientError(
       'computer_approval_pending',
       'Orca is asking the user whether agents may control an app. No computer action runs until they answer.'
     )
   }
-  const validation = validateComputerSidecarPasteText(method, params)
-  if (validation) {
-    await validation
-  }
-  return rejectContradictedComputerAction(
-    normalizeComputerActionResult(
-      (await getComputerSidecar().call(method, params)) as ComputerActionResult
-    )
-  )
 }
 
 function getComputerSidecar(): ComputerSidecarProcess {

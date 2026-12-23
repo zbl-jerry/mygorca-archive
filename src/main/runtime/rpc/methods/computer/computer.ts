@@ -12,7 +12,7 @@ import { assertTeamAllowsComputerUse } from '../../../../computer/computer-team-
 import { RuntimeClientError } from '../../../../computer/runtime-client-error'
 import { isComputerBatchEnabled } from '../../../../computer/batch/computer-batch-setting'
 import {
-  cancelComputerBatchApproval,
+  stopComputerBatchRun,
   runOverseenComputerBatch
 } from '../../../../computer/batch/computer-batch-oversight'
 import { defineMethod } from '../../core'
@@ -213,10 +213,12 @@ export const COMPUTER_METHODS = [
     share: 'not-shared',
     params: ComputerCancelRunParams,
     handler: async (params) => {
-      // Why: a batch waiting for the user's approval has nothing running in the helper to stop.
-      const answeredNo = cancelComputerBatchApproval()
-      const stopped = await callComputerSidecarCancelRun(params)
-      return { cancelled: stopped.cancelled || answeredNo }
+      // Why not the helper alone: a batch that is queued or waiting for the user's approval is not in it.
+      const cancelled = await stopComputerBatchRun(
+        params.runId,
+        async () => (await callComputerSidecarCancelRun(params)).cancelled
+      )
+      return { cancelled }
     }
   })
 ]

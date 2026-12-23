@@ -2,6 +2,12 @@ export const COMPUTER_BATCH_MAX_STEPS = 16
 export const COMPUTER_BATCH_WAIT_MAX_MS = 15_000
 // The RPC and helper calls time out at 60 s; a batch must end well before that.
 export const COMPUTER_BATCH_WAIT_BUDGET_MS = 30_000
+export const COMPUTER_BATCH_APPROVAL_TIMEOUT_MS = 45_000
+// A batch names few apps; this only bounds a helper that keeps asking.
+export const COMPUTER_BATCH_MAX_APPROVALS = 4
+/** How long a caller waits for a batch: one helper call plus every approval question it may open. */
+export const COMPUTER_BATCH_REQUEST_TIMEOUT_MS =
+  60_000 + COMPUTER_BATCH_MAX_APPROVALS * COMPUTER_BATCH_APPROVAL_TIMEOUT_MS
 
 /** An element index from the last observation, or a point in window-local coordinates. */
 export type ComputerBatchTarget = { index: number } | { x: number; y: number }

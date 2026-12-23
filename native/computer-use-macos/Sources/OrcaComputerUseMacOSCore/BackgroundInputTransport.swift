@@ -104,6 +104,10 @@ public enum BackgroundInputTransport {
     public static func drag(_ target: Target, from start: CGPoint, to end: CGPoint, shouldStop: () -> Bool = { false }) throws {
         let symbols = try PrivateSymbols.shared.require()
         try withKeyWindow(target) {
+            // Why: a stop that arrived while the window became key must not turn the drag into a click.
+            if shouldStop() {
+                throw Failure.stopped
+            }
             try mouseEvent(.leftMouseDown, target: target, at: start, button: .left, clickState: 1, flags: [], symbols: symbols).postToPid(target.pid)
             usleep(pressPauseMicroseconds)
             var reached = start

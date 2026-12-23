@@ -52,6 +52,7 @@ export function ComputerOverlay({ state, onAction }: Props): React.JSX.Element |
     return null
   }
   const active = state.phase === 'running' || state.phase === 'asking'
+  const approval = state.approval
   const interactive = {
     onMouseEnter: () => onAction({ type: 'interactive', value: true }),
     onMouseLeave: () => onAction({ type: 'interactive', value: false })
@@ -88,14 +89,14 @@ export function ComputerOverlay({ state, onAction }: Props): React.JSX.Element |
         </svg>
       ) : null}
       <div className="absolute inset-x-0 bottom-8 flex flex-col items-center gap-2">
-        {state.approval ? (
+        {approval ? (
           <div
             {...interactive}
             role="alertdialog"
             aria-label={t(
               'settings.experimental.computerBatch.overlay.approval.title',
               'Let agents control {{app}} with fast computer use?',
-              { app: state.approval.name }
+              { app: approval.name }
             )}
             className="pointer-events-auto w-80 space-y-3 rounded-lg border border-(--notice-border) bg-(--notice-surface) p-3 shadow-notice"
           >
@@ -104,7 +105,7 @@ export function ComputerOverlay({ state, onAction }: Props): React.JSX.Element |
                 {t(
                   'settings.experimental.computerBatch.overlay.approval.title',
                   'Let agents control {{app}} with fast computer use?',
-                  { app: state.approval.name }
+                  { app: approval.name }
                 )}
               </p>
               <p className="text-xs text-muted-foreground">
@@ -118,11 +119,14 @@ export function ComputerOverlay({ state, onAction }: Props): React.JSX.Element |
               <Button
                 size="xs"
                 variant="outline"
-                onClick={() => onAction({ type: 'approval', allow: false })}
+                onClick={() => onAction({ type: 'approval', id: approval.id, allow: false })}
               >
                 {t('settings.experimental.computerBatch.overlay.approval.deny', "Don't allow")}
               </Button>
-              <Button size="xs" onClick={() => onAction({ type: 'approval', allow: true })}>
+              <Button
+                size="xs"
+                onClick={() => onAction({ type: 'approval', id: approval.id, allow: true })}
+              >
                 {t('settings.experimental.computerBatch.overlay.approval.allow', 'Allow')}
               </Button>
             </div>

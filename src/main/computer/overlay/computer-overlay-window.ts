@@ -62,8 +62,13 @@ export class ComputerOverlayWindow {
   }
 
   setState(state: ComputerOverlayState): void {
+    const approvalClosed = this.state.approval !== undefined && state.approval === undefined
     this.state = state
     const window = this.ensureWindow()
+    if (approvalClosed) {
+      // Why: the removed card never reports the pointer leaving it, and the window would keep taking every click.
+      window.setIgnoreMouseEvents(true, { forward: true })
+    }
     if (state.phase === 'idle') {
       window.setIgnoreMouseEvents(true, { forward: true })
       window.hide()

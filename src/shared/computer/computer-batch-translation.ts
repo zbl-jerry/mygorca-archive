@@ -47,7 +47,9 @@ export function translateComputerBatchStep(
     ...(batch.session ? { session: batch.session } : {}),
     ...(!batch.session && batch.worktree ? { worktree: batch.worktree } : {}),
     // Why: a window id belongs to the batch's app; a step naming another app uses that app's focused window.
-    ...(batch.windowId !== undefined && (step.app === undefined || step.app === batch.app)
+    // A batch without its own app gives the window to the steps that name one.
+    ...(batch.windowId !== undefined &&
+    (step.app === undefined || batch.app === undefined || step.app === batch.app)
       ? { windowId: batch.windowId }
       : {})
   }
