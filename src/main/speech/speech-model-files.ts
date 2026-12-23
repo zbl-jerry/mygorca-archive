@@ -7,14 +7,21 @@ export function hasSpeechModelFiles(
   files: readonly SpeechModelDownloadFile[] | undefined,
   modelDir: string
 ): boolean {
-  if (!files) {
+  if (!files?.length) {
     return false
   }
   return files.every(({ name, sizeBytes }) => {
     try {
-      return statSync(join(modelDir, name)).size === sizeBytes
+      return statSync(join(modelDir, name), { throwIfNoEntry: false })?.size === sizeBytes
     } catch {
       return false
     }
   })
+}
+
+export function speechModelStagingPath(stagingDir: string, name: string): string {
+  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+    throw new Error(`Invalid model download filename: ${name}`)
+  }
+  return join(stagingDir, name)
 }
