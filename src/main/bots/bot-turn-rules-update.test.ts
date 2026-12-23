@@ -19,7 +19,7 @@ const OLD_LAYOUT_RULES_BLOCK = [
 ].join('\n')
 
 describe('bot turn rules update across preamble layouts', () => {
-  it('replaces both old Tools and Rules sections for a chat resumed from the old layout', () => {
+  it('replaces both old Tools and Rules sections for a chat resumed from the old layout', async () => {
     const oldReceipt = botRulesKey({ block: OLD_LAYOUT_RULES_BLOCK, name: 'Scout' })
     const newBlock = botRulesBlock('claude')
     let rules = botLaunchedTurnRules({
@@ -30,7 +30,7 @@ describe('bot turn rules update across preamble layouts', () => {
       rebuilt: false
     })
 
-    const update = withBotRulesUpdate(rules, oldReceipt, null, (next) => {
+    const update = await withBotRulesUpdate(rules, oldReceipt, null, (next) => {
       rules = next
     })
 
@@ -47,7 +47,7 @@ describe('bot turn rules update across preamble layouts', () => {
 
     // Recording the receipt stops the update from resending on the next turn.
     update?.given(TAKEN)
-    const nextTurn = withBotRulesUpdate(rules, rules.recorded, null, (next) => {
+    const nextTurn = await withBotRulesUpdate(rules, rules.recorded, null, (next) => {
       rules = next
     })
     expect(nextTurn).toBeNull()

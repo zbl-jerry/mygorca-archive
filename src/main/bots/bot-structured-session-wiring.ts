@@ -24,6 +24,7 @@ import {
 } from '../mcp-servers/session-mcp-launch'
 import { sessionHostMcpDelivered } from '../mcp-servers/session-host-mcp-delivery'
 import { createBotTurnContext } from './bot-turn-context'
+import { botRulesCopiesFolder, createBotRulesCopies } from './bot-rules-copies'
 import type { TurnEndedVerdict } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
 import type { BotChatJournal } from './bot-turn-rows'
 import { createBotOwnSkillsTurnSync } from './bot-own-skills-turn-sync'
@@ -48,10 +49,7 @@ import {
   resolveBotSessionEnv,
   type BotProjectRuntimeEnvStore
 } from './bot-project-runtime-env'
-import {
-  appendBotBoundProjectInstructions,
-  getBotMcpWorkspaceKey
-} from './bot-project-session-context'
+import { getBotMcpWorkspaceKey } from './bot-project-session-context'
 
 /** The agents that reload a watched skills folder mid-chat (checked on Claude 2.1.319, Codex 0.163). */
 const LIVE_SKILLS_PROVIDERS = new Set(['claude', 'codex'])
@@ -184,7 +182,8 @@ export function botStructuredSessionWiring(
     deps.unansweredQuestionNote,
     (botId) => botById(botId) ?? null,
     undefined,
-    botTurnChatApps(botById, deps.imessageBotId)
+    botTurnChatApps(botById, deps.imessageBotId),
+    createBotRulesCopies(localBotHomeFilesystem, botRulesCopiesFolder())
   )
   // The host's bots at install move their saved values out now, not when each next launches.
   deps.botsAtInstall?.forEach((bot) => {
@@ -209,13 +208,10 @@ export function botStructuredSessionWiring(
     }
   }
   const mentions = createBotSessionMentions({ botById, ...deps })
-  const baseInstructions = createBotSessionInstructionsResolver(turnContext, deps.imessageBotId)
+  const baseInstructions = createBotSessionInstructionsResolver(turnContext, deps)
   return {
-    resolveSessionInstructions: async (record, launchDirectory, linkedSkills, eachStart) => {
-      const bot = ownSkills.noteSession(record)
-      const base = await baseInstructions(bot, record, launchDirectory, linkedSkills, eachStart)
-      return appendBotBoundProjectInstructions(base, bot, deps.store())
-    },
+    resolveSessionInstructions: (record, dir, skills, policy) =>
+      baseInstructions(ownSkills.noteSession(record), record, dir, skills, policy),
     resolveSessionEnv: (record) => resolveBotSessionEnv(botOfRecord(record), deps.store()),
     // The agent turned its roots down after launch: its next turn gets the list.
     reportSessionLinkedSkills: (sessionId, linkedSkills) => {

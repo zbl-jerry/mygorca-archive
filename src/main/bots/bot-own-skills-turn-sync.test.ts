@@ -164,7 +164,7 @@ describe('mid-chat own-skill copy sync on Windows Antigravity', () => {
       instructionsKey: null
     } as unknown as AgentSessionRecord
     await wiring.prepareSessionLaunch(record, home)
-    await wiring.resolveSessionInstructions(record, home, null, false)
+    await wiring.resolveSessionInstructions(record, home, null, { instructionsEachStart: false })
     const handOverTurn = async (
       msgId: string,
       text: string,

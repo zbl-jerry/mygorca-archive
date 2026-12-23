@@ -340,7 +340,7 @@ describe('bot own-skills turn sync performance contracts (STA-29799)', () => {
     // Settle initial mtimes past the 2s racy-stat window so cached paths are active.
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10_000)
     await wiring.prepareSessionLaunch(record, home)
-    await wiring.resolveSessionInstructions(record, home, null, false)
+    await wiring.resolveSessionInstructions(record, home, null, { instructionsEachStart: false })
     if (process.platform === 'win32') {
       // ast-grep-ignore: test-no-real-time-wait -- proving no spurious post-launch sync fires past the 25 ms debounce window on Windows IOCP
       await new Promise((resolve) => setTimeout(resolve, 50))

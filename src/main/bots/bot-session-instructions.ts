@@ -1,5 +1,9 @@
 // A bot session's launch instructions, recorded in its turn context as what its agent was given.
 import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
+import type {
+  StructuredAgentInstructionsPolicy,
+  StructuredAgentInstructionsReplacedAfterOpen
+} from '../native-chat/agent-session-wire/providers/structured-agent-definition'
 import type { Bot } from '../../shared/bot-types'
 import {
   botConnectedChatApps,
@@ -8,6 +12,8 @@ import {
 } from '../../shared/connectors/chat-app-registry'
 import { botSessionPreamble, type BotRulesOwner } from './bot-preamble'
 import { type BotHomeFilesystem, localBotHomeFilesystem } from './bot-home'
+import type { BotProjectRuntimeEnvStore } from './bot-project-runtime-env'
+import { appendBotBoundProjectInstructions } from './bot-project-session-context'
 import type { BotTurnContext } from './bot-turn-context'
 
 function startsFresh(record: BotSessionLaunch): boolean {
@@ -38,33 +44,46 @@ type BotSessionLaunch = Pick<
   providerHandleChain: readonly unknown[]
   /** See `StructuredAgentDefinition.instructionsEachStart`. */
   instructionsEachStart: boolean
+  /** See `StructuredAgentDefinition.instructionsReplacedAfterOpen`. */
+  instructionsReplacedAfterOpen?: StructuredAgentInstructionsReplacedAfterOpen
   /** Connected iMessage bot id on this host, if paired. */
   imessageBotId?: string | null
 }
 
-/** Binds turn context and live iMessage pairing so session launch wiring stays one call. */
+/** Binds turn context, live iMessage pairing, and optional bound project store so session launch wiring stays one call. */
 export function createBotSessionInstructionsResolver(
   context: Pick<BotTurnContext, 'launched' | 'linkedSkillsLaunched'>,
-  imessageBotId?: () => string | null
+  options?:
+    | (() => string | null)
+    | { imessageBotId?: () => string | null; store?: () => BotProjectRuntimeEnvStore }
 ) {
-  return (
+  const imessageBotId = typeof options === 'function' ? options : options?.imessageBotId
+  const boundProjectStore = typeof options === 'function' ? undefined : options?.store
+  return async (
     bot:
       | (Pick<Bot, 'id' | 'name' | 'agent' | 'folderWorkspaceId'> &
-          Partial<Pick<Bot, 'skillProjects'>> &
+          Partial<Pick<Bot, 'skillProjects' | 'projectId'>> &
           BotRulesOwner)
       | null,
-    record: Omit<BotSessionLaunch, 'instructionsEachStart' | 'imessageBotId'>,
+    record: Omit<
+      BotSessionLaunch,
+      'instructionsEachStart' | 'instructionsReplacedAfterOpen' | 'imessageBotId'
+    >,
     launchDirectory: string,
     linkedSkills: string | null = null,
-    instructionsEachStart = false
-  ): Promise<string | null> =>
-    botSessionInstructions(
+    instructions: StructuredAgentInstructionsPolicy = { instructionsEachStart: false }
+  ): Promise<string | null> => {
+    const base = await botSessionInstructions(
       context,
       bot ? [bot] : [],
-      { ...record, instructionsEachStart, imessageBotId: imessageBotId?.() ?? null },
+      { ...record, ...instructions, imessageBotId: imessageBotId?.() ?? null },
       launchDirectory,
       linkedSkills
     )
+    return boundProjectStore
+      ? appendBotBoundProjectInstructions(base, bot, boundProjectStore())
+      : base
+  }
 }
 
 /** Resolves a bot's live connected chat apps for turn-level rules updates. */
@@ -116,7 +135,10 @@ export async function botSessionInstructions(
           name: bot.name,
           delivered: rulesDelivered(record),
           recorded: record.instructionsKey ?? null,
-          rebuilt: record.instructionsEachStart
+          rebuilt: record.instructionsEachStart,
+          ...(record.instructionsReplacedAfterOpen
+            ? { replacedAfterOpen: record.instructionsReplacedAfterOpen }
+            : {})
         },
         record.providerHandleChain.length > 0,
         record.botContextKeys
