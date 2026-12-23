@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { onceRunAllowsRetryRow } from '../../../shared/automation-once'
 import {
   AUTOMATION_RUN_CANCELLED_ERROR,
+  durableDispatchFields,
   isFinalAutomationRunStatus,
   runStartFailureFlags,
   type AutomationDispatchResult,
@@ -26,7 +27,7 @@ import {
   compareAutomationRunsNewestFirst,
   paginateAutomationRuns
 } from '../../../shared/automations/history/automation-run-cursor'
-import { foldOccurrence, touchAutomation } from './automation-run-occurrence-folding'
+import { foldOccurrence, touchAutomationForRunUpdate } from './automation-run-occurrence-folding'
 import * as cm from './automation-context-migration'
 import * as runTracker from '../loading-store/automation-state/automation-runs-change-tracker'
 export { snapshotAutomationRunWorkspaceDisplayName } from './automation-run-workspace-name-snapshot'
@@ -246,10 +247,7 @@ export function updateAutomationRun(
       result.status === 'dispatched' ? (result.dispatchedAt ?? now) : current.dispatchedAt,
     ...(result.handledInTurn ? { handledInTurn: true as const } : {}),
     ...runStartFailureFlags(result, current),
-    // Launch evidence is durable: the first recorded dispatch-start time survives later rewrites.
-    ...((current.launchedAt ?? result.launchedAt) !== undefined
-      ? { launchedAt: current.launchedAt ?? result.launchedAt }
-      : {}),
+    ...durableDispatchFields(result, current),
     // Later updates (completion) keep the dispatch's note.
     ...(result.setupSkippedReason === 'setup-changed'
       ? {
@@ -277,7 +275,7 @@ export function updateAutomationRun(
       'automation-run-finished'
     )
   }
-  const touchedAutomations = touchAutomation(operations.state, updated.automationId, now)
-  operations.flush({ touchedAutomations })
+  const touched = touchAutomationForRunUpdate(operations.state, guarded.previous, updated, now)
+  operations.flush({ touchedAutomations: touched })
   return updated
 }

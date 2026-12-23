@@ -23,6 +23,7 @@ export type AutomationRunsDashboardRun = AutomationRunWorkspaceRecord &
     | 'runNumber'
     | 'workspaceId'
     | 'workspaceDisplayName'
+    | 'session'
     | 'occurrenceCount'
     | 'lastOccurrenceAt'
   > & {
@@ -47,6 +48,7 @@ export function projectAutomationRunsDashboardRun(run: AutomationRun): Automatio
     runNumber: run.runNumber,
     workspaceId: run.workspaceId,
     workspaceDisplayName: run.workspaceDisplayName,
+    session: run.session,
     occurrenceCount: run.occurrenceCount,
     lastOccurrenceAt: run.lastOccurrenceAt,
     estimatedCostUsd: run.usage?.estimatedCostUsd ?? null,

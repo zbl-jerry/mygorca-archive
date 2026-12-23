@@ -60,6 +60,14 @@ function snapshotOf(tail: readonly string[]): AutomationRunOutputSnapshot | null
   return snapshotBuffer.snapshot()
 }
 
+/** Throws when the screen can't be read, so a caller saving output never mistakes that for none. */
+export async function readTerminalSnapshot(
+  runtime: AutomationRunTerminalHost,
+  handle: string
+): Promise<AutomationRunOutputSnapshot | null> {
+  return snapshotOf((await runtime.readTerminal(handle, { limit: TERMINAL_SNAPSHOT_LIMIT })).tail)
+}
+
 /** A finished run keeps what the agent answered; the screen is the fallback for agents without hooks. */
 function completedSnapshot(
   tail: readonly string[],

@@ -22,11 +22,14 @@ import type { MobileAutomationRow, MobileAutomationRun } from './automation-repl
 import type { AutomationRunObservation, AutomationRunScope } from './use-automation-runs'
 import { toAutomationOwnerPrecondition } from '../../../src/shared/automations/ownership/automation-owner-precondition'
 import { automationRunStatusLabel, runMatchesOutcome } from './automation-run-presentation'
+import { mobileRunSessionText } from './run-session-copy'
 
 // On an automation's page its name would repeat on every row, so the status leads there.
 const AutomationRunRow = memo(function AutomationRunRow(props: {
   run: MobileAutomationRun
   time: string
+  now: number
+  intlLocale: string
   ownPage?: boolean
   onSelect: (run: MobileAutomationRun) => void
 }) {
@@ -39,18 +42,25 @@ const AutomationRunRow = memo(function AutomationRunRow(props: {
       : run.trigger === 'event'
         ? sayAutomationRunEnglish(automationRunEventSourceKey(run))
         : t('automations.mobile.scheduled', 'Scheduled')
+  const session = mobileRunSessionText(run.session, props.now, t, props.intlLocale)
+  const subtitle = props.ownPage ? trigger : `${status} · ${trigger}`
   return (
     <ListRow
       title={props.ownPage ? status : run.title}
-      subtitle={props.ownPage ? trigger : `${status} · ${trigger}`}
+      subtitle={session ? `${subtitle} · ${session}` : subtitle}
       subtitleLines={1}
       value={time}
       navigates
-      accessibilityLabel={t('automations.mobile.runSummary', '{{title}}, {{status}}, {{date}}', {
-        title: run.title,
-        status,
-        date: time
-      })}
+      accessibilityLabel={[
+        t('automations.mobile.runSummary', '{{title}}, {{status}}, {{date}}', {
+          title: run.title,
+          status,
+          date: time
+        }),
+        session
+      ]
+        .filter(Boolean)
+        .join(', ')}
       onPress={() => props.onSelect(run)}
     />
   )
@@ -71,6 +81,8 @@ function useAutomationRunRows(
         key={run.id}
         run={run}
         time={formatTime(run.startedAt ?? run.scheduledFor)}
+        now={now}
+        intlLocale={intlLocale}
         ownPage={ownPage}
         onSelect={onSelect}
       />

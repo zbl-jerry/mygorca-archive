@@ -1,9 +1,16 @@
-import type { AutomationRun } from '../../../shared/automations/history/automation-run'
+import type { Automation } from '../../../shared/automations/automation-definition'
+import {
+  isFinalAutomationRunStatus,
+  type AutomationRun
+} from '../../../shared/automations/history/automation-run'
 import type { Store } from '../../persistence/loading-store/store'
 import type { OrcaRuntimeService } from '../../runtime/orca-runtime'
 import type { AutomationService } from '../automation-service'
 import { createRunTerminalRetention, type RunTerminalRetention } from './run-terminal-retention'
 import { runPaneKeepsRunPty, runTabWasFocused } from './run-terminal-workspace-session'
+import { keptRunOutcome, observeRunSession, recordRunSession } from './runtime-run-session-state'
+import { readTerminalSnapshot } from '../observation/runtime-terminal-run-observer'
+import { automationRunChats, isChatRun, type RunChatSessions } from './automation-run-chats'
 
 export type RunOwnHandleRuntime = Pick<
   OrcaRuntimeService,
@@ -23,21 +30,154 @@ export function runOwnHandle(runtime: RunOwnHandleRuntime, run: AutomationRun): 
     : null
 }
 
+/** Close the run's pane; true only once its PTY stopped or, for a run with its result, a durable
+ *  kill will stop it. Otherwise it stays tracked and the next sweep stops it again; an unfinished
+ *  run's result stays its observer's until the exit is proven ('pending' while its kill is). */
+async function closeRunPane(
+  runtime: OrcaRuntimeService,
+  handle: string,
+  finished = true,
+  stillWanted?: () => boolean
+): Promise<boolean | 'pending'> {
+  const close = await runtime.closeTerminal(handle, stillWanted ? { stillWanted } : {})
+  if (close.ptyStopVerdict === undefined) {
+    return true
+  }
+  return close.pendingKillRecorded === true && (finished || 'pending')
+}
+
 export function createRuntimeRunTerminalRetention(
   service: AutomationService,
   store: Store,
-  runtime: OrcaRuntimeService
+  runtime: OrcaRuntimeService,
+  chatsOf: (findAutomation: (automationId: string) => Automation | undefined) => RunChatSessions = (
+    findAutomation
+  ) => automationRunChats(runtime, findAutomation, (id) => store.listAutomationRuns(id))
 ): RunTerminalRetention {
+  const findAutomation = (automationId: string): Automation | undefined =>
+    store.listAutomations().find((automation) => automation.id === automationId)
+  const chats = chatsOf(findAutomation)
+  // Shared workspaces must close run panes rather than accumulate sleeping tabs.
+  const runOwnsWorkspace = (run: AutomationRun): boolean => {
+    const provenance = run.workspaceId
+      ? store.getWorktreeMeta(run.workspaceId)?.automationProvenance
+      : undefined
+    // Why: a client-origin label names another owner's run, never one of this host's.
+    return provenance?.origin !== 'client' && provenance?.automationRunId === run.id
+  }
+  /** Sleep only the run's PTY, preserving other live terminals and the agent resume state; false
+   *  if another terminal is live, `stillWanted` fails under the sleep's lock, or sleep fails. */
+  const sleepRunPty = async (run: AutomationRun, stillWanted?: () => boolean): Promise<boolean> => {
+    const ptyId = run.terminalPtyId
+    if (!run.workspaceId || !ptyId) {
+      return false
+    }
+    try {
+      const sleep = await runtime.sleepTerminalsForWorktree(`id:${run.workspaceId}`, {
+        soleLivePtyId: ptyId,
+        stillWanted
+      })
+      // A retry may find no live PTYs if an earlier sleep stopped the process before failing.
+      return (
+        sleep.livePtyIds.length === 0 ||
+        (sleep.stoppedPtyIds.includes(ptyId) && !sleep.remainingLivePtyIds?.includes(ptyId))
+      )
+    } catch (error) {
+      console.error('[automations] could not sleep a run workspace:', error)
+      return false
+    }
+  }
+  /** Preserve the resumable tab; false if another terminal is live or sleep fails. */
+  const sleepRunWorkspace = async (run: AutomationRun): Promise<boolean> => {
+    if (!(await sleepRunPty(run))) {
+      return false
+    }
+    // Preserve tab and pane keys for resuming the slept agent.
+    await service.markDispatchResult({ ...keptRunOutcome(run), terminalPtyId: null })
+    return true
+  }
   return createRunTerminalRetention({
     listRuns: (automationId) => store.listAutomationRuns(automationId),
+    ownsRunChat: (run) => chats.owns(run),
+    findAutomation,
+    closeDefaults: () => {
+      const settings = store.getSettings()
+      return {
+        idleMinutes: settings.automationRunIdleCloseMinutes,
+        waitingMinutes: settings.automationRunWaitingCloseMinutes
+      }
+    },
+    observeRunSession: (run) =>
+      isChatRun(run) ? chats.observe(run) : observeRunSession(runtime, run),
+    viewedNow: (run) =>
+      isChatRun(run)
+        ? chats.viewedNow(run)
+        : Boolean(run.terminalPtyId && runtime.hasRawTerminalViewSubscriber(run.terminalPtyId)),
+    closeRunTab: async (run, reason, observed) => {
+      if (isChatRun(run)) {
+        return (await chats.close(run, reason, observed)) && 'closed'
+      }
+      const handle = runOwnHandle(runtime, run)
+      if (!handle) {
+        return false
+      }
+      // The run history keeps the last screen once the terminal is gone; an unreadable screen still closes.
+      const outputSnapshot = run.outputSnapshot
+        ? null
+        : await readTerminalSnapshot(runtime, handle).catch((error: unknown) => {
+            console.warn(
+              '[automations] could not save a run terminal screen before closing:',
+              error
+            )
+            return null
+          })
+      // A person may have opened or typed in it while the snapshot was read or the sleep waited, or
+      // a reused run may have sent it a new prompt.
+      const unchanged = (): boolean => {
+        const current = observeRunSession(runtime, run)
+        return (
+          runOwnHandle(runtime, run) === handle &&
+          !current.typedByUser &&
+          current.phase === observed.phase &&
+          current.since === observed.since &&
+          !(run.terminalPtyId && runtime.hasRawTerminalViewSubscriber(run.terminalPtyId))
+        )
+      }
+      // Saved only once the close still stands, so a kept session's screen stays out of run history.
+      if (!unchanged()) {
+        return false
+      }
+      if (outputSnapshot) {
+        await service.markDispatchResult({ ...keptRunOutcome(run), outputSnapshot })
+        if (!unchanged()) {
+          return false
+        }
+      }
+      // A completed run's own workspace sleeps, as retention always did, so its tab stays resumable;
+      // recordRunSession clears its PTY with the closed session in one write.
+      if (run.status === 'completed' && runOwnsWorkspace(run)) {
+        return (await sleepRunPty(run, unchanged)) && 'slept'
+      }
+      // Pane-scoped, so a person's split in the run's tab keeps running; the tab goes with its last pane.
+      const closed = await closeRunPane(
+        runtime,
+        handle,
+        isFinalAutomationRunStatus(run.status),
+        unchanged
+      )
+      return closed === true ? 'closed' : closed
+    },
+    recordRunSession: (run, session, closed, keepPane) =>
+      recordRunSession(service, run, session, closed, keepPane),
     terminalClientUse: (run) => {
       if (runTabWasFocused(runtime, run)) {
         return 'used'
       }
       return run.terminalPtyId ? runtime.readTerminalClientUse(run.terminalPtyId) : 'unknown'
     },
-    runTerminalAlive: (run) => runOwnHandle(runtime, run) !== null,
-    runPaneKept: (run) => runPaneKeepsRunPty(runtime, run),
+    runTerminalAlive: (run) =>
+      isChatRun(run) ? chats.open(run) : runOwnHandle(runtime, run) !== null,
+    runPaneKept: (run) => !isChatRun(run) && runPaneKeepsRunPty(runtime, run),
     runPaneHoldsLiveWork: (run) =>
       !!run.terminalPaneKey &&
       runtime
@@ -53,45 +193,25 @@ export function createRuntimeRunTerminalRetention(
         return false
       }
       // Preserve user-created splits in the same tab.
-      await runtime.closeTerminal(handle)
-      return true
+      return (await closeRunPane(runtime, handle)) === true
     },
-    // Shared workspaces must close run panes rather than accumulate sleeping tabs.
-    runOwnsWorkspace: (run) => {
-      const provenance = run.workspaceId
-        ? store.getWorktreeMeta(run.workspaceId)?.automationProvenance
-        : undefined
-      // Why: a client-origin label names another owner's run, never one of this host's.
-      return provenance?.origin !== 'client' && provenance?.automationRunId === run.id
-    },
-    sleepRunWorkspace: async (run) => {
-      const ptyId = run.terminalPtyId
-      if (!run.workspaceId || !ptyId) {
-        return false
-      }
-      try {
-        // Sleep only this PTY, preserving other live terminals and the agent resume state.
-        const sleep = await runtime.sleepTerminalsForWorktree(`id:${run.workspaceId}`, {
-          soleLivePtyId: ptyId
-        })
-        // A retry may find no live PTYs if an earlier sleep stopped the process before failing.
-        const slept =
-          sleep.livePtyIds.length === 0 ||
-          (sleep.stoppedPtyIds.includes(ptyId) && !sleep.remainingLivePtyIds?.includes(ptyId))
-        if (!slept) {
-          return false
-        }
-      } catch (error) {
-        console.error('[automations] could not sleep a run workspace:', error)
-        return false
-      }
-      // Preserve tab and pane keys for resuming the slept agent.
-      await service.markDispatchResult({ runId: run.id, status: run.status, terminalPtyId: null })
-      return true
-    },
+    runOwnsWorkspace,
+    sleepRunWorkspace,
     inAutomationLane: (automationId, operation) =>
       service.runInAutomationLane(automationId, operation),
     forgetRunTerminal: async (run, keepPane) => {
+      if (isChatRun(run)) {
+        // Its tab closed without a run's timer, or as one asked.
+        const closedReason = chats.closedReason(run)
+        await recordRunSession(
+          service,
+          run,
+          { phase: 'closed', since: Date.now(), ...(closedReason ? { closedReason } : {}) },
+          // Its agent may still finish the turn and report the run's result.
+          false
+        )
+        return
+      }
       // An idle shell proves a dispatched run exited without a completion result.
       const unfinished = run.status === 'dispatched'
       await service.markDispatchResult({
@@ -101,7 +221,18 @@ export function createRuntimeRunTerminalRetention(
           ? (run.error ?? 'The agent exited without reporting completion.')
           : run.error,
         ...(keepPane ? {} : { terminalSessionId: null, terminalPaneKey: null }),
-        terminalPtyId: null
+        terminalPtyId: null,
+        // A closed pane leaves no timer running; a slept one stays resumable. A timer whose kill was
+        // pending at its close keeps its reason.
+        ...(!keepPane && run.session && run.session.phase !== 'closed'
+          ? {
+              session: {
+                phase: 'closed' as const,
+                since: Date.now(),
+                ...(run.session.closedReason ? { closedReason: run.session.closedReason } : {})
+              }
+            }
+          : {})
       })
     }
   })
